@@ -225,7 +225,6 @@ export interface CaseOdds {
 export interface CaseDefinition {
   id: string;
   kind: 'fish' | 'food';
-  hidden?: boolean;
   name: string;
   subtitle: string;
   price: number;
@@ -304,8 +303,6 @@ export interface GameSaveData {
   wheelWindowStartAt?: number;
   wheelSpinsUsedInWindow?: number;
   wheelFreeSpins?: number;
-  miniGameCases?: number;
-  leaderboardHidden?: boolean;
   wheelFreeSpinBet?: number;
   qualityMode?: 'auto' | 'low' | 'high';
   lastIncomeClaimAt?: number;

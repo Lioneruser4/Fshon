@@ -347,7 +347,7 @@ export function PlayersModal({
           <button
             type="button"
             onClick={onClose}
-            className="modal-close-button shrink-0"
+            className="p-2 rounded-lg text-sky-200 hover:bg-white/10 cursor-pointer shrink-0"
             aria-label="Kapat"
           >
             <X className="w-5 h-5" />

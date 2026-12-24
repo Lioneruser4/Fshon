@@ -2242,7 +2242,7 @@ export const CASE_CATALOG: CaseDefinition[] = [
     kind: 'fish',
     name: 'Kırmızı Avcı Kasası',
     subtitle: 'Güçlü yırtıcılar & nadir türler',
-    price: 750,
+    price: 900,
     accentColor: '#ef4444',
     accentDark: '#991b1b',
     minValueRatio: 0.4,
@@ -2272,7 +2272,7 @@ export const CASE_CATALOG: CaseDefinition[] = [
     kind: 'fish',
     name: 'Kırmızı Megalodon Kasası',
     subtitle: 'Efsane devler & okyanus kralları',
-    price: 1500,
+    price: 2500,
     accentColor: '#dc2626',
     accentDark: '#7f1d1d',
     minValueRatio: 0.4,
@@ -2302,7 +2302,7 @@ export const CASE_CATALOG: CaseDefinition[] = [
     kind: 'fish',
     name: 'Sarı İmparator Kasası ★',
     subtitle: 'İmparator & nadir altın türler',
-    price: 3000,
+    price: 6000,
     accentColor: '#facc15',
     accentDark: '#854d0e',
     minValueRatio: 0.4,
@@ -2334,7 +2334,7 @@ export const CASE_CATALOG: CaseDefinition[] = [
     kind: 'fish',
     name: 'Elmas Milyoner Kasası',
     subtitle: 'Çok nadir dev koleksiyon',
-    price: 5000,
+    price: 12000,
     accentColor: '#38bdf8',
     accentDark: '#0c4a6e',
     minValueRatio: 0.4,
@@ -2364,7 +2364,7 @@ export const CASE_CATALOG: CaseDefinition[] = [
     kind: 'fish',
     name: 'Kozmik Tanrı Kasası',
     subtitle: 'Zirve koleksiyon · %0.03 Leviathan',
-    price: 10000,
+    price: 20000,
     accentColor: '#e879f9',
     accentDark: '#581c87',
     minValueRatio: 0.4,
@@ -2388,19 +2388,6 @@ export const CASE_CATALOG: CaseDefinition[] = [
       'dragon_kingfish', 'crimson_goliath',
       'narwhal_emperor', 'phantom_shadow_shark', 'coelacanth_emperor', 'hammerhead_true', 'sunset_crownfish', 'great_white', 'ocean_whale', 'orca_whale', 'leviathan_shark', 'ocean_god_leviathan_100m',
     ],
-  },
-  {
-    id: 'mini_game_case',
-    kind: 'fish',
-    name: 'Balıqçı Bonus Kasası',
-    subtitle: 'Mini-oyun kombosu üçün pulsuz kassa',
-    price: 0,
-    hidden: true,
-    accentColor: '#22d3ee',
-    accentDark: '#0e7490',
-    minValueRatio: 0,
-    odds: { common: 100, rare: 0, epic: 0, legendary: 0, gold: 0 },
-    dropPool: ['neon_tetra', 'guppy', 'clownfish', 'goldfish', 'cardinalfish', 'red_snapper'],
   },
   {
     id: 'food_case_basic',
@@ -2747,25 +2734,30 @@ export interface WheelSegment {
 }
 
 /**
- * Weighted wheel slices sum to 100%: zero is exactly 30%; estimated RTP is 86.7%.
+ * 16 slices summing to weight 100.00 (22.5° per slice, 81.7% RTP):
+ * - 0x ×4: 34.0% (spaced evenly, never consecutive — down from 60%!)
+ * - 0.5x ×3: 21.8%
+ * - 1x ×3: 22.0%
+ * - 1.5x ×2: 15.0% (boosted from 4.5%!)
+ * - 2x: 4.2%, 3x: 2.3%, 10x: 0.6%, 50x★: 0.1%
  */
 export const WHEEL_SEGMENTS: WheelSegment[] = [
-  { multiplier: 0, label: '0x', color: '#1e293b', weight: 7.5 },
-  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 7.954545 },
-  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 7.954545 },
-  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.954545 },
-  { multiplier: 0, label: '0x', color: '#0f172a', weight: 7.5 },
-  { multiplier: 2, label: '2x', color: '#2563eb', weight: 4.454545 },
-  { multiplier: 0.5, label: '0.5x', color: '#0369a1', weight: 7.954545 },
-  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.954545 },
-  { multiplier: 0, label: '0x', color: '#334155', weight: 7.5 },
-  { multiplier: 3, label: '3x', color: '#7c3aed', weight: 2.439394 },
-  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 7.954545 },
-  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 7.212121 },
-  { multiplier: 0, label: '0x', color: '#1e293b', weight: 7.5 },
-  { multiplier: 10, label: '10x', color: '#ea580c', weight: 0.636364 },
-  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.424242 },
-  { multiplier: 50, label: '50x★', color: '#d97706', weight: 0.106064 },
+  { multiplier: 0, label: '0x', color: '#1e293b', weight: 8.5 },
+  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 7.5 },
+  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 7.5 },
+  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.5 },
+  { multiplier: 0, label: '0x', color: '#0f172a', weight: 8.5 },
+  { multiplier: 2, label: '2x', color: '#2563eb', weight: 4.2 },
+  { multiplier: 0.5, label: '0.5x', color: '#0369a1', weight: 7.5 },
+  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.5 },
+  { multiplier: 0, label: '0x', color: '#334155', weight: 8.5 },
+  { multiplier: 3, label: '3x', color: '#7c3aed', weight: 2.3 },
+  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 7.5 },
+  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 6.8 },
+  { multiplier: 0, label: '0x', color: '#1e293b', weight: 8.5 },
+  { multiplier: 10, label: '10x', color: '#ea580c', weight: 0.6 },
+  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.0 },
+  { multiplier: 50, label: '50x★', color: '#d97706', weight: 0.1 },
 ];
 
 export const DAILY_REWARDS: Array<{

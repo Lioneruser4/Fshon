@@ -356,7 +356,7 @@ export function MarketplaceModal({
               type="button"
               onClick={() => void loadAll()}
               disabled={refreshing}
-              className="modal-close-button"
+              className="p-2 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 cursor-pointer"
               aria-label="Yenile"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />

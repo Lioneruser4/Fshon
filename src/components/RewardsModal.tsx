@@ -109,9 +109,9 @@ export function RewardsModal({
               onClose();
             }}
             aria-label="Kapat"
-            className="modal-close-button shrink-0"
+            className="w-9 h-9 rounded-xl bg-white/8 hover:bg-white/15 text-sky-100 flex items-center justify-center cursor-pointer shrink-0 active:scale-[0.94]"
           >
-            <X className="w-6 h-6" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

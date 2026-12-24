@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronUp,
   Crown,
-  Crosshair,
   Disc3,
   Fish,
   Gift,
@@ -18,7 +17,6 @@ import {
   Palette,
   Pause,
   ShoppingBag,
-  ShieldCheck,
   Sparkles,
   Sun,
   Tag,
@@ -88,10 +86,6 @@ interface HudAndDockProps {
   onToggleFeedMode: () => void;
   onCycleLightMode: () => void;
   onOpenWheel: () => void;
-  onOpenMiniGame: () => void;
-  miniGameDisabled: boolean;
-  isAdmin: boolean;
-  onOpenAdmin: () => void;
   onRescueStarterFish: () => void;
   onUpgradeTank: () => void;
   onUpgradeStorage: () => void;
@@ -148,10 +142,6 @@ export function HudAndDock({
   onToggleFeedMode,
   onCycleLightMode,
   onOpenWheel,
-  onOpenMiniGame,
-  miniGameDisabled,
-  isAdmin,
-  onOpenAdmin,
   onRescueStarterFish,
   onUpgradeTank,
   onUpgradeStorage,
@@ -1264,7 +1254,7 @@ export function HudAndDock({
               {/* CASES TAB (Fish + Food Cases) */}
               {activeTab === 'cases' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {CASE_CATALOG.filter((caseDef) => !caseDef.hidden).sort((a, b) => a.price - b.price).map((caseDef) => {
+                  {[...CASE_CATALOG].sort((a, b) => a.price - b.price).map((caseDef) => {
                     const canAfford = save.balance >= caseDef.price;
                     return (
                       <div
@@ -1938,36 +1928,6 @@ export function HudAndDock({
                 <Disc3 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0" />
                 <span className="leading-none">{t.tabWheel}</span>
               </button>
-              {!miniGameDisabled && <button
-                type="button"
-                data-testid="dock-fishing-btn"
-                onClick={() => {
-                  soundEngine.playTap();
-                  onSelectTab('none');
-                  onOpenMiniGame();
-                }}
-                className="dock-wheel-span flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[48px] sm:min-h-[44px] px-1 sm:px-3 py-1.5 sm:py-2 rounded-2xl text-[10px] sm:text-xs font-display font-extrabold cursor-pointer whitespace-nowrap text-cyan-50 border border-cyan-200/70 active:scale-[0.94] transition-transform"
-                style={{ background: 'linear-gradient(180deg, #0891b2 0%, #155e75 100%)', boxShadow: '0 4px 14px rgba(8,145,178,.4)' }}
-              >
-                <Crosshair className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0" />
-                <span className="leading-none">Balıq ovu</span>
-              </button>}
-              {isAdmin && (
-                <button
-                  type="button"
-                  data-testid="dock-admin-btn"
-                  onClick={() => {
-                    soundEngine.playTap();
-                    onSelectTab('none');
-                    onOpenAdmin();
-                  }}
-                  className="dock-wheel-span flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[48px] sm:min-h-[44px] px-1 sm:px-3 py-1.5 sm:py-2 rounded-2xl text-[10px] sm:text-xs font-display font-extrabold cursor-pointer whitespace-nowrap text-rose-50 border border-rose-200/70 active:scale-[0.94] transition-transform"
-                  style={{ background: 'linear-gradient(180deg, #e11d48 0%, #881337 100%)', boxShadow: '0 4px 14px rgba(225,29,72,.4)' }}
-                >
-                  <ShieldCheck className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0" />
-                  <span className="leading-none">Admin</span>
-                </button>
-              )}
             </nav>
           )}
         </div>

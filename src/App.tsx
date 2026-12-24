@@ -18,8 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
-import { AdminPanel } from './components/AdminPanel';
-import { FishingMiniGame } from './components/FishingMiniGame';
 import { HudAndDock } from './components/HudAndDock';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -89,7 +87,6 @@ import {
 } from './game/rules';
 import { InboxEventDoc, LeaderboardEntry } from './game/onlineTypes';
 import { getFriendlyErrorMessage, testFirestoreConnection } from './lib/firebase';
-import { verifyAdminSession } from './lib/adminService';
 import {
   ensureAndSyncPlayer,
   getCachedOnlinePlayer,
@@ -117,7 +114,6 @@ import {
 import {
   getTelegramLanguageCode,
   getTelegramProfile,
-  getTelegramWebApp,
   initTelegramViewport,
   requestLandscapeLock,
 } from './game/telegram';
@@ -150,9 +146,7 @@ function computeSyncFingerprint(s: GameSaveData): string {
     u: s.upgrades ?? {},
     ww: s.wheelWindowStartAt ?? 0,
     wu: s.wheelSpinsUsedInWindow ?? 0,
-    wf: s.wheelFreeSpins ?? 10,
-    mc: s.miniGameCases ?? 0,
-    lh: s.leaderboardHidden ?? false,
+    wf: s.wheelFreeSpins ?? 5,
     fr: s.friendUids ?? [],
     fs: s.friendSlotUpgrades ?? 0,
     tc: s.totalCasesOpened,
@@ -242,9 +236,6 @@ export default function App() {
   const [marketOpen, setMarketOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [playersOpen, setPlayersOpen] = useState(false);
-  const [miniGameOpen, setMiniGameOpen] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [playersModalTab, setPlayersModalTab] = useState<'friends' | 'search' | 'profile' | 'inbox'>('friends');
   const [playersGiftTarget, setPlayersGiftTarget] = useState<LeaderboardEntry | null>(null);
   const [playersGiftMode, setPlayersGiftMode] = useState<'money' | 'fish' | 'food'>('money');
@@ -321,21 +312,6 @@ export default function App() {
       }
     });
   }, [initialProfile]);
-
-  useEffect(() => {
-    if (!getTelegramWebApp()?.initData) return;
-    let cancelled = false;
-    void verifyAdminSession()
-      .then((isAuthorized) => {
-        if (!cancelled) setIsAdmin(isAuthorized);
-      })
-      .catch(() => {
-        if (!cancelled) setIsAdmin(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Unlock & preload all real MP3 sound effects on first user interaction (iOS / Telegram WebView / Desktop)
   useEffect(() => {
@@ -1037,9 +1013,9 @@ export default function App() {
   // Pause 3D WebGL loop while fullscreen modals are open so phones stay silky smooth!
   useEffect(() => {
     sceneRef.current?.setSuspended(
-      Boolean(activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || miniGameOpen || adminOpen)
+      Boolean(activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen)
     );
-  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, miniGameOpen, adminOpen]);
+  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen]);
 
   useEffect(() => {
     sceneRef.current?.setQualityMode(save.qualityMode ?? 'auto');
@@ -1254,10 +1230,6 @@ export default function App() {
 
   const handleOpenCase = (caseId: string) => {
     const caseDef = getCaseById(caseId);
-    if (caseDef.hidden) {
-      showToast('Bu kassa yalnız mini-oyun mükafatı kimi açılır.');
-      return;
-    }
     if (saveRef.current.balance < caseDef.price) {
       showToast('Kasa açmak için yeterli bakiye yok.');
       return;
@@ -1277,55 +1249,6 @@ export default function App() {
       )
     );
     setActiveCase(result);
-  };
-
-  const handleOpenMiniGameCase = () => {
-    const current = saveRef.current;
-    if ((current.miniGameCases ?? 0) < 1) {
-      showToast('Açılacaq bonus kassa yoxdur.');
-      return;
-    }
-    setSave((prev) =>
-      trackMissionProgress({
-        ...prev,
-        miniGameCases: Math.max(0, (prev.miniGameCases ?? 0) - 1),
-        totalCasesOpened: prev.totalCasesOpened + 1,
-      }, 'case', 1)
-    );
-    setMiniGameOpen(false);
-    setActiveCase(createCaseOpening('mini_game_case'));
-    soundEngine.playClick();
-  };
-
-  const handleMiniGameCatchFish = (speciesId: string): boolean => {
-    const result = addCaseFishWithAutoStorage(saveRef.current, speciesId);
-    if (!result.ok) {
-      showToast(result.error);
-      return false;
-    }
-    setSave(result.state);
-    soundEngine.playHatch();
-    showToast(`${getSpeciesById(speciesId).name} akvariuma əlavə olundu!`);
-    return true;
-  };
-
-  const handleMiniGameCatchCoins = (amount: number) => {
-    setSave((prev) => ({ ...prev, balance: prev.balance + amount }));
-  };
-
-  const handleMiniGameComboCase = () => {
-    setSave((prev) => ({ ...prev, miniGameCases: Math.min(100, (prev.miniGameCases ?? 0) + 1) }));
-    showToast('5-lik combo! Pulsuz balıq kasası qazandın.');
-  };
-
-  const handleAdminPlayerUpdated = async (uid: string) => {
-    if (uid !== onlineUid) return;
-    try {
-      const data = await loadOnlinePlayer(uid);
-      if (data) setSave((prev) => mergeOnlineDocIntoSave(prev, data));
-    } catch (error) {
-      showToast(getFriendlyErrorMessage(error, 'Admin dəyişiklikləri yenilənmədi.'));
-    }
   };
 
   const handleClaimFood = (foodId: string, qty: number) => {
@@ -1788,10 +1711,6 @@ export default function App() {
           }}
           onCycleLightMode={handleCycleLightMode}
           onOpenWheel={() => setWheelOpen(true)}
-          onOpenMiniGame={() => setMiniGameOpen(true)}
-          miniGameDisabled={Boolean(visitingSave)}
-          isAdmin={isAdmin}
-          onOpenAdmin={() => setAdminOpen(true)}
           onRescueStarterFish={handleRescueStarterFish}
           onUpgradeTank={handleUpgradeTank}
           onUpgradeStorage={handleUpgradeStorage}
@@ -1922,24 +1841,6 @@ export default function App() {
           onRequestSpin={handleWheelRequestSpin}
           onRevealWin={handleWheelRevealWin}
           onClose={() => setWheelOpen(false)}
-        />
-      )}
-
-      {miniGameOpen && (
-        <FishingMiniGame
-          availableCases={save.miniGameCases ?? 0}
-          onCatchFish={handleMiniGameCatchFish}
-          onCatchCoins={handleMiniGameCatchCoins}
-          onComboCase={handleMiniGameComboCase}
-          onOpenCase={handleOpenMiniGameCase}
-          onClose={() => setMiniGameOpen(false)}
-        />
-      )}
-
-      {adminOpen && isAdmin && (
-        <AdminPanel
-          onClose={() => setAdminOpen(false)}
-          onPlayerUpdated={(uid) => void handleAdminPlayerUpdated(uid)}
         />
       )}
 
