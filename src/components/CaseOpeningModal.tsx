@@ -103,7 +103,7 @@ export function CaseOpeningModal({
   );
   const winnerRarity = RARITIES[isFood ? winnerFood!.rarity : winnerSpecies!.rarity];
   const winnerValue = isFood ? winnerFood!.packPrice : winnerSpecies!.sellPrice;
-  const canOpenAgain = balance >= caseDef.price;
+  const canOpenAgain = !caseDef.hidden && balance >= caseDef.price;
   const isMarketOnly = !isFood && winnerSpecies ? isMarketOnlySpecies(winnerSpecies.id, 'case') : false;
   const winnerDropPct = useMemo(
     () => (!isFood && winnerSpecies ? getSpeciesDropChanceInCase(caseDef, winnerSpecies.id) : 0),
@@ -283,7 +283,7 @@ export function CaseOpeningModal({
               type="button"
               onClick={handleClose}
               aria-label={t.close}
-              className="p-2 rounded-lg text-sky-200/80 hover:text-white hover:bg-white/10 cursor-pointer"
+              className="modal-close-button"
             >
               <X className="w-5 h-5" />
             </button>

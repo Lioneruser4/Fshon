@@ -25,7 +25,6 @@ interface MoneyWheelModalProps {
 }
 
 const SLICE_COUNT = WHEEL_SEGMENTS.length;
-const SLICE_DEG = 360 / SLICE_COUNT;
 const BET_PRESETS = [25, 50, 100, 250, 500, 1000, 2500, 5000, 20000, 50000, 100000, 500000];
 
 function formatPresetLabel(amt: number): string {
@@ -93,10 +92,10 @@ export function MoneyWheelModal({
   }, [spinStatus.freeRemaining, useFreeMode]);
 
   useEffect(() => {
-    if (spinStatus.remaining > 0 || spinStatus.freeRemaining > 0) return;
+    if (spinStatus.freeRemaining > 0) return;
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [spinStatus.remaining, spinStatus.freeRemaining]);
+  }, [spinStatus.freeRemaining]);
 
   const flushActiveTicket = (ticket: WheelSpinTicket | null) => {
     if (!ticket) return;
@@ -135,20 +134,25 @@ export function MoneyWheelModal({
   const activeFree = useFreeMode && spinStatus.freeRemaining > 0;
   const displayStake = activeFree ? spinStatus.freeSpinBet : safeBet;
   const canSpin = !spinning && (activeFree ? spinStatus.freeRemaining > 0 : spinStatus.remaining > 0 && safeBet > 0);
-  const allSpinsSpent = spinStatus.remaining <= 0 && spinStatus.freeRemaining <= 0;
+  const allSpinsSpent = spinStatus.freeRemaining <= 0 && maxAllowedBet <= 0;
 
   const slices = useMemo(() => {
     const cx = 160;
     const cy = 160;
     const r = 144;
+    const totalWeight = WHEEL_SEGMENTS.reduce((sum, segment) => sum + segment.weight, 0);
+    let angle = 0;
     return WHEEL_SEGMENTS.map((seg, i) => {
-      const startA = i * SLICE_DEG;
-      const endA = (i + 1) * SLICE_DEG;
-      const midA = startA + SLICE_DEG / 2;
+      const startA = angle;
+      const endA = startA + (seg.weight / totalWeight) * 360;
+      angle = endA;
+      const midA = (startA + endA) / 2;
       const labelPos = polarToCartesian(cx, cy, r * 0.7, midA);
       return {
         seg,
         i,
+        startA,
+        endA,
         path: describeSlicePath(cx, cy, r, startA, endA),
         midA,
         labelPos,
@@ -177,8 +181,9 @@ export function MoneyWheelModal({
 
     const startRot = rotationRef.current;
     const currentMod = ((startRot % 360) + 360) % 360;
-    const sliceCenter = ticket.segmentIndex * SLICE_DEG + SLICE_DEG / 2;
-    const jitter = (Math.random() - 0.5) * SLICE_DEG * 0.55;
+    const winningSlice = slices[ticket.segmentIndex];
+    const sliceCenter = (winningSlice.startA + winningSlice.endA) / 2;
+    const jitter = (Math.random() - 0.5) * (winningSlice.endA - winningSlice.startA) * 0.55;
     const desiredMod = ((360 - (sliceCenter + jitter)) % 360 + 360) % 360;
     let delta = desiredMod - currentMod;
     if (delta < 0) delta += 360;
@@ -220,7 +225,7 @@ export function MoneyWheelModal({
       setRotationDeg(cur);
 
       const pointerAngle = ((360 - (cur % 360)) % 360 + 360) % 360;
-      const crossed = Math.floor(pointerAngle / SLICE_DEG);
+      const crossed = slices.findIndex((slice) => pointerAngle >= slice.startA && pointerAngle < slice.endA);
       if (crossed !== lastSliceRef.current) {
         lastSliceRef.current = crossed;
         soundEngine.playWheelTick(1 - p);
@@ -272,8 +277,8 @@ export function MoneyWheelModal({
                 {t.wheelTitle}
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/80 font-mono-num">
-                Bedava: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · Bahisli:{' '}
-                <strong className="text-amber-300">{spinStatus.remaining}/{spinStatus.max}</strong> · 12 saatte yenilenir
+                Pulsuz: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> ·
+                Bahisli: <strong className="text-amber-300">Limitsiz</strong> · 0x ehtimalı: <strong className="text-rose-300">30%</strong> · Pulsuz spinlər 12 saatda yenilənir
               </p>
             </div>
           </div>
@@ -282,7 +287,7 @@ export function MoneyWheelModal({
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="p-2 rounded-lg text-sky-200/80 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="modal-close-button"
           >
             <X className="w-5 h-5" />
           </button>
@@ -369,7 +374,7 @@ export function MoneyWheelModal({
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                Bahisli ({spinStatus.remaining}/{spinStatus.max})
+                Bahisli (limitsiz)
               </button>
             </div>
 

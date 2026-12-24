@@ -142,7 +142,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     state.profile?.telegramId || (state.profile?.id?.startsWith('tg_') ? state.profile.id : '')
   );
   const fish = state.fish.slice(0, 120).map(compactFishForCloud);
-  const storedFish = (state.storedFish ?? []).slice(0, 600).map(compactFishForCloud);
+  const storedFish = (state.storedFish ?? []).slice(0, 1000).map(compactFishForCloud);
   const balance = Math.max(0, Math.round(isCreate ? Math.min(5_000_000, state.balance) : state.balance));
   const netWorth = computeDocNetWorth(balance, fish, storedFish, state.ownedDecorIds);
   const friendUids = Array.isArray(state.friendUids)
@@ -171,8 +171,9 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     storedFish,
     upgrades: state.upgrades ?? {},
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
-    wheelSpinsUsedInWindow: Math.max(0, Math.min(10, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
-    wheelFreeSpins: Math.max(0, Math.min(5, Math.floor(state.wheelFreeSpins ?? 5))),
+    wheelSpinsUsedInWindow: Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
+    wheelFreeSpins: Math.max(0, Math.min(10, Math.floor(state.wheelFreeSpins ?? 10))),
+    miniGameCases: Math.max(0, Math.min(100, Math.floor(state.miniGameCases ?? 0))),
     friendUids,
     friendSlotUpgrades,
     lastStarterPackAt: Math.max(0, Math.round(state.lastStarterPackAt ?? 0)),
@@ -191,6 +192,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
   if (isCreate) {
     payload.createdAt = serverTimestamp();
   }
+  if (state.leaderboardHidden) payload.leaderboardHidden = true;
   return payload;
 }
 
@@ -353,8 +355,13 @@ export function mergeOnlineDocIntoSave(
         : base.wheelSpinsUsedInWindow,
     wheelFreeSpins:
       typeof onlineData.wheelFreeSpins === 'number'
-        ? Math.max(0, Math.min(5, Math.floor(onlineData.wheelFreeSpins)))
+        ? Math.max(0, Math.min(10, Math.floor(onlineData.wheelFreeSpins)))
         : base.wheelFreeSpins,
+    miniGameCases:
+      typeof onlineData.miniGameCases === 'number'
+        ? Math.max(0, Math.min(100, Math.floor(onlineData.miniGameCases)))
+        : base.miniGameCases,
+    leaderboardHidden: Boolean(onlineData.leaderboardHidden),
     friendUids: Array.isArray(onlineData.friendUids)
       ? Array.from(
           new Set(
@@ -450,9 +457,10 @@ export async function loadLeaderboard(
 }> {
   const path = 'players';
   try {
-    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(10));
+    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(50));
     const snap = await getDocs(q);
-    const top10: LeaderboardEntry[] = snap.docs.map((d, idx) => {
+    const visibleDocs = snap.docs.filter((d) => d.data().leaderboardHidden !== true).slice(0, 10);
+    const top10: LeaderboardEntry[] = visibleDocs.map((d, idx) => {
       const data = d.data();
       return {
         uid: String(data.uid || d.id),
@@ -493,6 +501,7 @@ export async function loadLeaderboard(
     const mySnap = await getDoc(doc(db, 'players', currentUid));
     if (!mySnap.exists()) return { top10, me: null };
     const myData = mySnap.data();
+    if (myData.leaderboardHidden === true) return { top10, me: null };
     const myNetWorth = Number(myData.netWorth || 0);
 
     // Count how many players strictly exceed myNetWorth -> rank = count + 1

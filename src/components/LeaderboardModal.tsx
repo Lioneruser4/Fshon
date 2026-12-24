@@ -89,7 +89,7 @@ export function LeaderboardModal({
               type="button"
               onClick={fetchBoard}
               disabled={loading}
-              className="p-2 rounded-lg text-sky-200 hover:bg-white/10 cursor-pointer"
+              className="modal-close-button"
               aria-label="Yenile"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
