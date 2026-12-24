@@ -109,7 +109,10 @@ export function saveProfilePermanent(profile: PlayerProfile): void {
   void idbSet(PROFILE_STORAGE_KEY, json);
 }
 
-export function saveGameSync(state: GameSaveData): void {
+let localPersistTimer: number | null = null;
+let pendingSaveState: GameSaveData | null = null;
+
+function commitSaveNow(state: GameSaveData): void {
   const key = getProfileKey(state.profile?.id);
   const json = JSON.stringify(state);
   try {
@@ -118,13 +121,37 @@ export function saveGameSync(state: GameSaveData): void {
   } catch {
     // ignore quota errors
   }
-  // Async mirror to IndexedDB (survives aggressive mobile cache sweeps)
   void idbSet(key, json);
   void idbSet(SAVE_STORAGE_KEY, json);
+}
+
+export function flushSaveSync(): void {
+  if (localPersistTimer !== null) {
+    window.clearTimeout(localPersistTimer);
+    localPersistTimer = null;
+  }
+  if (pendingSaveState) {
+    const latest = pendingSaveState;
+    pendingSaveState = null;
+    commitSaveNow(latest);
+  }
+}
+
+export function saveGameSync(state: GameSaveData): void {
+  pendingSaveState = state;
+  if (localPersistTimer !== null) window.clearTimeout(localPersistTimer);
+  localPersistTimer = window.setTimeout(() => {
+    localPersistTimer = null;
+    if (!pendingSaveState) return;
+    const latest = pendingSaveState;
+    pendingSaveState = null;
+    commitSaveNow(latest);
+  }, 550);
 
   // Debounced sync to Telegram CloudStorage when inside Telegram WebApp
   if (cloudTimer !== null) window.clearTimeout(cloudTimer);
   cloudTimer = window.setTimeout(() => {
+    const key = getProfileKey(state.profile?.id);
     const compact = JSON.stringify({
       v: state.version,
       p: state.profile,
@@ -140,7 +167,7 @@ export function saveGameSync(state: GameSaveData): void {
       m: state.muted,
     });
     void writeTelegramCloud(key, compact);
-  }, 1500);
+  }, 2000);
 }
 
 export function loadGameSync(profileId?: string): string | null {

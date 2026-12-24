@@ -22,6 +22,9 @@ import { GameSaveData } from '../game/types';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
   acceptFriendRequest,
+  getCachedInboxEvents,
+  getCachedIncomingFriendRequests,
+  getCachedOutgoingFriendRequests,
   loadInboxEvents,
   loadIncomingFriendRequests,
   loadOnlinePlayersBatch,
@@ -46,6 +49,7 @@ interface PlayersModalProps {
   initialTargetPlayer?: LeaderboardEntry | null;
   initialGiftMode?: 'money' | 'fish' | 'food';
   initialTab?: 'friends' | 'search' | 'profile' | 'inbox';
+  liveInboxEvents?: InboxEventDoc[];
   pendingSentFriendUids: Set<string>;
   onEnsurePlayerReady: () => Promise<string | null>;
   onSendFriendRequest: (target: {
@@ -71,6 +75,7 @@ export function PlayersModal({
   initialTargetPlayer = null,
   initialGiftMode = 'money',
   initialTab = 'friends',
+  liveInboxEvents,
   pendingSentFriendUids,
   onEnsurePlayerReady,
   onSendFriendRequest,
@@ -89,9 +94,15 @@ export function PlayersModal({
   const [queryText, setQueryText] = useState('');
   const [results, setResults] = useState<LeaderboardEntry[]>([]);
   const [friendsList, setFriendsList] = useState<LeaderboardEntry[]>([]);
-  const [incomingReqs, setIncomingReqs] = useState<FriendRequestDoc[]>([]);
-  const [outgoingReqs, setOutgoingReqs] = useState<FriendRequestDoc[]>([]);
-  const [inbox, setInbox] = useState<InboxEventDoc[]>([]);
+  const [incomingReqs, setIncomingReqs] = useState<FriendRequestDoc[]>(() =>
+    uid ? (getCachedIncomingFriendRequests(uid) ?? []) : []
+  );
+  const [outgoingReqs, setOutgoingReqs] = useState<FriendRequestDoc[]>(() =>
+    uid ? (getCachedOutgoingFriendRequests(uid) ?? []) : []
+  );
+  const [inbox, setInbox] = useState<InboxEventDoc[]>(() =>
+    liveInboxEvents ?? (uid ? (getCachedInboxEvents(uid) ?? []) : [])
+  );
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reqBusyId, setReqBusyId] = useState<string | null>(null);
@@ -120,8 +131,15 @@ export function PlayersModal({
   const friendCapacity = getFriendCapacity(save);
   const nextSlotPrice = getNextFriendSlotPrice(save);
 
+  useEffect(() => {
+    if (liveInboxEvents) {
+      setInbox(liveInboxEvents);
+    }
+  }, [liveInboxEvents]);
+
   const fetchFriendsAndRequests = async () => {
-    setLoading(true);
+    const hasCachedFriends = friendUids.length === 0 || friendsList.length > 0;
+    if (!hasCachedFriends) setLoading(true);
     setErrorMsg('');
     try {
       const actorUid = uid;
@@ -154,9 +172,14 @@ export function PlayersModal({
   };
 
   const fetchInbox = async () => {
-    const actorUid = uid || (await onEnsurePlayerReady());
+    if (liveInboxEvents && liveInboxEvents.length > 0) {
+      setInbox(liveInboxEvents);
+      setLoading(false);
+      return;
+    }
+    const actorUid = uid;
     if (!actorUid) return;
-    setLoading(true);
+    if (inbox.length === 0) setLoading(true);
     try {
       const list = await loadInboxEvents(actorUid);
       setInbox(list);

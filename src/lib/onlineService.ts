@@ -175,6 +175,11 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     wheelFreeSpins: Math.max(0, Math.min(5, Math.floor(state.wheelFreeSpins ?? 5))),
     friendUids,
     friendSlotUpgrades,
+    lastStarterPackAt: Math.max(0, Math.round(state.lastStarterPackAt ?? 0)),
+    productionLevels: state.productionLevels ?? {},
+    productionLastClaimAt: Math.max(0, Math.round(state.productionLastClaimAt ?? 0)),
+    discoveredSpeciesIds: Array.from(new Set(state.discoveredSpeciesIds ?? [])).slice(0, 300),
+    claimedCollectionIds: Array.from(new Set(state.claimedCollectionIds ?? [])).slice(0, 60),
     totalCasesOpened: Math.max(0, Math.floor(state.totalCasesOpened ?? 0)),
     totalFishSold: Math.max(0, Math.floor(state.totalFishSold ?? 0)),
     totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
@@ -363,6 +368,34 @@ export function mergeOnlineDocIntoSave(
       typeof onlineData.friendSlotUpgrades === 'number'
         ? Math.max(0, Math.min(100, Math.floor(onlineData.friendSlotUpgrades)))
         : base.friendSlotUpgrades ?? 0,
+    lastStarterPackAt:
+      typeof onlineData.lastStarterPackAt === 'number'
+        ? Math.max(base.lastStarterPackAt ?? 0, onlineData.lastStarterPackAt)
+        : base.lastStarterPackAt ?? 0,
+    productionLevels:
+      onlineData.productionLevels && typeof onlineData.productionLevels === 'object'
+        ? (onlineData.productionLevels as GameSaveData['productionLevels'])
+        : base.productionLevels ?? {},
+    productionLastClaimAt:
+      typeof onlineData.productionLastClaimAt === 'number'
+        ? onlineData.productionLastClaimAt
+        : base.productionLastClaimAt ?? 0,
+    discoveredSpeciesIds: Array.isArray(onlineData.discoveredSpeciesIds)
+      ? Array.from(
+          new Set([
+            ...(base.discoveredSpeciesIds ?? []),
+            ...(onlineData.discoveredSpeciesIds as string[]).filter((x) => typeof x === 'string'),
+          ])
+        ).slice(0, 300)
+      : base.discoveredSpeciesIds ?? [],
+    claimedCollectionIds: Array.isArray(onlineData.claimedCollectionIds)
+      ? Array.from(
+          new Set([
+            ...(base.claimedCollectionIds ?? []),
+            ...(onlineData.claimedCollectionIds as string[]).filter((x) => typeof x === 'string'),
+          ])
+        ).slice(0, 60)
+      : base.claimedCollectionIds ?? [],
     totalCasesOpened:
       typeof onlineData.totalCasesOpened === 'number' ? onlineData.totalCasesOpened : base.totalCasesOpened,
     totalFishSold: typeof onlineData.totalFishSold === 'number' ? onlineData.totalFishSold : base.totalFishSold,
@@ -601,16 +634,6 @@ function pushInboxEventSafe(
   return writePromise;
 }
 
-function pushInboxEvent(
-  toUid: string,
-  event: Omit<InboxEventDoc, 'id' | 'read' | 'createdAtMs' | 'createdAt'>
-): Promise<void> {
-  const timeout = new Promise<void>((resolve) => {
-    setTimeout(resolve, 1800);
-  });
-  return Promise.race([pushInboxEventSafe(toUid, event), timeout]);
-}
-
 function mapInboxDoc(id: string, data: Record<string, unknown>): InboxEventDoc {
   return {
     id,
@@ -626,15 +649,55 @@ function mapInboxDoc(id: string, data: Record<string, unknown>): InboxEventDoc {
   };
 }
 
+const inboxCache = new Map<string, InboxEventDoc[]>();
+const incomingFriendReqCache = new Map<string, FriendRequestDoc[]>();
+const outgoingFriendReqCache = new Map<string, FriendRequestDoc[]>();
+let openMarketCache: MarketListingDoc[] | null = null;
+const myListingsCache = new Map<string, MarketListingDoc[]>();
+const incomingOffersCache = new Map<string, MarketOfferDoc[]>();
+const outgoingOffersCache = new Map<string, MarketOfferDoc[]>();
+
+export function getCachedInboxEvents(uid: string): InboxEventDoc[] | null {
+  return inboxCache.get(uid) ?? null;
+}
+
+export function getCachedIncomingFriendRequests(uid: string): FriendRequestDoc[] | null {
+  return incomingFriendReqCache.get(uid) ?? null;
+}
+
+export function getCachedOutgoingFriendRequests(uid: string): FriendRequestDoc[] | null {
+  return outgoingFriendReqCache.get(uid) ?? null;
+}
+
+export function getCachedOpenMarketListings(): MarketListingDoc[] | null {
+  return openMarketCache;
+}
+
+export function getCachedMyMarketListings(uid: string): MarketListingDoc[] | null {
+  return myListingsCache.get(uid) ?? null;
+}
+
+export function getCachedIncomingOffers(uid: string): MarketOfferDoc[] | null {
+  return incomingOffersCache.get(uid) ?? null;
+}
+
+export function getCachedOutgoingOffers(uid: string): MarketOfferDoc[] | null {
+  return outgoingOffersCache.get(uid) ?? null;
+}
+
 export function subscribeInboxNotifications(
   uid: string,
   onEvents: (events: InboxEventDoc[]) => void
 ): () => void {
-  const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(20));
+  const cached = inboxCache.get(uid);
+  if (cached) onEvents(cached);
+  const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(25));
   return onSnapshot(
     q,
     (snap) => {
-      onEvents(snap.docs.map((d) => mapInboxDoc(d.id, d.data() as Record<string, unknown>)));
+      const list = snap.docs.map((d) => mapInboxDoc(d.id, d.data() as Record<string, unknown>));
+      inboxCache.set(uid, list);
+      onEvents(list);
     },
     (err) => {
       console.error('Inbox listener warning:', err);
@@ -645,9 +708,11 @@ export function subscribeInboxNotifications(
 export async function loadInboxEvents(uid: string): Promise<InboxEventDoc[]> {
   const path = `inbox/${uid}/events`;
   try {
-    const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(40));
+    const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(30));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => mapInboxDoc(d.id, d.data() as Record<string, unknown>));
+    const list = snap.docs.map((d) => mapInboxDoc(d.id, d.data() as Record<string, unknown>));
+    inboxCache.set(uid, list);
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -678,12 +743,14 @@ export async function loadIncomingFriendRequests(uid: string): Promise<FriendReq
       collection(db, 'friendRequests'),
       where('toUid', '==', uid),
       where('status', '==', 'pending'),
-      limit(40)
+      limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const list = snap.docs
       .map((d) => mapFriendRequestDoc(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    incomingFriendReqCache.set(uid, list);
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -696,12 +763,14 @@ export async function loadOutgoingFriendRequests(uid: string): Promise<FriendReq
       collection(db, 'friendRequests'),
       where('fromUid', '==', uid),
       where('status', '==', 'pending'),
-      limit(40)
+      limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const list = snap.docs
       .map((d) => mapFriendRequestDoc(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    outgoingFriendReqCache.set(uid, list);
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -944,7 +1013,7 @@ export async function sendMoneyToPlayer(
       });
     });
 
-    await pushInboxEvent(toUid, {
+    void pushInboxEventSafe(toUid, {
       type: 'money_received',
       fromUid,
       fromName,
@@ -1019,7 +1088,7 @@ export async function sendFishGiftToPlayer(
       });
     });
 
-    await pushInboxEvent(toUid, {
+    void pushInboxEventSafe(toUid, {
       type: 'fish_gift',
       fromUid,
       fromName,
@@ -1072,7 +1141,7 @@ export async function sendFoodGiftToPlayer(
     });
 
     const food = getFoodById(foodId);
-    await pushInboxEvent(toUid, {
+    void pushInboxEventSafe(toUid, {
       type: 'food_gift',
       fromUid,
       fromName,
@@ -1091,18 +1160,40 @@ export async function sendFoodGiftToPlayer(
 // ATOMIC ONLINE MARKETPLACE (LISTINGS + OFFERS + ESCROW + ZERO-LOSS TRADES)
 // ============================================================================
 
+export function subscribeOpenMarketListings(
+  onListings: (listings: MarketListingDoc[]) => void
+): () => void {
+  if (openMarketCache) onListings(openMarketCache);
+  const q = query(collection(db, 'marketListings'), where('status', '==', 'open'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapListingDoc(d.id, d.data()))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      openMarketCache = list;
+      onListings(list);
+    },
+    (err) => {
+      console.error('Market listener warning:', err);
+    }
+  );
+}
+
 export async function loadOpenMarketListings(): Promise<MarketListingDoc[]> {
   const path = 'marketListings';
   try {
     const q = query(
       collection(db, 'marketListings'),
       where('status', '==', 'open'),
-      limit(80)
+      limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const list = snap.docs
       .map((d) => mapListingDoc(d.id, d.data()))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    openMarketCache = list;
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1114,12 +1205,14 @@ export async function loadMyMarketListings(uid: string): Promise<MarketListingDo
     const q = query(
       collection(db, 'marketListings'),
       where('sellerUid', '==', uid),
-      limit(60)
+      limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const list = snap.docs
       .map((d) => mapListingDoc(d.id, d.data()))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    myListingsCache.set(uid, list);
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1331,7 +1424,7 @@ export async function buyMarketListingNow(buyerUid: string, listingId: string): 
       });
     });
 
-    await pushInboxEvent(sellerUid, {
+    void pushInboxEventSafe(sellerUid, {
       type: 'market_sold',
       fromUid: buyerUid,
       fromName: buyerName,
@@ -1424,7 +1517,7 @@ export async function createMarketOffer(
       });
     });
 
-    await pushInboxEvent(sellerUid, {
+    void pushInboxEventSafe(sellerUid, {
       type: 'market_offer',
       fromUid: buyerUid,
       fromName: buyerName,
@@ -1446,12 +1539,14 @@ export async function loadIncomingOffers(sellerUid: string): Promise<MarketOffer
     const q = query(
       collection(db, 'marketOffers'),
       where('sellerUid', '==', sellerUid),
-      limit(60)
+      limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const list = snap.docs
       .map((d) => mapOfferDoc(d.id, d.data()))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    incomingOffersCache.set(sellerUid, list);
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1463,12 +1558,14 @@ export async function loadMyOutgoingOffers(buyerUid: string): Promise<MarketOffe
     const q = query(
       collection(db, 'marketOffers'),
       where('buyerUid', '==', buyerUid),
-      limit(60)
+      limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs
+    const list = snap.docs
       .map((d) => mapOfferDoc(d.id, d.data()))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    outgoingOffersCache.set(buyerUid, list);
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1569,7 +1666,7 @@ export async function acceptMarketOffer(sellerUid: string, offerId: string): Pro
       });
     });
 
-    await pushInboxEvent(buyerUid, {
+    void pushInboxEventSafe(buyerUid, {
       type: 'offer_accepted',
       fromUid: sellerUid,
       fromName: sellerName,
@@ -1631,7 +1728,7 @@ export async function rejectOrCancelMarketOffer(
     });
 
     if (mode === 'reject' && notifyBuyerUid) {
-      await pushInboxEvent(notifyBuyerUid, {
+      void pushInboxEventSafe(notifyBuyerUid, {
         type: 'offer_rejected',
         fromUid: actorUid,
         fromName: 'Pazar',

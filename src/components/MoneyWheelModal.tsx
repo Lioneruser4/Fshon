@@ -502,7 +502,7 @@ export function MoneyWheelModal({
             )}
 
             <p className="text-[11px] text-sky-200/70 text-center leading-snug">
-              12 saatte 5 bedava + 10 bahisli dönüş. Çarpanlar: 0x (%60), 0.5x (%17.5), 1x (%11), 1.5x (%4.5), 2x (%4), 3x (%2.3), 10x (%0.6), 50x★ (%0.1).
+              12 saatte 5 bedava + 10 bahisli dönüş. Çarpanlar: 0x (%34), 0.5x (%21.8), 1x (%22), 1.5x (%15), 2x (%4.2), 3x (%2.3), 10x (%0.6), 50x★ (%0.1).
             </p>
           </div>
         </div>

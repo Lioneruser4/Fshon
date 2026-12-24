@@ -31,6 +31,8 @@ service cloud.firestore {
           'decorTransforms', 'foodInventory', 'fish', 'storedFish', 'upgrades',
           'wheelWindowStartAt', 'wheelSpinsUsedInWindow', 'wheelFreeSpins',
           'friendUids', 'friendSlotUpgrades',
+          'lastStarterPackAt', 'productionLevels', 'productionLastClaimAt',
+          'discoveredSpeciesIds', 'claimedCollectionIds',
           'totalCasesOpened', 'totalFishSold', 'totalEggsSold', 'totalPearlsCollected',
           'bestDropValue', 'createdAt', 'updatedAt'
         ])
@@ -51,6 +53,11 @@ service cloud.firestore {
         && (!('ownedThemeIds' in data) || (data.ownedThemeIds is list && data.ownedThemeIds.size() <= 30))
         && (!('friendUids' in data) || (data.friendUids is list && data.friendUids.size() <= 1010))
         && (!('friendSlotUpgrades' in data) || (data.friendSlotUpgrades is number && data.friendSlotUpgrades >= 0 && data.friendSlotUpgrades <= 100))
+        && (!('lastStarterPackAt' in data) || (data.lastStarterPackAt is number && data.lastStarterPackAt >= 0))
+        && (!('productionLastClaimAt' in data) || (data.productionLastClaimAt is number && data.productionLastClaimAt >= 0))
+        && (!('productionLevels' in data) || data.productionLevels is map)
+        && (!('discoveredSpeciesIds' in data) || (data.discoveredSpeciesIds is list && data.discoveredSpeciesIds.size() <= 300))
+        && (!('claimedCollectionIds' in data) || (data.claimedCollectionIds is list && data.claimedCollectionIds.size() <= 60))
         && (!('wheelSpinsUsedInWindow' in data) || (data.wheelSpinsUsedInWindow is number && data.wheelSpinsUsedInWindow >= 0 && data.wheelSpinsUsedInWindow <= 10))
         && (!('wheelFreeSpins' in data) || (data.wheelFreeSpins is number && data.wheelFreeSpins >= 0 && data.wheelFreeSpins <= 5));
     }

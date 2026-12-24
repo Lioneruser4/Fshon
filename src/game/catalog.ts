@@ -2734,28 +2734,29 @@ export interface WheelSegment {
 }
 
 /**
- * 16 slices summing to weight 100.00 (22.5° per slice):
- * - 0x ×3 (40.0% total, NEVER consecutive!)
- * - 1x (16.0%) + 1.5x ×2 (13.0%) + 2x (11.0%) = 40.0%
- * Wheel weights sum to exactly 100.00 (52.4% RTP — prevents billionaire inflation):
- * - 0x: 60.0%, 0.5x: 17.5%, 1x: 11.0%, 1.5x: 4.5%, 2x: 4.0%, 3x: 2.3%, 10x: 0.6%, 50x: 0.1%
+ * 16 slices summing to weight 100.00 (22.5° per slice, 81.7% RTP):
+ * - 0x ×4: 34.0% (spaced evenly, never consecutive — down from 60%!)
+ * - 0.5x ×3: 21.8%
+ * - 1x ×3: 22.0%
+ * - 1.5x ×2: 15.0% (boosted from 4.5%!)
+ * - 2x: 4.2%, 3x: 2.3%, 10x: 0.6%, 50x★: 0.1%
  */
 export const WHEEL_SEGMENTS: WheelSegment[] = [
-  { multiplier: 0, label: '0x', color: '#1e293b', weight: 10.0 },
-  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 6.0 },
-  { multiplier: 1, label: '1x', color: '#0d9488', weight: 5.5 },
-  { multiplier: 0, label: '0x', color: '#0f172a', weight: 10.0 },
-  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 4.5 },
-  { multiplier: 0, label: '0x', color: '#334155', weight: 10.0 },
-  { multiplier: 2, label: '2x', color: '#2563eb', weight: 4.0 },
-  { multiplier: 0.5, label: '0.5x', color: '#0369a1', weight: 6.0 },
-  { multiplier: 0, label: '0x', color: '#1e293b', weight: 10.0 },
+  { multiplier: 0, label: '0x', color: '#1e293b', weight: 8.5 },
+  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 7.5 },
+  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 7.5 },
+  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.5 },
+  { multiplier: 0, label: '0x', color: '#0f172a', weight: 8.5 },
+  { multiplier: 2, label: '2x', color: '#2563eb', weight: 4.2 },
+  { multiplier: 0.5, label: '0.5x', color: '#0369a1', weight: 7.5 },
+  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.5 },
+  { multiplier: 0, label: '0x', color: '#334155', weight: 8.5 },
   { multiplier: 3, label: '3x', color: '#7c3aed', weight: 2.3 },
-  { multiplier: 0, label: '0x', color: '#0f172a', weight: 10.0 },
-  { multiplier: 1, label: '1x', color: '#0d9488', weight: 5.5 },
-  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 5.5 },
+  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 7.5 },
+  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 6.8 },
+  { multiplier: 0, label: '0x', color: '#1e293b', weight: 8.5 },
   { multiplier: 10, label: '10x', color: '#ea580c', weight: 0.6 },
-  { multiplier: 0, label: '0x', color: '#334155', weight: 10.0 },
+  { multiplier: 1, label: '1x', color: '#0d9488', weight: 7.0 },
   { multiplier: 50, label: '50x★', color: '#d97706', weight: 0.1 },
 ];
 
@@ -2937,3 +2938,147 @@ export function getFishPersonality(sp: FishSpecies): FishPersonality {
   }
   return sp.swimSpeed >= 7.5 ? 'playful' : 'social';
 }
+
+export const PRODUCTION_UNITS: Array<{
+  id: 'pearl_oyster' | 'coral_farm' | 'golden_kelp' | 'abyss_lab';
+  name: Record<'tr' | 'az' | 'en', string>;
+  desc: Record<'tr' | 'az' | 'en', string>;
+  color: string;
+  maxLevel: number;
+  levelPrices: number[];
+  hourlyIncomeByLevel: number[];
+}> = [
+  {
+    id: 'pearl_oyster',
+    name: { tr: 'İnci İstiridyesi', az: 'Mirvari İstiridyəsi', en: 'Pearl Oyster' },
+    desc: {
+      tr: 'Düzenli aralıklarla parlak inci üretir.',
+      az: 'Daimi olaraq parlaq mirvari istehsal edir.',
+      en: 'Steadily cultivates lustrous pearls.',
+    },
+    color: '#38bdf8',
+    maxLevel: 5,
+    levelPrices: [1200, 2600, 5200, 9500, 16000],
+    hourlyIncomeByLevel: [35, 75, 130, 200, 290],
+  },
+  {
+    id: 'coral_farm',
+    name: { tr: 'Mercan Çiftliği', az: 'Mərcan Ferması', en: 'Coral Farm' },
+    desc: {
+      tr: 'Canlı resif parçaları yetiştirip satar.',
+      az: 'Canlı rif parçaları yetişdirib satır.',
+      en: 'Grows and sells vibrant reef fragments.',
+    },
+    color: '#fb7185',
+    maxLevel: 5,
+    levelPrices: [3500, 7000, 13000, 22000, 36000],
+    hourlyIncomeByLevel: [95, 195, 330, 500, 720],
+  },
+  {
+    id: 'golden_kelp',
+    name: { tr: 'Altın Yosun Bahçesi', az: 'Qızıl Yosun Bağçası', en: 'Golden Kelp Garden' },
+    desc: {
+      tr: 'Nadir mineral yosunlardan yüksek gelir sağlar.',
+      az: 'Nadir mineral yosunlardan yüksək gəlir verir.',
+      en: 'Harvests mineral-rich golden kelp.',
+    },
+    color: '#fbbf24',
+    maxLevel: 5,
+    levelPrices: [9000, 18000, 34000, 60000, 98000],
+    hourlyIncomeByLevel: [240, 490, 820, 1250, 1800],
+  },
+  {
+    id: 'abyss_lab',
+    name: { tr: 'Derin Resif Laboratuvarı', az: 'Dərin Rif Laboratoriyası', en: 'Deep Reef Lab' },
+    desc: {
+      tr: 'Efsanevi deniz kristallerini işleyerek kazanç üretir.',
+      az: 'Əfsanəvi dəniz kristallarını emal edərək gəlir yaradır.',
+      en: 'Refines rare abyssal reef crystals.',
+    },
+    color: '#a78bfa',
+    maxLevel: 5,
+    levelPrices: [22000, 45000, 85000, 150000, 240000],
+    hourlyIncomeByLevel: [560, 1150, 1950, 3000, 4300],
+  },
+];
+
+export const COLLECTION_MILESTONES: Array<{
+  id: string;
+  kind: 'count' | 'rarity';
+  targetCount?: number;
+  rarity?: RarityId;
+  rewardCash: number;
+  label: Record<'tr' | 'az' | 'en', string>;
+}> = [
+  {
+    id: 'col_5',
+    kind: 'count',
+    targetCount: 5,
+    rewardCash: 250,
+    label: { tr: '5 farklı tür keşfet', az: '5 fərqli növ kəşf et', en: 'Discover 5 species' },
+  },
+  {
+    id: 'col_10',
+    kind: 'count',
+    targetCount: 10,
+    rewardCash: 650,
+    label: { tr: '10 farklı tür keşfet', az: '10 fərqli növ kəşf et', en: 'Discover 10 species' },
+  },
+  {
+    id: 'col_20',
+    kind: 'count',
+    targetCount: 20,
+    rewardCash: 1800,
+    label: { tr: '20 farklı tür keşfet', az: '20 fərqli növ kəşf et', en: 'Discover 20 species' },
+  },
+  {
+    id: 'col_35',
+    kind: 'count',
+    targetCount: 35,
+    rewardCash: 4500,
+    label: { tr: '35 farklı tür keşfet', az: '35 fərqli növ kəşf et', en: 'Discover 35 species' },
+  },
+  {
+    id: 'col_50',
+    kind: 'count',
+    targetCount: 50,
+    rewardCash: 10000,
+    label: { tr: '50 farklı tür keşfet', az: '50 fərqli növ kəşf et', en: 'Discover 50 species' },
+  },
+  {
+    id: 'col_rar_common',
+    kind: 'rarity',
+    rarity: 'common',
+    rewardCash: 800,
+    label: { tr: 'Tüm Sıradan türler', az: 'Bütün Adi növlər', en: 'All Common species' },
+  },
+  {
+    id: 'col_rar_rare',
+    kind: 'rarity',
+    rarity: 'rare',
+    rewardCash: 2000,
+    label: { tr: 'Tüm Nadir türler', az: 'Bütün Nadir növlər', en: 'All Rare species' },
+  },
+  {
+    id: 'col_rar_epic',
+    kind: 'rarity',
+    rarity: 'epic',
+    rewardCash: 5000,
+    label: { tr: 'Tüm Mor türler', az: 'Bütün Bənövşəyi növlər', en: 'All Epic species' },
+  },
+  {
+    id: 'col_rar_legendary',
+    kind: 'rarity',
+    rarity: 'legendary',
+    rewardCash: 12000,
+    label: { tr: 'Tüm Kırmızı türler', az: 'Bütün Qırmızı növlər', en: 'All Legendary species' },
+  },
+  {
+    id: 'col_rar_gold',
+    kind: 'rarity',
+    rarity: 'gold',
+    rewardCash: 30000,
+    label: { tr: 'Tüm Sarı türler', az: 'Bütün Sarı növlər', en: 'All Gold species' },
+  },
+];
+

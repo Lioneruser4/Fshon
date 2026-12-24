@@ -319,6 +319,32 @@ export interface GameSaveData {
   upgrades?: Partial<Record<UpgradeTrackId, number>>;
   friendUids?: string[];
   friendSlotUpgrades?: number;
+  lastStarterPackAt?: number;
+  productionLevels?: Partial<Record<ProductionUnitId, number>>;
+  productionLastClaimAt?: number;
+  discoveredSpeciesIds?: string[];
+  claimedCollectionIds?: string[];
+}
+
+export type ProductionUnitId = 'pearl_oyster' | 'coral_farm' | 'golden_kelp' | 'abyss_lab';
+
+export interface ProductionUnitDef {
+  id: ProductionUnitId;
+  name: Record<'tr' | 'az' | 'en', string>;
+  desc: Record<'tr' | 'az' | 'en', string>;
+  color: string;
+  maxLevel: number;
+  levelPrices: number[];
+  hourlyIncomeByLevel: number[];
+}
+
+export interface CollectionMilestoneDef {
+  id: string;
+  kind: 'count' | 'rarity';
+  targetCount?: number;
+  rarity?: RarityId;
+  rewardCash: number;
+  label: Record<'tr' | 'az' | 'en', string>;
 }
 
 export type UpgradeTrackId =

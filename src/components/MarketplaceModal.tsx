@@ -22,11 +22,16 @@ import {
   cancelMarketListing,
   createMarketListing,
   createMarketOffer,
+  getCachedIncomingOffers,
+  getCachedMyMarketListings,
+  getCachedOpenMarketListings,
+  getCachedOutgoingOffers,
   loadIncomingOffers,
   loadMyMarketListings,
   loadMyOutgoingOffers,
   loadOpenMarketListings,
   rejectOrCancelMarketOffer,
+  subscribeOpenMarketListings,
 } from '../lib/onlineService';
 import { FishPreviewIcon } from './FishPreviewIcon';
 
@@ -63,14 +68,21 @@ export function MarketplaceModal({
   onClose,
 }: MarketplaceModalProps) {
   const [tab, setTab] = useState<MarketTab>('browse');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !getCachedOpenMarketListings());
+  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [listings, setListings] = useState<MarketListingDoc[]>([]);
-  const [myListings, setMyListings] = useState<MarketListingDoc[]>([]);
-  const [incomingOffers, setIncomingOffers] = useState<MarketOfferDoc[]>([]);
-  const [outgoingOffers, setOutgoingOffers] = useState<MarketOfferDoc[]>([]);
+  const [listings, setListings] = useState<MarketListingDoc[]>(() => getCachedOpenMarketListings() ?? []);
+  const [myListings, setMyListings] = useState<MarketListingDoc[]>(() =>
+    uid ? (getCachedMyMarketListings(uid) ?? []) : []
+  );
+  const [incomingOffers, setIncomingOffers] = useState<MarketOfferDoc[]>(() =>
+    uid ? (getCachedIncomingOffers(uid) ?? []) : []
+  );
+  const [outgoingOffers, setOutgoingOffers] = useState<MarketOfferDoc[]>(() =>
+    uid ? (getCachedOutgoingOffers(uid) ?? []) : []
+  );
 
   // Filters
   const [search, setSearch] = useState('');
@@ -88,35 +100,54 @@ export function MarketplaceModal({
   const [selectedFishUid, setSelectedFishUid] = useState<string | null>(null);
   const [askPriceInput, setAskPriceInput] = useState('');
 
+  const loadPersonal = async (targetUid?: string | null) => {
+    const actor = targetUid ?? uid;
+    if (!actor) {
+      setMyListings([]);
+      setIncomingOffers([]);
+      setOutgoingOffers([]);
+      return;
+    }
+    const [mine, inc, out] = await Promise.all([
+      loadMyMarketListings(actor).catch(() => []),
+      loadIncomingOffers(actor).catch(() => []),
+      loadMyOutgoingOffers(actor).catch(() => []),
+    ]);
+    setMyListings(mine);
+    setIncomingOffers(inc);
+    setOutgoingOffers(out);
+  };
+
   const loadAll = async () => {
-    setLoading(true);
+    const hasCache = listings.length > 0 || Boolean(getCachedOpenMarketListings());
+    if (!hasCache) setLoading(true);
+    setRefreshing(true);
     setErrorMsg('');
     try {
-      const open = await loadOpenMarketListings();
-      setListings(open);
-      if (uid) {
-        const [mine, inc, out] = await Promise.all([
-          loadMyMarketListings(uid),
-          loadIncomingOffers(uid),
-          loadMyOutgoingOffers(uid),
-        ]);
-        setMyListings(mine);
-        setIncomingOffers(inc);
-        setOutgoingOffers(out);
-      } else {
-        setMyListings([]);
-        setIncomingOffers([]);
-        setOutgoingOffers([]);
-      }
+      await Promise.all([
+        loadOpenMarketListings().then((open) => {
+          setListings(open);
+          setLoading(false);
+        }),
+        loadPersonal(uid),
+      ]);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err, 'Pazar yüklenemedi.'));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
+  // Real-time open market listener while modal is open (renders cached listings on frame 1!)
   useEffect(() => {
-    void loadAll();
+    const unsub = subscribeOpenMarketListings((open) => {
+      setListings(open);
+      setLoading(false);
+    });
+    setRefreshing(true);
+    void loadPersonal(uid).finally(() => setRefreshing(false));
+    return () => unsub();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
 
@@ -172,13 +203,13 @@ export function MarketplaceModal({
       await createMarketListing(actorUid, fishUid, price);
       setSelectedFishUid(null);
       setAskPriceInput('');
+      setBusyId(null);
       onToast('Balık pazara eklendi!');
-      await onRefreshOnlineState();
-      await loadAll();
       setTab('my_listings');
+      void onRefreshOnlineState().catch(() => {});
+      void loadPersonal(actorUid);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusyId(null);
     }
   };
@@ -190,12 +221,13 @@ export function MarketplaceModal({
       const actorUid = await resolveActorUid();
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       const res = await buyMarketListingNow(actorUid, listing.id);
+      setListings((prev) => prev.filter((item) => item.id !== listing.id));
+      setBusyId(null);
       onToast(`${res.speciesName} satın alındı (-${formatCoins(res.paid)})!`);
-      await onRefreshOnlineState();
-      await loadAll();
+      void onRefreshOnlineState().catch(() => {});
+      void loadPersonal(actorUid);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusyId(null);
     }
   };
@@ -215,13 +247,13 @@ export function MarketplaceModal({
       setOfferingListingId(null);
       setOfferAmount('');
       setOfferMessage('');
+      setBusyId(null);
       onToast(`Teklif gönderildi (${formatCoins(amt)} emanette).`);
-      await onRefreshOnlineState();
-      await loadAll();
       setTab('offers');
+      void onRefreshOnlineState().catch(() => {});
+      void loadPersonal(actorUid);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusyId(null);
     }
   };
@@ -233,12 +265,16 @@ export function MarketplaceModal({
       const actorUid = await resolveActorUid();
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await cancelMarketListing(actorUid, listingId);
+      setListings((prev) => prev.filter((item) => item.id !== listingId));
+      setMyListings((prev) =>
+        prev.map((item) => (item.id === listingId ? { ...item, status: 'cancelled' } : item))
+      );
+      setBusyId(null);
       onToast('İlan iptal edildi, balık iade edildi.');
-      await onRefreshOnlineState();
-      await loadAll();
+      void onRefreshOnlineState().catch(() => {});
+      void loadPersonal(actorUid);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusyId(null);
     }
   };
@@ -250,12 +286,15 @@ export function MarketplaceModal({
       const actorUid = await resolveActorUid();
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await acceptMarketOffer(actorUid, offerId);
+      setIncomingOffers((prev) =>
+        prev.map((o) => (o.id === offerId ? { ...o, status: 'accepted' } : o))
+      );
+      setBusyId(null);
       onToast('Teklif kabul edildi! Para hesabında, balık alıcıda.');
-      await onRefreshOnlineState();
-      await loadAll();
+      void onRefreshOnlineState().catch(() => {});
+      void loadPersonal(actorUid);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusyId(null);
     }
   };
@@ -267,16 +306,22 @@ export function MarketplaceModal({
       const actorUid = await resolveActorUid();
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await rejectOrCancelMarketOffer(actorUid, offerId, mode);
+      const nextStatus = mode === 'reject' ? 'rejected' : mode === 'refund' ? 'refunded' : 'cancelled';
+      if (mode === 'reject') {
+        setIncomingOffers((prev) => prev.map((o) => (o.id === offerId ? { ...o, status: nextStatus } : o)));
+      } else {
+        setOutgoingOffers((prev) => prev.map((o) => (o.id === offerId ? { ...o, status: nextStatus } : o)));
+      }
+      setBusyId(null);
       onToast(
         mode === 'reject'
           ? 'Teklif reddedildi, tutar alıcıya iade edildi.'
           : 'Emanetteki tutarın hesabına iade edildi.'
       );
-      await onRefreshOnlineState();
-      await loadAll();
+      void onRefreshOnlineState().catch(() => {});
+      void loadPersonal(actorUid);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusyId(null);
     }
   };
@@ -309,12 +354,12 @@ export function MarketplaceModal({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={loadAll}
-              disabled={loading}
+              onClick={() => void loadAll()}
+              disabled={refreshing}
               className="p-2 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 cursor-pointer"
               aria-label="Yenile"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -362,7 +407,7 @@ export function MarketplaceModal({
 
         {/* Content */}
         <div className="flex-1 min-h-0 overflow-y-auto drawer-scroll p-3 sm:p-4">
-          {loading && (
+          {loading && tab === 'browse' && listings.length === 0 && (
             <div className="py-10 flex items-center justify-center gap-2 text-sky-200 text-sm">
               <Loader2 className="w-4 h-4 animate-spin" />
               Yükleniyor...
@@ -370,7 +415,7 @@ export function MarketplaceModal({
           )}
 
           {/* BROWSE TAB */}
-          {!loading && tab === 'browse' && (
+          {!(loading && listings.length === 0) && tab === 'browse' && (
             <div className="space-y-3.5">
               {/* Filters */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-2 bg-[#051828] border border-white/10 rounded-xl p-3">
@@ -555,7 +600,7 @@ export function MarketplaceModal({
           )}
 
           {/* SELL TAB */}
-          {!loading && tab === 'sell' && (
+          {tab === 'sell' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {allOwnedFish.length === 0 ? (
                 <div className="col-span-full py-12 text-center text-sky-200/70 text-sm">
@@ -629,7 +674,7 @@ export function MarketplaceModal({
           )}
 
           {/* MY LISTINGS TAB */}
-          {!loading && tab === 'my_listings' && (
+          {tab === 'my_listings' && (
             <div className="space-y-2.5">
               {myListings.length === 0 ? (
                 <div className="py-12 text-center text-sky-200/70 text-sm">Henüz ilanın yok.</div>
@@ -668,7 +713,7 @@ export function MarketplaceModal({
           )}
 
           {/* OFFERS TAB */}
-          {!loading && tab === 'offers' && (
+          {tab === 'offers' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div>
                 <h3 className="font-display font-bold text-sm text-white mb-2.5">Gelen Teklifler</h3>

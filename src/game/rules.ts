@@ -1,10 +1,12 @@
 import {
   CASE_CATALOG,
+  COLLECTION_MILESTONES,
   DAILY_MISSION_DEFS,
   DAILY_REWARDS,
   DECOR_CATALOG,
   FISH_CATALOG,
   FOOD_CATALOG,
+  PRODUCTION_UNITS,
   RARITIES,
   RARITY_ORDER,
   STORAGE_UPGRADES,
@@ -31,6 +33,7 @@ import {
   GameSaveData,
   OwnedFish,
   PlayerProfile,
+  ProductionUnitId,
   RarityId,
   RouletteItem,
   TankCarcass,
@@ -53,6 +56,8 @@ export const WHEEL_FREE_SPIN_BET = 250;
 export const WHEEL_MAX_BET = 500_000;
 export const WHEEL_RESET_WINDOW_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const WHEEL_COOLDOWN_MS = 0;
+export const STARTER_PACK_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const PRODUCTION_CAP_MS = 12 * 60 * 60 * 1000; // Accumulates up to 12 hours
 
 export const BASE_FRIEND_SLOTS = 10;
 export const FRIEND_SLOT_STEP = 10;
@@ -204,9 +209,16 @@ export function makeUid(prefix: string, rand = Math.random): string {
  * Dynamic sell value grows as the player feeds rarer foods!
  */
 export function getFishSellValue(fish: OwnedFish): number {
+  if (fish.source === 'starter') return 0;
   const sp = getSpeciesById(fish.speciesId);
   const mult = Math.pow(Math.max(0.85, fish.growth), 1.3);
   return Math.max(5, Math.round(sp.sellPrice * mult));
+}
+
+export function recordDiscoveredSpecies(state: GameSaveData, speciesId: string): GameSaveData {
+  const prev = state.discoveredSpeciesIds ?? [];
+  if (prev.includes(speciesId)) return state;
+  return { ...state, discoveredSpeciesIds: [...prev, speciesId] };
 }
 
 export function normalizeOdds(odds: CaseOdds): Record<RarityId, number> {
@@ -1048,10 +1060,13 @@ export function addCaseFishWithAutoStorage(
     fish: newFish,
     placement: placed.placement,
     swappedOut: placed.swappedOut,
-    state: {
-      ...placed.state,
-      bestDropValue: Math.max(placed.state.bestDropValue, sp.sellPrice),
-    },
+    state: recordDiscoveredSpecies(
+      {
+        ...placed.state,
+        bestDropValue: Math.max(placed.state.bestDropValue, sp.sellPrice),
+      },
+      speciesId
+    ),
   };
 }
 
@@ -1149,6 +1164,9 @@ export function sellStoredFish(
     return { ok: false, error: 'Balık depoda bulunamadı.' };
   }
   const species = getSpeciesById(target.speciesId);
+  if (target.source === 'starter') {
+    return { ok: false, error: 'Ücretsiz başlangıç balığı satılamaz!' };
+  }
   if (isMarketOnlyFish(target)) {
     return { ok: false, error: 'Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!' };
   }
@@ -1188,27 +1206,57 @@ export function buyFish(
     fish,
     placement: placed.placement,
     swappedOut: placed.swappedOut,
-    state: {
-      ...placed.state,
-      balance: state.balance - species.buyPrice,
-    },
+    state: recordDiscoveredSpecies(
+      {
+        ...placed.state,
+        balance: state.balance - species.buyPrice,
+      },
+      species.id
+    ),
+  };
+}
+
+export function getStarterPackStatus(
+  state: GameSaveData,
+  nowMs = Date.now()
+): { ready: boolean; cooldownMs: number; hasFish: boolean } {
+  const hasFish = state.fish.length > 0 || (state.storedFish?.length ?? 0) > 0;
+  const lastAt = Math.max(0, state.lastStarterPackAt ?? 0);
+  const cooldownMs = Math.max(0, lastAt + STARTER_PACK_COOLDOWN_MS - nowMs);
+  return {
+    ready: !hasFish && cooldownMs <= 0,
+    cooldownMs,
+    hasFish,
   };
 }
 
 export function claimFreeStarterPack(
   state: GameSaveData,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  nowMs = Date.now()
 ): { ok: true; state: GameSaveData } | { ok: false; error: string } {
-  if (state.fish.length > 0) {
-    return { ok: false, error: 'Akvaryumda zaten balık var.' };
+  if (state.fish.length > 0 || (state.storedFish?.length ?? 0) > 0) {
+    return { ok: false, error: 'Akvaryumda veya depoda zaten balık var.' };
+  }
+  const status = getStarterPackStatus(state, nowMs);
+  if (status.cooldownMs > 0) {
+    const hrs = Math.floor(status.cooldownMs / (60 * 60 * 1000));
+    const mins = Math.max(1, Math.ceil((status.cooldownMs % (60 * 60 * 1000)) / 60000));
+    return {
+      ok: false,
+      error: `Ücretsiz 5 balık 12 saatte bir alınabilir. Kalan: ${hrs}s ${mins}dk`,
+    };
   }
   const starterIds = ['clownfish', 'neon_tetra', 'guppy', 'goldfish', 'cardinalfish'];
   const newFish = starterIds.map((id) => createFishInstance(id, 'starter', rng, 92));
+  const mergedDiscovered = Array.from(new Set([...(state.discoveredSpeciesIds ?? []), ...starterIds]));
   return {
     ok: true,
     state: {
       ...state,
       fish: newFish,
+      lastStarterPackAt: nowMs,
+      discoveredSpeciesIds: mergedDiscovered,
     },
   };
 }
@@ -1323,6 +1371,9 @@ export function sellFish(
     return { ok: false, error: 'Balık bulunamadı.' };
   }
   const species = getSpeciesById(target.speciesId);
+  if (target.source === 'starter') {
+    return { ok: false, error: 'Ücretsiz başlangıç balığı satılamaz!' };
+  }
   if (isMarketOnlyFish(target)) {
     return { ok: false, error: 'Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!' };
   }
@@ -1395,10 +1446,13 @@ export function hatchEgg(
     fish,
     placement: placed.placement,
     swappedOut: placed.swappedOut,
-    state: {
-      ...placed.state,
-      eggs: state.eggs.filter((e) => e.uid !== eggUid),
-    },
+    state: recordDiscoveredSpecies(
+      {
+        ...placed.state,
+        eggs: state.eggs.filter((e) => e.uid !== eggUid),
+      },
+      target.speciesId
+    ),
   };
 }
 
@@ -1725,10 +1779,140 @@ export function getTreasurePearlValue(state: GameSaveData, rng: () => number = M
   return Math.max(60, Math.round(base * roll));
 }
 
+// ============================================================================
+// PASSIVE PRODUCTION FARMS (İnci İstiridyesi / Mercan Çiftliği / etc.)
+// ============================================================================
+
+export function getProductionUnitLevel(state: GameSaveData, unitId: ProductionUnitId): number {
+  return Math.max(0, Math.floor(state.productionLevels?.[unitId] ?? 0));
+}
+
+export function getProductionRatePerHour(state: GameSaveData): number {
+  let total = 0;
+  for (const unit of PRODUCTION_UNITS) {
+    const lv = getProductionUnitLevel(state, unit.id);
+    if (lv > 0) {
+      total += unit.hourlyIncomeByLevel[Math.min(lv - 1, unit.hourlyIncomeByLevel.length - 1)] ?? 0;
+    }
+  }
+  return total;
+}
+
+export function getPendingProductionIncome(state: GameSaveData, nowMs = Date.now()): number {
+  const ratePerHour = getProductionRatePerHour(state);
+  if (ratePerHour <= 0) return 0;
+  const lastAt = state.productionLastClaimAt ?? 0;
+  if (lastAt <= 0) return 0;
+  const elapsedMs = Math.max(0, Math.min(PRODUCTION_CAP_MS, nowMs - lastAt));
+  return Math.floor((ratePerHour * elapsedMs) / (60 * 60 * 1000));
+}
+
+export function buyProductionUnit(
+  state: GameSaveData,
+  unitId: ProductionUnitId,
+  nowMs = Date.now()
+): { ok: true; state: GameSaveData; newLevel: number; price: number } | { ok: false; error: string } {
+  const unit = PRODUCTION_UNITS.find((u) => u.id === unitId);
+  if (!unit) return { ok: false, error: 'Üretim tesisi bulunamadı.' };
+  const currentLv = getProductionUnitLevel(state, unitId);
+  if (currentLv >= unit.maxLevel) return { ok: false, error: 'Maksimum seviyede!' };
+  const price = unit.levelPrices[currentLv] ?? 999999;
+  if (state.balance < price) return { ok: false, error: 'Yetersiz bakiye.' };
+
+  // Settle any pending production first so upgrading never loses accrued earnings
+  const pending = getPendingProductionIncome(state, nowMs);
+  return {
+    ok: true,
+    newLevel: currentLv + 1,
+    price,
+    state: {
+      ...state,
+      balance: state.balance - price + pending,
+      productionLevels: {
+        ...(state.productionLevels ?? {}),
+        [unitId]: currentLv + 1,
+      },
+      productionLastClaimAt: nowMs,
+    },
+  };
+}
+
+export function claimProductionIncome(
+  state: GameSaveData,
+  nowMs = Date.now()
+): { ok: true; state: GameSaveData; earned: number } | { ok: false; error: string } {
+  const earned = getPendingProductionIncome(state, nowMs);
+  if (earned <= 0) return { ok: false, error: 'Henüz toplanacak üretim yok.' };
+  return {
+    ok: true,
+    earned,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      productionLastClaimAt: nowMs,
+    },
+  };
+}
+
+// ============================================================================
+// COLLECTION / AQUARIUM ALBUM MILESTONES
+// ============================================================================
+
+export function getDiscoveredSpeciesSet(state: GameSaveData): Set<string> {
+  const set = new Set<string>(state.discoveredSpeciesIds ?? []);
+  for (const f of state.fish) set.add(f.speciesId);
+  for (const f of state.storedFish ?? []) set.add(f.speciesId);
+  return set;
+}
+
+export function getCollectionMilestoneStatuses(state: GameSaveData) {
+  const discovered = getDiscoveredSpeciesSet(state);
+  const claimed = new Set(state.claimedCollectionIds ?? []);
+  return COLLECTION_MILESTONES.map((def) => {
+    let current = 0;
+    let target = 1;
+    if (def.kind === 'count') {
+      current = discovered.size;
+      target = def.targetCount ?? 5;
+    } else if (def.rarity) {
+      const allInRarity = FISH_CATALOG.filter((sp) => sp.rarity === def.rarity);
+      target = Math.max(1, allInRarity.length);
+      current = allInRarity.filter((sp) => discovered.has(sp.id)).length;
+    }
+    const isClaimed = claimed.has(def.id);
+    const ready = !isClaimed && current >= target;
+    return { def, current, target, claimed: isClaimed, ready };
+  });
+}
+
+export function claimCollectionMilestone(
+  state: GameSaveData,
+  milestoneId: string
+): { ok: true; state: GameSaveData; rewardCash: number } | { ok: false; error: string } {
+  const statuses = getCollectionMilestoneStatuses(state);
+  const hit = statuses.find((s) => s.def.id === milestoneId);
+  if (!hit) return { ok: false, error: 'Koleksiyon hedefi bulunamadı.' };
+  if (hit.claimed) return { ok: false, error: 'Bu ödül zaten alındı.' };
+  if (!hit.ready) return { ok: false, error: 'Bu hedef henüz tamamlanmadı.' };
+  const discovered = Array.from(getDiscoveredSpeciesSet(state));
+  return {
+    ok: true,
+    rewardCash: hit.def.rewardCash,
+    state: {
+      ...state,
+      balance: state.balance + hit.def.rewardCash,
+      discoveredSpeciesIds: discovered,
+      claimedCollectionIds: [...(state.claimedCollectionIds ?? []), milestoneId],
+    },
+  };
+}
+
 export function getClaimableRewardsCount(state: GameSaveData, nowMs = Date.now()): number {
   const daily = canClaimDailyReward(state, nowMs) ? 1 : 0;
   const missions = getMissionStatuses(state, nowMs).filter((m) => m.ready).length;
-  return daily + missions;
+  const production = getPendingProductionIncome(state, nowMs) >= 10 ? 1 : 0;
+  const collection = getCollectionMilestoneStatuses(state).filter((c) => c.ready).length;
+  return daily + missions + production + collection;
 }
 
 export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | null = null): GameSaveData {
@@ -2037,6 +2221,47 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
       typeof obj.friendSlotUpgrades === 'number' && Number.isFinite(obj.friendSlotUpgrades)
         ? Math.max(0, Math.min(100, Math.floor(obj.friendSlotUpgrades)))
         : 0,
+    lastStarterPackAt:
+      typeof obj.lastStarterPackAt === 'number' && Number.isFinite(obj.lastStarterPackAt)
+        ? Math.max(0, obj.lastStarterPackAt)
+        : 0,
+    productionLevels: (() => {
+      const validUnits = new Set(PRODUCTION_UNITS.map((u) => u.id));
+      const clean: Partial<Record<ProductionUnitId, number>> = {};
+      if (obj.productionLevels && typeof obj.productionLevels === 'object') {
+        for (const [k, v] of Object.entries(obj.productionLevels as Record<string, unknown>)) {
+          if (validUnits.has(k as ProductionUnitId) && typeof v === 'number' && Number.isFinite(v)) {
+            const def = PRODUCTION_UNITS.find((u) => u.id === k);
+            clean[k as ProductionUnitId] = Math.max(0, Math.min(def?.maxLevel ?? 5, Math.floor(v)));
+          }
+        }
+      }
+      return clean;
+    })(),
+    productionLastClaimAt:
+      typeof obj.productionLastClaimAt === 'number' && Number.isFinite(obj.productionLastClaimAt)
+        ? Math.max(0, obj.productionLastClaimAt)
+        : 0,
+    discoveredSpeciesIds: (() => {
+      const discovered = new Set<string>();
+      if (Array.isArray(obj.discoveredSpeciesIds)) {
+        for (const id of obj.discoveredSpeciesIds) {
+          if (typeof id === 'string' && validSpecies.has(id)) discovered.add(id);
+        }
+      }
+      for (const f of fish) discovered.add(f.speciesId);
+      for (const f of storedFish) discovered.add(f.speciesId);
+      return Array.from(discovered);
+    })(),
+    claimedCollectionIds: Array.isArray(obj.claimedCollectionIds)
+      ? Array.from(
+          new Set(
+            (obj.claimedCollectionIds as unknown[]).filter(
+              (x): x is string => typeof x === 'string' && COLLECTION_MILESTONES.some((m) => m.id === x)
+            )
+          )
+        )
+      : [],
   };
 }
 

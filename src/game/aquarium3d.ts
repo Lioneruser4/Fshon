@@ -540,16 +540,16 @@ export function createAquarium3D(
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
-    if (currentQualityMode === 'low') return Math.min(raw, 0.85);
-    if (currentQualityMode === 'high') return Math.min(raw, 1.75);
-    return Math.min(raw, isMobileDevice ? 1.25 : 1.5);
+    if (currentQualityMode === 'low') return Math.min(raw, isMobileDevice ? 0.75 : 0.85);
+    if (currentQualityMode === 'high') return Math.min(raw, isMobileDevice ? 1.35 : 1.75);
+    return Math.min(raw, isMobileDevice ? 1.0 : 1.5);
   };
 
   let width = Math.max(320, container.clientWidth || window.innerWidth);
   let height = Math.max(240, container.clientHeight || window.innerHeight);
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && !isMobileDevice,
     powerPreference: isMobileDevice ? 'low-power' : 'high-performance',
     stencil: false,
   });
@@ -1128,7 +1128,7 @@ export function createAquarium3D(
   scene.add(kelpInst);
 
   // Crisp rising aquarium air bubbles across the tall panoramic tank
-  const BUBBLE_COUNT = isMobileDevice ? 36 : 68;
+  const BUBBLE_COUNT = isMobileDevice ? 20 : 68;
   const bubbleInst = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.15, 6, 6),
     new THREE.MeshBasicMaterial({
@@ -2766,18 +2766,32 @@ export function createAquarium3D(
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
 
+  let lastRenderAt = 0;
+
   function tick() {
     if (disposed) return;
-    if (document.hidden || suspended) {
+    if (document.hidden || suspended || screenState === 'paused') {
       lastTime = performance.now();
       frameId = window.setTimeout(tick, 220);
       return;
     }
     const now = performance.now();
+    const targetFrameMs = isSoftwareGl
+      ? 80
+      : currentQualityMode === 'low'
+      ? 42
+      : isMobileDevice && currentQualityMode === 'auto'
+      ? 33
+      : 0;
+    if (targetFrameMs > 0 && lastRenderAt > 0 && now - lastRenderAt < targetFrameMs - 2) {
+      frameId = requestAnimationFrame(tick);
+      return;
+    }
     const dt = Math.min(Math.max((now - lastTime) * 0.001, 0.001), 0.08);
     lastTime = now;
-    if (screenState !== 'paused') update(dt);
-    if (now - lastProjUpdate >= (isMobileDevice ? 65 : 42)) {
+    lastRenderAt = now;
+    update(dt);
+    if (now - lastProjUpdate >= (isMobileDevice ? 110 : 42)) {
       lastProjUpdate = now;
       updateProjections();
     }

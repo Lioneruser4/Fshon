@@ -49,12 +49,15 @@ import {
   buyFoodPack,
   buyFriendSlots,
   buyOrEquipTheme,
+  buyProductionUnit,
   buyUpgrade,
   calculateNetWorth,
+  claimCollectionMilestone,
   claimDailyMission,
   claimDailyReward,
   claimFreeStarterPack,
   claimPassiveIncome,
+  claimProductionIncome,
   consumeFoodUnit,
   createCaseOpening,
   createInitialSaveState,
@@ -89,6 +92,7 @@ import {
   getCachedOnlinePlayer,
   loadIncomingFriendRequests,
   loadOnlinePlayer,
+  loadOpenMarketListings,
   loadOutgoingFriendRequests,
   mergeOnlineDocIntoSave,
   saveOnlinePlayerState,
@@ -98,6 +102,7 @@ import {
 import { startSilentRenderBridge } from './lib/renderBridge';
 import {
   createLocalProfile,
+  flushSaveSync,
   loadBestStoredSave,
   loadGameSync,
   loadLocalProfileSync,
@@ -112,7 +117,15 @@ import {
   initTelegramViewport,
   requestLandscapeLock,
 } from './game/telegram';
-import { CaseOpeningResult, DockTab, GameSaveData, GameScreenState, PlayerProfile, UpgradeTrackId } from './game/types';
+import {
+  CaseOpeningResult,
+  DockTab,
+  GameSaveData,
+  GameScreenState,
+  PlayerProfile,
+  ProductionUnitId,
+  UpgradeTrackId,
+} from './game/types';
 
 function computeSyncFingerprint(s: GameSaveData): string {
   return JSON.stringify({
@@ -141,6 +154,11 @@ function computeSyncFingerprint(s: GameSaveData): string {
     te: s.totalEggsSold,
     tp: s.totalPearlsCollected ?? 0,
     bd: s.bestDropValue,
+    ls: s.lastStarterPackAt ?? 0,
+    pl: s.productionLevels ?? {},
+    plc: s.productionLastClaimAt ?? 0,
+    ds: (s.discoveredSpeciesIds ?? []).length,
+    cc: (s.claimedCollectionIds ?? []).length,
   });
 }
 
@@ -225,6 +243,7 @@ export default function App() {
   const [visitingMeta, setVisitingMeta] = useState<LeaderboardEntry | null>(null);
   const [incomingFriendReqCount, setIncomingFriendReqCount] = useState(0);
   const [pendingSentFriendUids, setPendingSentFriendUids] = useState<Set<string>>(() => new Set());
+  const [inboxEvents, setInboxEvents] = useState<InboxEventDoc[]>([]);
   const [unreadInboxCount, setUnreadInboxCount] = useState(0);
   const [liveNotification, setLiveNotification] = useState<InboxEventDoc | null>(null);
   const [sentPopup, setSentPopup] = useState<{ id: number; title: string; detail: string } | null>(null);
@@ -374,6 +393,7 @@ export default function App() {
           lastSyncedFingerprintRef.current = computeSyncFingerprint(saveRef.current);
           cloudReadyRef.current = true;
           void refreshFriendRequestsMeta(onlineUid);
+          void loadOpenMarketListings().catch(() => {});
           return;
         }
         const docData = await ensureAndSyncPlayer(onlineUid, saveRef.current);
@@ -387,6 +407,7 @@ export default function App() {
         }
         cloudReadyRef.current = true;
         void refreshFriendRequestsMeta(onlineUid);
+        void loadOpenMarketListings().catch(() => {});
       } catch {
         // Stay seamlessly playable offline; silent bridge retries when reachable
         cloudReadyRef.current = false;
@@ -404,6 +425,7 @@ export default function App() {
     seenInboxIdsRef.current = new Set();
 
     const unsub = subscribeInboxNotifications(onlineUid, (events) => {
+      setInboxEvents(events);
       const unread = events.filter((e) => !e.read).length;
       setUnreadInboxCount(unread);
 
@@ -694,6 +716,7 @@ export default function App() {
   useEffect(() => {
     const flushTimestamp = () => {
       saveGameSync({ ...saveRef.current, lastTickAt: Date.now() });
+      flushSaveSync();
     };
     const handleVisibility = () => {
       if (document.hidden) {
@@ -1063,6 +1086,49 @@ export default function App() {
     [showToast]
   );
 
+  const handleBuyProductionUnit = useCallback(
+    (unitId: ProductionUnitId) => {
+      const now = Date.now();
+      const res = buyProductionUnit(saveRef.current, unitId, now);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      setIncomeClock(now);
+      soundEngine.playCaseReveal('rare');
+      showToast(`Üretim tesisi Lv.${res.newLevel} aktif! (-${formatCoins(res.price)})`);
+    },
+    [showToast]
+  );
+
+  const handleClaimProduction = useCallback(() => {
+    const now = Date.now();
+    const res = claimProductionIncome(saveRef.current, now);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    setIncomeClock(now);
+    soundEngine.playCoin();
+    showToast(`Üretim geliri toplandı: +${formatCoins(res.earned)}`);
+  }, [showToast]);
+
+  const handleClaimCollectionMilestone = useCallback(
+    (milestoneId: string) => {
+      const res = claimCollectionMilestone(saveRef.current, milestoneId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playCoin();
+      showToast(`Koleksiyon ödülü: +${formatCoins(res.rewardCash)}!`);
+    },
+    [showToast]
+  );
+
   const handleLogin = useCallback(
     (name: string) => {
       requestLandscapeLock();
@@ -1286,14 +1352,14 @@ export default function App() {
   }, []);
 
   const handleRescueStarterFish = useCallback(() => {
-    const res = claimFreeStarterPack(saveRef.current);
+    const res = claimFreeStarterPack(saveRef.current, Math.random, Date.now());
     if (!res.ok) {
       showToast(res.error);
       return;
     }
     setSave(res.state);
     soundEngine.playHatch();
-    showToast('+5 ücretsiz sade balık akvaryuma eklendi!');
+    showToast('+5 ücretsiz sade balık akvaryuma eklendi! (12 saatte bir)');
   }, [showToast]);
 
   const handleUpgradeTank = useCallback(() => {
@@ -1801,6 +1867,9 @@ export default function App() {
           lang={lang}
           onClaimDaily={handleClaimDailyReward}
           onClaimMission={handleClaimMission}
+          onBuyProduction={handleBuyProductionUnit}
+          onClaimProduction={handleClaimProduction}
+          onClaimCollection={handleClaimCollectionMilestone}
           onClose={() => setRewardsOpen(false)}
         />
       )}
@@ -1835,6 +1904,7 @@ export default function App() {
           initialTargetPlayer={playersGiftTarget}
           initialGiftMode={playersGiftMode}
           initialTab={playersModalTab}
+          liveInboxEvents={inboxEvents}
           pendingSentFriendUids={pendingSentFriendUids}
           onEnsurePlayerReady={ensurePlayerReady}
           onSendFriendRequest={handleSendFriendRequest}
