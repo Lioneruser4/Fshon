@@ -23,7 +23,7 @@
         "foodInventory": { "type": "object" },
         "fish": { "type": "array" },
         "storedFish": { "type": "array" },
-        "gameSave": { "type": "object" },
+        "gameExtras": { "type": "object" },
         "upgrades": { "type": "object" },
         "wheelWindowStartAt": { "type": "number" },
         "wheelSpinsUsedInWindow": { "type": "number" },

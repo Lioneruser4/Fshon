@@ -363,7 +363,7 @@ export default function App() {
         const docData = await ensureAndSyncPlayer(onlineUid, saveRef.current);
         if (cancelled) return;
         if (docData) {
-          const needsSaveMigration = !docData.gameSave;
+          const needsSaveMigration = !docData.gameExtras;
           setSave((prev) => {
             const merged = mergeOnlineDocIntoSave(prev, docData);
             lastSyncedFingerprintRef.current = needsSaveMigration ? '' : computeSyncFingerprint(merged);

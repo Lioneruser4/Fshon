@@ -22,29 +22,30 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
-    function isValidGameSave(data) {
+    function isValidGameExtras(data) {
       return data is map
-        && data.keys().hasAll(['balance', 'tankLevel', 'fish', 'storedFish', 'eggs', 'carcasses'])
-        && data.keys().hasOnly([
-          'version', 'profile', 'language', 'tankLevel', 'storageLevel', 'balance',
-          'dayCount', 'totalElapsedMs', 'lastTickAt', 'selectedFoodId', 'foodInventory',
-          'ownedDecorIds', 'activeDecorIds', 'decorTransforms', 'fish', 'storedFish',
-          'eggs', 'carcasses', 'totalEggsSold', 'totalFishSold', 'totalCasesOpened',
-          'totalFishDied', 'totalPredatorKills', 'totalCarcassesCleaned', 'bestDropValue',
-          'muted', 'lastWheelMultiplier', 'lastWheelSpinAt', 'wheelWindowStartAt',
-          'wheelSpinsUsedInWindow', 'wheelFreeSpins', 'wheelFreeSpinBet', 'qualityMode',
-          'lastIncomeClaimAt', 'pendingWheelWin', 'lastDailyRewardDay', 'dailyRewardStreak',
-          'missionDay', 'missionProgress', 'missionClaimed', 'totalPearlsCollected',
-          'totalWheelSpins', 'ownedThemeIds', 'activeThemeId', 'upgrades', 'friendUids',
-          'friendSlotUpgrades', 'lastStarterPackAt', 'productionLevels',
-          'productionLastClaimAt', 'discoveredSpeciesIds', 'claimedCollectionIds'
+        && data.keys().hasAll([
+          'language', 'dayCount', 'totalElapsedMs', 'lastTickAt', 'selectedFoodId',
+          'eggs', 'carcasses', 'muted'
         ])
-        && data.balance is number && data.balance >= 0 && data.balance <= 1000000000
-        && data.tankLevel is number && data.tankLevel >= 1 && data.tankLevel <= 20
-        && data.fish is list && data.fish.size() <= 120
-        && data.storedFish is list && data.storedFish.size() <= 1000
+        && data.keys().hasOnly([
+          'language', 'dayCount', 'totalElapsedMs', 'lastTickAt', 'selectedFoodId',
+          'eggs', 'carcasses', 'totalFishDied', 'totalPredatorKills',
+          'totalCarcassesCleaned', 'muted', 'lastWheelMultiplier', 'lastWheelSpinAt',
+          'wheelFreeSpinBet', 'qualityMode', 'lastIncomeClaimAt', 'pendingWheelWin',
+          'lastDailyRewardDay', 'dailyRewardStreak', 'missionDay', 'missionProgress',
+          'missionClaimed', 'totalWheelSpins'
+        ])
+        && (data.language == null || data.language in ['tr', 'az', 'en'])
+        && data.dayCount is number && data.dayCount >= 1
+        && data.totalElapsedMs is number && data.totalElapsedMs >= 0
+        && data.lastTickAt is number && data.lastTickAt >= 0
+        && data.selectedFoodId is string && data.selectedFoodId.size() <= 64
+        && data.muted is bool
         && data.eggs is list && data.eggs.size() <= 24
-        && data.carcasses is list && data.carcasses.size() <= 18;
+        && data.carcasses is list && data.carcasses.size() <= 18
+        && (!('missionProgress' in data) || data.missionProgress is map)
+        && (!('missionClaimed' in data) || (data.missionClaimed is list && data.missionClaimed.size() <= 60));
     }
 
     function isValidPlayer(data) {
@@ -58,7 +59,7 @@ service cloud.firestore {
           'friendUids', 'friendSlotUpgrades',
           'lastStarterPackAt', 'productionLevels', 'productionLastClaimAt',
           'discoveredSpeciesIds', 'claimedCollectionIds',
-          'totalCasesOpened', 'totalFishSold', 'totalEggsSold', 'totalPearlsCollected', 'gameSave',
+          'totalCasesOpened', 'totalFishSold', 'totalEggsSold', 'totalPearlsCollected', 'gameExtras',
           'bestDropValue', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -66,7 +67,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'telegramId', 32)
         && isValidOptionalString(data, 'telegramUsername', 40)
         && isValidOptionalString(data, 'telegramUsernameLower', 40)
-        && (!('gameSave' in data) || isValidGameSave(data.gameSave))
+        && (!('gameExtras' in data) || isValidGameExtras(data.gameExtras))
         && isValidOptionalString(data, 'activeThemeId', 64)
         && data.balance is number && data.balance >= 0 && data.balance <= 1000000000
         && data.netWorth is number && data.netWorth >= 0 && data.netWorth <= 5000000000

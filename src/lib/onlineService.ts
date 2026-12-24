@@ -84,7 +84,40 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
     hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100))),
     hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
   };
+  if (typeof f.lastEggAt === 'number') {
+    compact.lastEggAt = Math.round(f.lastEggAt);
+  }
   return compact;
+}
+
+function compactGameExtras(state: GameSaveData): Record<string, unknown> {
+  return JSON.parse(
+    JSON.stringify({
+      language: state.language,
+      dayCount: state.dayCount,
+      totalElapsedMs: state.totalElapsedMs,
+      lastTickAt: state.lastTickAt,
+      selectedFoodId: state.selectedFoodId,
+      eggs: state.eggs,
+      carcasses: state.carcasses,
+      totalFishDied: state.totalFishDied,
+      totalPredatorKills: state.totalPredatorKills,
+      totalCarcassesCleaned: state.totalCarcassesCleaned,
+      muted: state.muted,
+      lastWheelMultiplier: state.lastWheelMultiplier ?? null,
+      lastWheelSpinAt: state.lastWheelSpinAt ?? 0,
+      wheelFreeSpinBet: state.wheelFreeSpinBet ?? 0,
+      qualityMode: state.qualityMode ?? 'auto',
+      lastIncomeClaimAt: state.lastIncomeClaimAt ?? 0,
+      pendingWheelWin: state.pendingWheelWin ?? null,
+      lastDailyRewardDay: state.lastDailyRewardDay ?? null,
+      dailyRewardStreak: state.dailyRewardStreak ?? 0,
+      missionDay: state.missionDay ?? null,
+      missionProgress: state.missionProgress ?? {},
+      missionClaimed: state.missionClaimed ?? [],
+      totalWheelSpins: state.totalWheelSpins ?? 0,
+    })
+  ) as Record<string, unknown>;
 }
 
 function expandFishFromCloud(raw: OwnedFish): OwnedFish {
@@ -149,7 +182,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     state.profile?.telegramId || (state.profile?.id?.startsWith('tg_') ? state.profile.id : '')
   );
   const fish = state.fish.slice(0, 120).map(compactFishForCloud);
-  const storedFish = (state.storedFish ?? []).slice(0, 1000).map(compactFishForCloud);
+  const storedFish = (state.storedFish ?? []).slice(0, 600).map(compactFishForCloud);
   const balance = Math.max(0, Math.round(isCreate ? Math.min(5_000_000, state.balance) : state.balance));
   const netWorth = computeDocNetWorth(balance, fish, storedFish, state.ownedDecorIds);
   const friendUids = Array.isArray(state.friendUids)
@@ -187,7 +220,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     productionLastClaimAt: Math.max(0, Math.round(state.productionLastClaimAt ?? 0)),
     discoveredSpeciesIds: Array.from(new Set(state.discoveredSpeciesIds ?? [])).slice(0, 300),
     claimedCollectionIds: Array.from(new Set(state.claimedCollectionIds ?? [])).slice(0, 60),
-    gameSave: JSON.parse(JSON.stringify(state)) as GameSaveData,
+    gameExtras: compactGameExtras(state),
     totalCasesOpened: Math.max(0, Math.floor(state.totalCasesOpened ?? 0)),
     totalFishSold: Math.max(0, Math.floor(state.totalFishSold ?? 0)),
     totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
@@ -299,8 +332,8 @@ export function mergeOnlineDocIntoSave(
   onlineData: Record<string, unknown>
 ): GameSaveData {
   const saveBase =
-    onlineData.gameSave && typeof onlineData.gameSave === 'object' && !Array.isArray(onlineData.gameSave)
-      ? sanitizeSaveData(onlineData.gameSave, base.profile)
+    onlineData.gameExtras && typeof onlineData.gameExtras === 'object' && !Array.isArray(onlineData.gameExtras)
+      ? sanitizeSaveData({ ...base, ...onlineData.gameExtras }, base.profile)
       : base;
   const fish = Array.isArray(onlineData.fish)
     ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
