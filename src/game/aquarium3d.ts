@@ -2292,27 +2292,25 @@ export function createAquarium3D(
             callbacks.onFishFedWithFood(sim.data.uid, eaten.foodId);
           }
         }
-      } else if (screenState === 'playing' && sp.isShark && sim.data.hunger < 55) {
-        // 2. ONLY Sharks hunt, ALWAYS targeting the lowest rarity / cheapest non-shark fish!
+      } else if (screenState === 'playing' && sp.isShark && sim.data.hunger < 32) {
+        // 2. Real-life predators ONLY hunt/bite when genuinely hungry (<32%), with long cooldowns!
         const targetData = pickSharkTarget(sim.data, cachedOwnedData);
         if (targetData) {
           const preySim = fishMap.get(targetData.uid);
           if (preySim) {
             huntingPrey = true;
             sim.restTimer = 0;
-            // Lead the target intelligently using prey velocity for realistic predatory interception!
             const d = sim.pos.distanceTo(preySim.pos);
-            const leadTime = THREE.MathUtils.clamp(d / Math.max(4, sp.swimSpeed * 1.6), 0.12, 0.65);
+            const leadTime = THREE.MathUtils.clamp(d / Math.max(4, sp.swimSpeed * 1.5), 0.12, 0.55);
             _v3.copy(preySim.pos).addScaledVector(preySim.vel, leadTime);
             desiredTarget = _v3;
-            // Realistic stalk-to-lunge acceleration curve!
-            speedMult = sim.baseSpeedScale * (d < 7.5 ? 1.92 : d < 16 ? 1.6 : 1.28);
+            speedMult = sim.baseSpeedScale * (d < 7.5 ? 1.68 : d < 16 ? 1.42 : 1.18);
             desiredAnimState = d < 4.4 ? 'attack' : 'chase';
             if (d < 2.1 + sp.scale * 0.52 && sim.attackCooldown <= 0) {
-              sim.attackCooldown = 2.6;
+              sim.attackCooldown = 16.0 + Math.random() * 8.0;
               sim.attackAnimTimer = 0.68;
               if (sim.rig) playRigAction(sim.rig, 'attack');
-              emitBurst3D(preySim.pos, '#f87171', 10);
+              emitBurst3D(preySim.pos, '#f87171', 8);
               callbacks.onSharkAttack(sim.data.uid, preySim.data.uid);
             }
           }
@@ -2381,22 +2379,24 @@ export function createAquarium3D(
             }
 
             if (isWildPred) {
-              // Real wild predators roam widely, occasionally cruise in a same-species pack, and chase prey!
-              if (preyLikeTarget && roll < 0.34) {
-                sim.socialMode = 'chase';
-                sim.partnerUid = preyLikeTarget.data.uid;
-                sim.socialTimer = 3.6 + Math.random() * 2.8;
-              } else if (sameSpNeighbor && roll < 0.54) {
-                sim.socialMode = 'school';
-                sim.partnerUid = sameSpNeighbor.data.uid;
-                sim.socialTimer = 6.5 + Math.random() * 4.5;
-              } else if (preyLikeTarget && roll < 0.62) {
+              const isPredHungry = sim.data.hunger < 35;
+              // When full, real-life predators mostly roam/school and only occasionally chase (harmlessly).
+              // Real skirmishes happen only when genuinely hungry!
+              if (isPredHungry && preyLikeTarget && roll < 0.18) {
                 sim.socialMode = 'group_fight';
                 sim.partnerUid = preyLikeTarget.data.uid;
-                sim.socialTimer = 2.6 + Math.random() * 1.8;
+                sim.socialTimer = 2.4 + Math.random() * 1.6;
+              } else if (preyLikeTarget && roll < (isPredHungry ? 0.36 : 0.14)) {
+                sim.socialMode = 'chase';
+                sim.partnerUid = preyLikeTarget.data.uid;
+                sim.socialTimer = 3.0 + Math.random() * 2.2;
+              } else if (sameSpNeighbor && roll < 0.55) {
+                sim.socialMode = 'school';
+                sim.partnerUid = sameSpNeighbor.data.uid;
+                sim.socialTimer = 7.0 + Math.random() * 4.5;
               } else {
                 sim.socialMode = 'wander';
-                sim.socialTimer = 6.0 + Math.random() * 4.8;
+                sim.socialTimer = 7.0 + Math.random() * 5.0;
                 pickTarget(sim);
               }
             } else {
@@ -2465,10 +2465,10 @@ export function createAquarium3D(
             speedMult = sim.baseSpeedScale * (pd < 8 ? 1.72 : 1.48);
             desiredAnimState = 'chase';
             if (pd < 2.8 && sim.sparBurstCooldown <= 0) {
-              sim.sparBurstCooldown = 2.6;
+              sim.sparBurstCooldown = 4.2;
               emitBurst3D(partner.pos, '#bae6fd', 4);
               sim.socialMode = 'wander';
-              sim.socialTimer = 4.2 + Math.random() * 3.0;
+              sim.socialTimer = 7.5 + Math.random() * 4.5;
               pickTarget(sim);
             }
           } else if (partner && (sim.socialMode === 'spar' || sim.socialMode === 'group_fight')) {
@@ -2480,23 +2480,24 @@ export function createAquarium3D(
               partner.pos.z + Math.sin(ang) * 1.25
             );
             desiredTarget = _v3;
-            speedMult = sim.baseSpeedScale * 1.46;
+            speedMult = sim.baseSpeedScale * 1.38;
             desiredAnimState = 'chase';
             const d = sim.pos.distanceTo(partner.pos);
             const hitReach = Math.max(2.1, sp.scale * 0.9 + getSpeciesById(partner.data.speciesId).scale * 0.7);
             if (d < hitReach && sim.sparBurstCooldown <= 0) {
-              sim.sparBurstCooldown = 1.6;
+              sim.sparBurstCooldown = 2.4;
               if (sim.rig && !sim.rig.customUpdate) playRigAction(sim.rig, 'fast');
               _v2.copy(sim.pos).lerp(partner.pos, 0.5);
-              emitBurst3D(_v2, '#fbbf24', 4);
+              emitBurst3D(_v2, '#fbbf24', 3);
               if (
                 screenState === 'playing' &&
                 callbacks.onFishFight &&
+                sim.data.hunger < 35 &&
                 sim.fightHitCooldown <= 0 &&
                 !getSpeciesById(partner.data.speciesId).isShark &&
-                Math.random() < 0.32
+                Math.random() < 0.18
               ) {
-                sim.fightHitCooldown = 9.0 + Math.random() * 6.0;
+                sim.fightHitCooldown = 22.0 + Math.random() * 12.0;
                 callbacks.onFishFight(sim.data.uid, partner.data.uid);
               }
             }

@@ -55,13 +55,16 @@ import {
 } from '../game/catalog';
 import { LangCode, formatHoursLoc, getText, rarityLabel, temperamentLabel } from '../game/i18n';
 import {
+  formatDropChance,
   getCaseGoldBreakdown,
   getCaseMinReturnValue,
   getEggIntervalMsForSpecies,
   getFishSellValue,
+  getSpeciesDropChanceInCase,
   getUpgradeLevel,
   getUpgradeNextPrice,
   isMarketOnlyFish,
+  isMarketOnlySpecies,
 } from '../game/rules';
 import { DockTab, GameSaveData, OwnedFish, UpgradeTrackId } from '../game/types';
 import { soundEngine } from '../game/audio';
@@ -198,9 +201,9 @@ export function HudAndDock({
   return (
     <div className="hud-safe-shell fixed inset-0 z-10 pointer-events-none flex flex-col justify-between">
       {/* Top Compact Perimeter HUD */}
-      <div className="shrink-0 flex items-start justify-between px-1 sm:px-3 pb-2 gap-2">
+      <div className="shrink-0 w-full max-w-full flex flex-wrap items-start justify-between px-1 sm:px-3 pb-2 gap-1.5 sm:gap-2">
         <div
-          className="pointer-events-auto flex flex-wrap items-center gap-2.5 sm:gap-3.5 px-3.5 py-2 rounded-2xl border border-sky-200/22"
+          className="pointer-events-auto max-w-full flex flex-wrap items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl border border-sky-200/22"
           style={{
             background: 'linear-gradient(180deg, rgba(10, 40, 62, 0.94) 0%, rgba(5, 22, 36, 0.94) 100%)',
             boxShadow: '0 8px 24px rgba(0,0,0,0.38), inset 0 1px 0 rgba(186,230,253,0.18)',
@@ -266,8 +269,8 @@ export function HudAndDock({
           )}
         </div>
 
-        {/* Top-Right Active Food Indicator + Rewards + Player Name + Audio + Menu */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Top-Right Active Food Indicator + Rewards + Online Buttons + Audio + Menu */}
+        <div className="pointer-events-auto max-w-full flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
           <button
             type="button"
             data-testid="hud-rewards-btn"
@@ -275,7 +278,7 @@ export function HudAndDock({
               soundEngine.playTap();
               onOpenRewards();
             }}
-            className="relative h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-2xl border text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-[0.96] transition-transform"
+            className="relative h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap active:scale-[0.96] transition-transform"
             style={{
               background:
                 claimableRewardsCount > 0
@@ -306,7 +309,7 @@ export function HudAndDock({
               soundEngine.playTap();
               onOpenMarket();
             }}
-            className="h-10 sm:h-11 px-2.5 sm:px-3 rounded-2xl border border-amber-300/45 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-amber-200 active:scale-[0.96] transition-transform"
+            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-amber-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-amber-200 active:scale-[0.96] transition-transform"
             title="Online Pazar"
           >
             <Tag className="w-4 h-4 shrink-0" />
@@ -320,7 +323,7 @@ export function HudAndDock({
               soundEngine.playTap();
               onOpenLeaderboard();
             }}
-            className="h-10 sm:h-11 px-2.5 sm:px-3 rounded-2xl border border-sky-300/35 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-sky-100 active:scale-[0.96] transition-transform"
+            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-sky-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-sky-100 active:scale-[0.96] transition-transform"
             title="Liderlik Tablosu"
           >
             <Trophy className="w-4 h-4 shrink-0 text-amber-300" />
@@ -334,7 +337,7 @@ export function HudAndDock({
               soundEngine.playTap();
               onOpenPlayers();
             }}
-            className="h-10 sm:h-11 px-2.5 sm:px-3 rounded-2xl border border-emerald-300/35 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-emerald-200 active:scale-[0.96] transition-transform"
+            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-emerald-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-emerald-200 active:scale-[0.96] transition-transform"
             title="Oyuncular, Telegram Arama & Hediye"
           >
             <Users className="w-4 h-4 shrink-0" />
@@ -347,7 +350,7 @@ export function HudAndDock({
               soundEngine.playTap();
               onSelectTab(activeTab === 'foods' ? 'none' : 'foods');
             }}
-            className="h-10 sm:h-11 px-3 sm:px-3.5 rounded-2xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-[0.96] transition-transform"
+            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap active:scale-[0.96] transition-transform"
             style={{
               background: 'linear-gradient(180deg, rgba(10, 40, 62, 0.94) 0%, rgba(5, 22, 36, 0.94) 100%)',
               borderColor: RARITIES[activeFood.rarity].borderTint,
@@ -357,7 +360,7 @@ export function HudAndDock({
             title="Ekrana dokunduğunda bu yem atılır"
           >
             <span
-              className="w-3 h-3 rounded-full shrink-0 ring-2 ring-white/25"
+              className="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-white/25"
               style={{ backgroundColor: activeFood.color }}
             />
             <span className="hidden md:inline">{activeFood.name}</span>
@@ -366,7 +369,7 @@ export function HudAndDock({
 
           {save.profile && (
             <div
-              className="hidden sm:flex items-center gap-1.5 h-11 px-3 rounded-2xl border border-sky-200/22 text-xs font-bold text-sky-100"
+              className="hidden xl:flex items-center gap-1.5 h-10 px-3 rounded-2xl border border-sky-200/22 text-xs font-bold text-sky-100"
               style={{
                 background: 'linear-gradient(180deg, rgba(10, 40, 62, 0.94) 0%, rgba(5, 22, 36, 0.94) 100%)',
                 boxShadow: '0 8px 20px rgba(0,0,0,0.34), inset 0 1px 0 rgba(186,230,253,0.14)',
@@ -381,13 +384,13 @@ export function HudAndDock({
             type="button"
             onClick={onToggleMute}
             aria-label={save.muted ? 'Sesi aç' : 'Sesi kapat'}
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center text-[#d2eefc] border border-sky-200/24 hover:border-[#38bdf8]/55 cursor-pointer active:scale-[0.95] transition-transform"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl flex items-center justify-center text-[#d2eefc] border border-sky-200/24 hover:border-[#38bdf8]/55 cursor-pointer active:scale-[0.95] transition-transform"
             style={{
               background: 'linear-gradient(180deg, rgba(10, 40, 62, 0.94) 0%, rgba(5, 22, 36, 0.94) 100%)',
               boxShadow: '0 8px 20px rgba(0,0,0,0.34), inset 0 1px 0 rgba(186,230,253,0.16)',
             }}
           >
-            {save.muted ? <VolumeX className="w-[18px] h-[18px] text-[#fca5a5]" /> : <Volume2 className="w-[18px] h-[18px]" />}
+            {save.muted ? <VolumeX className="w-[16px] h-[16px] text-[#fca5a5]" /> : <Volume2 className="w-[16px] h-[16px]" />}
           </button>
 
           <button
@@ -397,13 +400,13 @@ export function HudAndDock({
               onPause();
             }}
             aria-label="Menü"
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center text-[#fde047] border border-[#f5b727]/40 hover:border-[#fde047]/70 cursor-pointer active:scale-[0.95] transition-transform"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl flex items-center justify-center text-[#fde047] border border-[#f5b727]/40 hover:border-[#fde047]/70 cursor-pointer active:scale-[0.95] transition-transform"
             style={{
               background: 'linear-gradient(180deg, rgba(24, 48, 70, 0.96) 0%, rgba(8, 24, 38, 0.96) 100%)',
               boxShadow: '0 8px 20px rgba(0,0,0,0.38), inset 0 1px 0 rgba(253,224,71,0.2)',
             }}
           >
-            <Pause className="w-[18px] h-[18px]" />
+            <Pause className="w-[16px] h-[16px]" />
           </button>
         </div>
       </div>
@@ -411,7 +414,7 @@ export function HudAndDock({
       {/* Selected Fish Card */}
       {selectedFish && activeSpecies && !dockHidden && activeTab === 'none' && (
         <div
-          className="pointer-events-auto self-start ml-3 sm:ml-4 mb-auto mt-1 w-72 rounded-xl p-3 border"
+          className="pointer-events-auto self-start ml-2 sm:ml-4 mb-auto mt-1 w-[min(18rem,calc(100vw-24px))] rounded-xl p-3 border"
           style={{
             backgroundColor: 'rgba(6, 26, 40, 0.94)',
             borderColor: RARITIES[activeSpecies.rarity].borderTint,
@@ -833,9 +836,27 @@ export function HudAndDock({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-sky-100/80 font-mono-num">
-                              <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
-                              <span className="text-white/30">·</span>
-                              <span>{t.eggValue}: <strong className="text-sky-200">{formatCoins(species.eggValue)}</strong></span>
+                              {isMarketOnlySpecies(species.id, 'case') ? (
+                                (() => {
+                                  const srcCase = exCase ?? CASE_CATALOG.find((c) => c.kind === 'fish' && c.dropPool.includes(species.id));
+                                  const pct = srcCase ? getSpeciesDropChanceInCase(srcCase, species.id) : 0;
+                                  return (
+                                    <>
+                                      <span className="text-amber-300 font-bold">
+                                        Çıkma: {pct > 0 ? formatDropChance(pct) : '—'}
+                                      </span>
+                                      <span className="text-white/30">·</span>
+                                      <span className="text-sky-200/80">Fiyatı satıcı belirler</span>
+                                    </>
+                                  );
+                                })()
+                              ) : (
+                                <>
+                                  <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
+                                  <span className="text-white/30">·</span>
+                                  <span>{t.eggValue}: <strong className="text-sky-200">{formatCoins(species.eggValue)}</strong></span>
+                                </>
+                              )}
                             </div>
 
                             <button
@@ -1446,7 +1467,9 @@ export function HudAndDock({
                                         <span className="text-white/30">·</span>
                                         <span className="text-[#38bdf8]">{fish.growth.toFixed(2)}x</span>
                                         <span className="text-white/30">·</span>
-                                        <span className="text-[#4ade80]">{formatCoins(sellVal)}</span>
+                                        <span className={isMarketOnlyFish(fish) ? 'text-amber-300 font-semibold' : 'text-[#4ade80]'}>
+                                          {isMarketOnlyFish(fish) ? 'Pazar Ürünü' : formatCoins(sellVal)}
+                                        </span>
                                       </div>
                                     </div>
                                   </div>
@@ -1547,7 +1570,9 @@ export function HudAndDock({
                                     <span className="text-white/30">·</span>
                                     <span className="text-[#38bdf8]">{fish.growth.toFixed(2)}x</span>
                                     <span className="text-white/30">·</span>
-                                    <span className="text-[#4ade80]">{formatCoins(sellVal)}</span>
+                                    <span className={isMarketOnlyFish(fish) ? 'text-amber-300 font-semibold' : 'text-[#4ade80]'}>
+                                      {isMarketOnlyFish(fish) ? 'Pazar Ürünü' : formatCoins(sellVal)}
+                                    </span>
                                   </div>
                                 </div>
                               </div>

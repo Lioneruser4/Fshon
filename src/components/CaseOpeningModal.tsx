@@ -3,7 +3,7 @@ import { Check, FastForward, Fish, HelpCircle, ShoppingBag, Sparkles, X } from '
 import { soundEngine } from '../game/audio';
 import { formatCoins, getCaseById, getFoodById, getSpeciesById, RARITIES } from '../game/catalog';
 import { LangCode, getText } from '../game/i18n';
-import { getFoodCaseDropValue, isMarketOnlySpecies } from '../game/rules';
+import { formatDropChance, getFoodCaseDropValue, getSpeciesDropChanceInCase, isMarketOnlySpecies } from '../game/rules';
 import { CaseOpeningResult } from '../game/types';
 import { CaseSvg, CoinSvg, FishPreviewIcon } from './FishPreviewIcon';
 
@@ -105,6 +105,10 @@ export function CaseOpeningModal({
   const winnerValue = isFood ? winnerFood!.packPrice : winnerSpecies!.sellPrice;
   const canOpenAgain = balance >= caseDef.price;
   const isMarketOnly = !isFood && winnerSpecies ? isMarketOnlySpecies(winnerSpecies.id, 'case') : false;
+  const winnerDropPct = useMemo(
+    () => (!isFood && winnerSpecies ? getSpeciesDropChanceInCase(caseDef, winnerSpecies.id) : 0),
+    [caseDef, isFood, winnerSpecies]
+  );
 
   const openingUniqueKey = useMemo(
     () => `${opening.caseId}_${opening.winnerItemId}_${opening.winnerIndex}_${opening.strip[0]?.key ?? ''}`,
@@ -394,7 +398,9 @@ export function CaseOpeningModal({
                       >
                         <div className="text-[11px] font-semibold text-white truncate">{sp.name}</div>
                         <div className="text-[10px] font-mono-num" style={{ color: r.color }}>
-                          {isMarketOnlySpecies(sp.id, 'case') ? 'Pazar Ürünü' : formatCoins(sp.sellPrice)}
+                          {isMarketOnlySpecies(sp.id, 'case')
+                            ? `Çıkma: ${formatDropChance(getSpeciesDropChanceInCase(caseDef, sp.id))}`
+                            : formatCoins(sp.sellPrice)}
                         </div>
                       </div>
                     </div>
@@ -437,14 +443,20 @@ export function CaseOpeningModal({
                 </div>
               ) : (
                 <div className="mt-3 flex flex-col items-center gap-1.5 text-sm text-sky-100/85 font-mono-num">
-                  <div className="flex items-center justify-center gap-4">
-                    <span className="inline-flex items-center gap-1.5">
-                      <CoinSvg className="w-4 h-4" />
-                      Referans: {formatCoins(winnerSpecies!.sellPrice)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{t.eggValue}: {formatCoins(winnerSpecies!.eggValue)}</span>
-                  </div>
+                  {isMarketOnly ? (
+                    <div className="flex items-center justify-center gap-2 text-amber-200 font-bold">
+                      <span>Çıkma ihtimali: {formatDropChance(winnerDropPct)}</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CoinSvg className="w-4 h-4" />
+                        {t.sell}: {formatCoins(winnerSpecies!.sellPrice)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{t.eggValue}: {formatCoins(winnerSpecies!.eggValue)}</span>
+                    </div>
+                  )}
                   <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5 mt-1">
                     <Check className="w-3.5 h-3.5" />
                     {actionState === 'sold'
@@ -453,7 +465,7 @@ export function CaseOpeningModal({
                   </div>
                   {isMarketOnly && (
                     <div className="text-xs text-amber-200 bg-amber-950/60 border border-amber-400/35 rounded-lg px-3 py-1.5 mt-1">
-                      Mor, kırmızı ve sarı kasa balıkları sadece online pazarda satılabilir.
+                      Sabit fiyatı yoktur — fiyatı satıcı online pazarda belirler.
                     </div>
                   )}
                 </div>

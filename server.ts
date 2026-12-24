@@ -14,6 +14,8 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, time: new Date().toISOString() });
   });
 

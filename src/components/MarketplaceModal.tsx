@@ -605,8 +605,8 @@ export function MarketplaceModal({
                                 {rar.label} · {location === 'tank' ? 'Akvaryum' : 'Depo'}
                               </div>
                               <div className="font-display font-bold text-sm text-white truncate">{sp.name}</div>
-                              <div className="text-[11px] text-sky-200/70 font-mono-num">
-                                Ref: {formatCoins(refVal)} {marketOnly ? '· Sadece Pazar' : ''}
+                              <div className="text-[11px] text-sky-200/75 font-mono-num">
+                                {marketOnly ? 'Fiyatı sen belirle · Sadece Pazar' : `Ref: ${formatCoins(refVal)}`}
                               </div>
                             </div>
                           </div>
@@ -635,7 +635,7 @@ export function MarketplaceModal({
                               type="button"
                               onClick={() => {
                                 setSelectedFishUid(fish.uid);
-                                setAskPriceInput(String(refVal));
+                                setAskPriceInput(marketOnly ? '' : String(refVal));
                               }}
                               className="w-full py-2 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5"
                             >

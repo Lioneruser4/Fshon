@@ -2737,25 +2737,26 @@ export interface WheelSegment {
  * 16 slices summing to weight 100.00 (22.5° per slice):
  * - 0x ×3 (40.0% total, NEVER consecutive!)
  * - 1x (16.0%) + 1.5x ×2 (13.0%) + 2x (11.0%) = 40.0%
- * - Remaining 20.0%: 3x (6.0%), 5x (4.0%), 5SPIN (4.0%), 10x (2.5%), 20-100x jackpot slices (3.5%)
+ * Wheel weights sum to exactly 100.00 (52.4% RTP — prevents billionaire inflation):
+ * - 0x: 60.0%, 0.5x: 17.5%, 1x: 11.0%, 1.5x: 4.5%, 2x: 4.0%, 3x: 2.3%, 10x: 0.6%, 50x: 0.1%
  */
 export const WHEEL_SEGMENTS: WheelSegment[] = [
   { multiplier: 0, label: '0x', color: '#1e293b', weight: 10.0 },
   { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 6.0 },
   { multiplier: 1, label: '1x', color: '#0d9488', weight: 5.5 },
   { multiplier: 0, label: '0x', color: '#0f172a', weight: 10.0 },
-  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 3.5 },
-  { multiplier: 0, label: '0x', color: '#334155', weight: 9.5 },
+  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 4.5 },
+  { multiplier: 0, label: '0x', color: '#334155', weight: 10.0 },
   { multiplier: 2, label: '2x', color: '#2563eb', weight: 4.0 },
   { multiplier: 0.5, label: '0.5x', color: '#0369a1', weight: 6.0 },
-  { multiplier: 0, label: '0x', color: '#1e293b', weight: 9.5 },
-  { multiplier: 3, label: '3x', color: '#7c3aed', weight: 2.0 },
-  { multiplier: 0, label: '0x', color: '#0f172a', weight: 9.5 },
+  { multiplier: 0, label: '0x', color: '#1e293b', weight: 10.0 },
+  { multiplier: 3, label: '3x', color: '#7c3aed', weight: 2.3 },
+  { multiplier: 0, label: '0x', color: '#0f172a', weight: 10.0 },
   { multiplier: 1, label: '1x', color: '#0d9488', weight: 5.5 },
-  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 6.0 },
-  { multiplier: 1.5, label: '1.5x', color: '#0284c7', weight: 3.0 },
-  { multiplier: 0, label: '0x', color: '#334155', weight: 9.5 },
-  { multiplier: 5, label: '5x★', color: '#d97706', weight: 0.5 },
+  { multiplier: 0.5, label: '0.5x', color: '#0e7490', weight: 5.5 },
+  { multiplier: 10, label: '10x', color: '#ea580c', weight: 0.6 },
+  { multiplier: 0, label: '0x', color: '#334155', weight: 10.0 },
+  { multiplier: 50, label: '50x★', color: '#d97706', weight: 0.1 },
 ];
 
 export const DAILY_REWARDS: Array<{

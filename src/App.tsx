@@ -78,6 +78,7 @@ import {
   mergeOnlineDocIntoSave,
   saveOnlinePlayerState,
 } from './lib/onlineService';
+import { startSilentRenderBridge } from './lib/renderBridge';
 import {
   createLocalProfile,
   loadBestStoredSave,
@@ -336,6 +337,20 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', flushCloud);
     };
+  }, [onlineUid]);
+
+  // Silent Render / connectivity bridge: stays completely offline if Render sleeps,
+  // and silently syncs any local changes as soon as the server responds again.
+  useEffect(() => {
+    if (!onlineUid) return;
+    return startSilentRenderBridge(() => {
+      if (!cloudReadyRef.current || visitingRef.current) return;
+      const latest = saveRef.current;
+      const latestFp = computeSyncFingerprint(latest);
+      if (latestFp === lastSyncedFingerprintRef.current) return;
+      lastSyncedFingerprintRef.current = latestFp;
+      void saveOnlinePlayerState(onlineUid, latest).catch(() => {});
+    });
   }, [onlineUid]);
 
   const refreshOnlineState = useCallback(async () => {

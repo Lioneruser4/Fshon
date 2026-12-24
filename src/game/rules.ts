@@ -257,6 +257,30 @@ export function getCaseTopTierDrops(caseDef: CaseDefinition): { species: FishSpe
   return getCaseGoldBreakdown(caseDef).slice(0, 4);
 }
 
+export function getSpeciesDropChanceInCase(caseDef: CaseDefinition, speciesId: string): number {
+  if (caseDef.kind !== 'fish') return 0;
+  const sp = getSpeciesById(speciesId);
+  if (sp.rarity === 'gold') {
+    if (caseDef.goldDropWeights && speciesId in caseDef.goldDropWeights) {
+      return caseDef.goldDropWeights[speciesId] * 100;
+    }
+    const golds = getEligibleFishForCase(caseDef).filter((s) => s.rarity === 'gold');
+    return golds.length > 0 ? Math.max(0, caseDef.odds.gold) / golds.length : 0;
+  }
+  const pool = getEligibleFishForCase(caseDef).filter((s) => s.rarity === sp.rarity);
+  if (pool.length === 0) return 0;
+  const rarityPct = Math.max(0, caseDef.odds[sp.rarity] ?? 0);
+  return rarityPct / pool.length;
+}
+
+export function formatDropChance(percent: number): string {
+  if (percent <= 0) return '0%';
+  if (percent < 0.1) return `${percent.toFixed(2)}%`;
+  if (percent < 1) return `${percent.toFixed(2)}%`;
+  const rounded = Number(percent.toFixed(2));
+  return `${rounded}%`;
+}
+
 export function pickSpeciesForRarity(
   caseDef: CaseDefinition,
   rarity: RarityId,
@@ -731,15 +755,16 @@ export function applySharkAttack(
 
   const sharkSp = getSpeciesById(shark.speciesId);
   const targetSp = getSpeciesById(target.speciesId);
-  if (!sharkSp.isShark || targetSp.isShark) {
+  // Real-life predators only attack and kill when genuinely hungry!
+  if (!sharkSp.isShark || targetSp.isShark || shark.hunger >= 35) {
     return { state, killed: null, carcass: null, damage: 0 };
   }
 
-  const dmg = Math.max(18, sharkSp.attackDamage);
-  const nextHp = target.hp - dmg <= targetSp.maxHp * 0.28 ? 0 : Math.max(0, target.hp - dmg);
+  const dmg = Math.max(8, Math.round(sharkSp.attackDamage * 0.45));
+  const nextHp = target.hp - dmg <= targetSp.maxHp * 0.12 ? 0 : Math.max(0, target.hp - dmg);
 
   if (nextHp <= 0) {
-    const hungerGain = Math.max(35, Math.min(72, Math.round(RARITIES[targetSp.rarity].order * 18 + 20)));
+    const hungerGain = Math.max(40, Math.min(80, Math.round(RARITIES[targetSp.rarity].order * 18 + 26)));
     const carcass = createCarcassInstance(target, 'shark');
     return {
       killed: target,
@@ -773,8 +798,8 @@ export function applySharkAttack(
 }
 
 /**
- * Skirmish/group-fight damage between fish.
- * Gentle damage keeps fights fun to watch; low-HP fish only have a SMALL chance of dying!
+ * Skirmish damage between hungry aggressive/predator fish.
+ * Well-fed fish only chase playfully and NEVER kill each other.
  */
 export function applyFishFightDamage(
   state: GameSaveData,
@@ -787,13 +812,23 @@ export function applyFishFightDamage(
   if (!attacker || !victim || attackerUid === victimUid) {
     return { state, killed: null, damage: 0 };
   }
+  const attackerSp = getSpeciesById(attacker.speciesId);
+  const isHostile =
+    attackerSp.isShark ||
+    /piranha|swordfish|marlin|sailfish|lionfish|moray|eel|orca|megalodon|kraken|leviathan|viper/i.test(
+      attackerSp.id
+    );
+  if (!isHostile || attacker.hunger >= 38) {
+    return { state, killed: null, damage: 0 };
+  }
+
   const victimSp = getSpeciesById(victim.speciesId);
-  const baseDmg = Math.max(2, Math.round(victimSp.maxHp * (0.035 + rng() * 0.03)));
+  const baseDmg = Math.max(2, Math.round(victimSp.maxHp * (0.025 + rng() * 0.025)));
   const rawHp = victim.hp - baseDmg;
 
-  // Low-HP death check: only triggers when critically low AND with a small probability (14%)
-  const fatalThreshold = Math.max(8, victimSp.maxHp * 0.14);
-  const dies = rawHp <= 0 || (rawHp <= fatalThreshold && rng() < 0.14);
+  // Very rare low-HP fatality only when predator is genuinely hungry
+  const fatalThreshold = Math.max(6, victimSp.maxHp * 0.1);
+  const dies = rawHp <= 0 || (rawHp <= fatalThreshold && rng() < 0.1);
   if (dies && victim.hp <= fatalThreshold) {
     const carcass = createCarcassInstance(victim, 'fight', rng);
     return {
@@ -808,7 +843,6 @@ export function applyFishFightDamage(
     };
   }
 
-  // Cling to life (minimum 3 HP on non-fatal blow so deaths are genuinely rare/slow)
   const nextHp = Math.max(3, rawHp);
   return {
     killed: null,
