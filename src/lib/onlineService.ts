@@ -22,7 +22,14 @@ import {
   MarketListingDoc,
   MarketOfferDoc,
 } from '../game/onlineTypes';
-import { BASE_FRIEND_SLOTS, FRIEND_SLOT_STEP, calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
+import {
+  BASE_FRIEND_SLOTS,
+  FRIEND_SLOT_STEP,
+  calculateNetWorth,
+  getFishSellValue,
+  makeUid,
+  sanitizeSaveData,
+} from '../game/rules';
 import { GameSaveData, OwnedFish, RarityId } from '../game/types';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
@@ -142,7 +149,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     state.profile?.telegramId || (state.profile?.id?.startsWith('tg_') ? state.profile.id : '')
   );
   const fish = state.fish.slice(0, 120).map(compactFishForCloud);
-  const storedFish = (state.storedFish ?? []).slice(0, 600).map(compactFishForCloud);
+  const storedFish = (state.storedFish ?? []).slice(0, 1000).map(compactFishForCloud);
   const balance = Math.max(0, Math.round(isCreate ? Math.min(5_000_000, state.balance) : state.balance));
   const netWorth = computeDocNetWorth(balance, fish, storedFish, state.ownedDecorIds);
   const friendUids = Array.isArray(state.friendUids)
@@ -180,6 +187,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     productionLastClaimAt: Math.max(0, Math.round(state.productionLastClaimAt ?? 0)),
     discoveredSpeciesIds: Array.from(new Set(state.discoveredSpeciesIds ?? [])).slice(0, 300),
     claimedCollectionIds: Array.from(new Set(state.claimedCollectionIds ?? [])).slice(0, 60),
+    gameSave: JSON.parse(JSON.stringify(state)) as GameSaveData,
     totalCasesOpened: Math.max(0, Math.floor(state.totalCasesOpened ?? 0)),
     totalFishSold: Math.max(0, Math.floor(state.totalFishSold ?? 0)),
     totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
@@ -290,71 +298,82 @@ export function mergeOnlineDocIntoSave(
   base: GameSaveData,
   onlineData: Record<string, unknown>
 ): GameSaveData {
+  const saveBase =
+    onlineData.gameSave && typeof onlineData.gameSave === 'object' && !Array.isArray(onlineData.gameSave)
+      ? sanitizeSaveData(onlineData.gameSave, base.profile)
+      : base;
   const fish = Array.isArray(onlineData.fish)
     ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
-    : base.fish;
+    : saveBase.fish;
   const storedFish = Array.isArray(onlineData.storedFish)
     ? (onlineData.storedFish as OwnedFish[]).map(expandFishFromCloud)
-    : base.storedFish ?? [];
-  const telegramId = typeof onlineData.telegramId === 'string' ? onlineData.telegramId : base.profile?.telegramId;
+    : saveBase.storedFish ?? [];
+  const telegramId =
+    typeof onlineData.telegramId === 'string' ? onlineData.telegramId : saveBase.profile?.telegramId;
   const telegramUsername =
     typeof onlineData.telegramUsername === 'string'
       ? onlineData.telegramUsername
-      : base.profile?.telegramUsername;
+      : saveBase.profile?.telegramUsername;
   const displayName =
     typeof onlineData.displayName === 'string' && onlineData.displayName.trim()
       ? onlineData.displayName
-      : base.profile?.name || 'Kaptan';
+      : saveBase.profile?.name || 'Kaptan';
 
   return {
-    ...base,
+    ...saveBase,
     profile: {
       id: base.profile?.id || String(onlineData.uid || 'online'),
       name: displayName,
-      username: telegramUsername || base.profile?.username,
+      username: telegramUsername || saveBase.profile?.username,
       telegramId,
       telegramUsername,
-      source: telegramId ? 'telegram' : base.profile?.source || 'local',
-      createdAt: base.profile?.createdAt || Date.now(),
+      source: telegramId ? 'telegram' : saveBase.profile?.source || 'local',
+      createdAt: saveBase.profile?.createdAt || Date.now(),
     },
-    balance: typeof onlineData.balance === 'number' ? Math.max(0, Math.round(onlineData.balance)) : base.balance,
-    tankLevel: typeof onlineData.tankLevel === 'number' ? Math.max(1, onlineData.tankLevel) : base.tankLevel,
+    balance:
+      typeof onlineData.balance === 'number' ? Math.max(0, Math.round(onlineData.balance)) : saveBase.balance,
+    tankLevel: typeof onlineData.tankLevel === 'number' ? Math.max(1, onlineData.tankLevel) : saveBase.tankLevel,
     storageLevel:
-      typeof onlineData.storageLevel === 'number' ? Math.max(1, onlineData.storageLevel) : base.storageLevel ?? 1,
-    activeThemeId: typeof onlineData.activeThemeId === 'string' ? onlineData.activeThemeId : base.activeThemeId,
+      typeof onlineData.storageLevel === 'number'
+        ? Math.max(1, onlineData.storageLevel)
+        : saveBase.storageLevel ?? 1,
+    activeThemeId:
+      typeof onlineData.activeThemeId === 'string' ? onlineData.activeThemeId : saveBase.activeThemeId,
     ownedThemeIds: Array.isArray(onlineData.ownedThemeIds)
       ? (onlineData.ownedThemeIds as string[])
-      : base.ownedThemeIds,
+      : saveBase.ownedThemeIds,
     ownedDecorIds: Array.isArray(onlineData.ownedDecorIds)
       ? (onlineData.ownedDecorIds as string[])
-      : base.ownedDecorIds,
+      : saveBase.ownedDecorIds,
     activeDecorIds: Array.isArray(onlineData.activeDecorIds)
       ? (onlineData.activeDecorIds as string[])
-      : base.activeDecorIds,
+      : saveBase.activeDecorIds,
     decorTransforms:
       onlineData.decorTransforms && typeof onlineData.decorTransforms === 'object'
         ? (onlineData.decorTransforms as GameSaveData['decorTransforms'])
-        : base.decorTransforms,
+        : saveBase.decorTransforms,
     foodInventory:
       onlineData.foodInventory && typeof onlineData.foodInventory === 'object'
         ? (onlineData.foodInventory as Record<string, number>)
-        : base.foodInventory,
+        : saveBase.foodInventory,
     fish,
     storedFish,
     upgrades:
       onlineData.upgrades && typeof onlineData.upgrades === 'object'
         ? (onlineData.upgrades as GameSaveData['upgrades'])
-        : base.upgrades,
+        : saveBase.upgrades,
     wheelWindowStartAt:
-      typeof onlineData.wheelWindowStartAt === 'number' ? onlineData.wheelWindowStartAt : base.wheelWindowStartAt,
+      typeof onlineData.wheelWindowStartAt === 'number'
+        ? onlineData.wheelWindowStartAt
+        : saveBase.wheelWindowStartAt,
     wheelSpinsUsedInWindow:
       typeof onlineData.wheelSpinsUsedInWindow === 'number'
         ? onlineData.wheelSpinsUsedInWindow
-        : base.wheelSpinsUsedInWindow,
+        : saveBase.wheelSpinsUsedInWindow,
     wheelFreeSpins:
       typeof onlineData.wheelFreeSpins === 'number'
         ? Math.max(0, Math.min(5, Math.floor(onlineData.wheelFreeSpins)))
-        : base.wheelFreeSpins,
+        : saveBase.wheelFreeSpins,
     friendUids: Array.isArray(onlineData.friendUids)
       ? Array.from(
           new Set(
@@ -363,48 +382,51 @@ export function mergeOnlineDocIntoSave(
             )
           )
         ).slice(0, 1010)
-      : base.friendUids ?? [],
+      : saveBase.friendUids ?? [],
     friendSlotUpgrades:
       typeof onlineData.friendSlotUpgrades === 'number'
         ? Math.max(0, Math.min(100, Math.floor(onlineData.friendSlotUpgrades)))
-        : base.friendSlotUpgrades ?? 0,
+        : saveBase.friendSlotUpgrades ?? 0,
     lastStarterPackAt:
       typeof onlineData.lastStarterPackAt === 'number'
-        ? Math.max(base.lastStarterPackAt ?? 0, onlineData.lastStarterPackAt)
-        : base.lastStarterPackAt ?? 0,
+        ? Math.max(saveBase.lastStarterPackAt ?? 0, onlineData.lastStarterPackAt)
+        : saveBase.lastStarterPackAt ?? 0,
     productionLevels:
       onlineData.productionLevels && typeof onlineData.productionLevels === 'object'
         ? (onlineData.productionLevels as GameSaveData['productionLevels'])
-        : base.productionLevels ?? {},
+        : saveBase.productionLevels ?? {},
     productionLastClaimAt:
       typeof onlineData.productionLastClaimAt === 'number'
         ? onlineData.productionLastClaimAt
-        : base.productionLastClaimAt ?? 0,
+        : saveBase.productionLastClaimAt ?? 0,
     discoveredSpeciesIds: Array.isArray(onlineData.discoveredSpeciesIds)
       ? Array.from(
           new Set([
-            ...(base.discoveredSpeciesIds ?? []),
+            ...(saveBase.discoveredSpeciesIds ?? []),
             ...(onlineData.discoveredSpeciesIds as string[]).filter((x) => typeof x === 'string'),
           ])
         ).slice(0, 300)
-      : base.discoveredSpeciesIds ?? [],
+      : saveBase.discoveredSpeciesIds ?? [],
     claimedCollectionIds: Array.isArray(onlineData.claimedCollectionIds)
       ? Array.from(
           new Set([
-            ...(base.claimedCollectionIds ?? []),
+            ...(saveBase.claimedCollectionIds ?? []),
             ...(onlineData.claimedCollectionIds as string[]).filter((x) => typeof x === 'string'),
           ])
         ).slice(0, 60)
-      : base.claimedCollectionIds ?? [],
+      : saveBase.claimedCollectionIds ?? [],
     totalCasesOpened:
-      typeof onlineData.totalCasesOpened === 'number' ? onlineData.totalCasesOpened : base.totalCasesOpened,
-    totalFishSold: typeof onlineData.totalFishSold === 'number' ? onlineData.totalFishSold : base.totalFishSold,
-    totalEggsSold: typeof onlineData.totalEggsSold === 'number' ? onlineData.totalEggsSold : base.totalEggsSold,
+      typeof onlineData.totalCasesOpened === 'number' ? onlineData.totalCasesOpened : saveBase.totalCasesOpened,
+    totalFishSold:
+      typeof onlineData.totalFishSold === 'number' ? onlineData.totalFishSold : saveBase.totalFishSold,
+    totalEggsSold:
+      typeof onlineData.totalEggsSold === 'number' ? onlineData.totalEggsSold : saveBase.totalEggsSold,
     totalPearlsCollected:
       typeof onlineData.totalPearlsCollected === 'number'
         ? onlineData.totalPearlsCollected
-        : base.totalPearlsCollected,
-    bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
+        : saveBase.totalPearlsCollected,
+    bestDropValue:
+      typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : saveBase.bestDropValue,
     lastTickAt: Date.now(),
   };
 }

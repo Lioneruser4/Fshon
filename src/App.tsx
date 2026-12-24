@@ -129,36 +129,12 @@ import {
 
 function computeSyncFingerprint(s: GameSaveData): string {
   return JSON.stringify({
-    n: s.profile?.name ?? '',
-    tid: s.profile?.telegramId ?? '',
-    tu: s.profile?.telegramUsername ?? s.profile?.username ?? '',
-    b: Math.round(s.balance),
-    tl: s.tankLevel,
-    sl: s.storageLevel ?? 1,
-    th: s.activeThemeId,
-    ot: s.ownedThemeIds,
-    od: s.ownedDecorIds,
-    ad: s.activeDecorIds,
-    dt: s.decorTransforms ?? {},
-    fi: s.foodInventory,
-    f: s.fish.map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
-    sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
-    u: s.upgrades ?? {},
-    ww: s.wheelWindowStartAt ?? 0,
-    wu: s.wheelSpinsUsedInWindow ?? 0,
-    wf: s.wheelFreeSpins ?? 5,
-    fr: s.friendUids ?? [],
-    fs: s.friendSlotUpgrades ?? 0,
-    tc: s.totalCasesOpened,
-    ts: s.totalFishSold,
-    te: s.totalEggsSold,
-    tp: s.totalPearlsCollected ?? 0,
-    bd: s.bestDropValue,
-    ls: s.lastStarterPackAt ?? 0,
-    pl: s.productionLevels ?? {},
-    plc: s.productionLastClaimAt ?? 0,
-    ds: (s.discoveredSpeciesIds ?? []).length,
-    cc: (s.claimedCollectionIds ?? []).length,
+    ...s,
+    lastTickAt: 0,
+    totalElapsedMs: 0,
+    dayCount: 0,
+    fish: s.fish.map(({ hunger, ...fish }) => fish),
+    storedFish: (s.storedFish ?? []).map(({ hunger, ...fish }) => fish),
   });
 }
 
@@ -263,7 +239,6 @@ export default function App() {
   const lastCaseFishUidRef = useRef<string | null>(null);
   const lastSyncedFingerprintRef = useRef<string>('');
   const cloudReadyRef = useRef<boolean>(false);
-  const didFreshResetPendingRef = useRef<boolean>(DID_FRESH_RESET_ON_BOOT);
   const seenInboxIdsRef = useRef<Set<string>>(new Set());
   const inboxInitializedRef = useRef<boolean>(false);
   saveRef.current = save;
@@ -385,23 +360,13 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        if (didFreshResetPendingRef.current) {
-          // One-time clean reset: overwrite this player's old test cloud doc with fresh starter state
-          didFreshResetPendingRef.current = false;
-          await saveOnlinePlayerState(onlineUid, saveRef.current);
-          if (cancelled) return;
-          lastSyncedFingerprintRef.current = computeSyncFingerprint(saveRef.current);
-          cloudReadyRef.current = true;
-          void refreshFriendRequestsMeta(onlineUid);
-          void loadOpenMarketListings().catch(() => {});
-          return;
-        }
         const docData = await ensureAndSyncPlayer(onlineUid, saveRef.current);
         if (cancelled) return;
         if (docData) {
+          const needsSaveMigration = !docData.gameSave;
           setSave((prev) => {
             const merged = mergeOnlineDocIntoSave(prev, docData);
-            lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
+            lastSyncedFingerprintRef.current = needsSaveMigration ? '' : computeSyncFingerprint(merged);
             return merged;
           });
         }
