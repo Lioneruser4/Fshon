@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Eye, Gift, RotateCcw, RotateCw, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Eye, Gift, RotateCcw, RotateCw, UserPlus, Users, Wallet } from 'lucide-react';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { HudAndDock } from './components/HudAndDock';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -25,12 +24,14 @@ import {
 import { LangCode, detectLanguage, getText } from './game/i18n';
 import {
   addCaseFishWithAutoStorage,
+  addFriendToState,
   applyFishFightDamage,
   applyRealTimeElapsed,
   applySharkAttack,
   buyDecor,
   buyFish,
   buyFoodPack,
+  buyFriendSlots,
   buyOrEquipTheme,
   buyUpgrade,
   calculateNetWorth,
@@ -52,6 +53,7 @@ import {
   isMarketOnlyFish,
   moveFishFromStorageToTank,
   moveFishToStorage,
+  removeFriendFromState,
   sanitizeSaveData,
   sellAllEggs,
   sellDecor,
@@ -65,15 +67,10 @@ import {
   upgradeTank,
 } from './game/rules';
 import { LeaderboardEntry } from './game/onlineTypes';
-import {
-  auth,
-  getFriendlyErrorMessage,
-  signInWithGooglePopup,
-  signOutAccount,
-  testFirestoreConnection,
-} from './lib/firebase';
+import { getFriendlyErrorMessage, testFirestoreConnection } from './lib/firebase';
 import {
   ensureAndSyncPlayer,
+  getCachedOnlinePlayer,
   loadOnlinePlayer,
   mergeOnlineDocIntoSave,
   saveOnlinePlayerState,
@@ -115,12 +112,21 @@ function computeSyncFingerprint(s: GameSaveData): string {
     u: s.upgrades ?? {},
     ww: s.wheelWindowStartAt ?? 0,
     wu: s.wheelSpinsUsedInWindow ?? 0,
+    wf: s.wheelFreeSpins ?? 5,
+    fr: s.friendUids ?? [],
+    fs: s.friendSlotUpgrades ?? 0,
     tc: s.totalCasesOpened,
     ts: s.totalFishSold,
     te: s.totalEggsSold,
     tp: s.totalPearlsCollected ?? 0,
     bd: s.bestDropValue,
   });
+}
+
+function sanitizePlayerUid(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 export default function App() {
@@ -179,13 +185,14 @@ export default function App() {
   const [showRotateHint, setShowRotateHint] = useState(false);
   const [incomeClock, setIncomeClock] = useState(() => Date.now());
 
-  // Online state (Firebase Auth + Firestore)
-  const [onlineUid, setOnlineUid] = useState<string | null>(null);
+  // Online state (Direct Telegram / local ID over Firestore — NO Google popup!)
+  const [onlineUid, setOnlineUid] = useState<string | null>(() => sanitizePlayerUid(initialProfile?.id));
   const [marketOpen, setMarketOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [playersOpen, setPlayersOpen] = useState(false);
-  const [playersModalTab, setPlayersModalTab] = useState<'search' | 'profile' | 'inbox'>('search');
+  const [playersModalTab, setPlayersModalTab] = useState<'friends' | 'search' | 'profile' | 'inbox'>('friends');
   const [playersGiftTarget, setPlayersGiftTarget] = useState<LeaderboardEntry | null>(null);
+  const [playersGiftMode, setPlayersGiftMode] = useState<'money' | 'fish' | 'food'>('money');
   const [visitingSave, setVisitingSave] = useState<GameSaveData | null>(null);
   const [visitingMeta, setVisitingMeta] = useState<LeaderboardEntry | null>(null);
 
@@ -272,18 +279,26 @@ export default function App() {
     soundEngine.setMuted(save.muted);
   }, [save]);
 
-  // Firebase Auth listener + initial cloud hydration
+  // Keep onlineUid in sync with the player's Telegram/local profile ID (no Google login!)
+  useEffect(() => {
+    const derived = sanitizePlayerUid(save.profile?.id);
+    if (derived && derived !== onlineUid) {
+      setOnlineUid(derived);
+    }
+  }, [save.profile?.id, onlineUid]);
+
+  // Direct Firestore hydration on boot (zero popup, works inside iOS Telegram WebView)
   useEffect(() => {
     void testFirestoreConnection();
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        setOnlineUid(null);
-        cloudReadyRef.current = false;
-        return;
-      }
-      setOnlineUid(user.uid);
+    if (!onlineUid) {
+      cloudReadyRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    (async () => {
       try {
-        const docData = await ensureAndSyncPlayer(user.uid, saveRef.current);
+        const docData = await ensureAndSyncPlayer(onlineUid, saveRef.current);
+        if (cancelled) return;
         if (docData) {
           setSave((prev) => {
             const merged = mergeOnlineDocIntoSave(prev, docData);
@@ -292,12 +307,15 @@ export default function App() {
           });
         }
         cloudReadyRef.current = true;
-      } catch (err) {
-        showToast(getFriendlyErrorMessage(err, 'Bulut kaydı bağlanamadı.'));
+      } catch {
+        // Stay seamlessly playable offline; silent bridge retries when reachable
+        cloudReadyRef.current = false;
       }
-    });
-    return () => unsub();
-  }, [showToast]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [onlineUid]);
 
   // Debounced cloud save (skips no-op writes and never runs during visitor mode)
   useEffect(() => {
@@ -364,68 +382,123 @@ export default function App() {
     });
   }, [onlineUid]);
 
-  const handleGoogleSignIn = useCallback(async () => {
-    try {
-      await signInWithGooglePopup();
-      showToast('Online hesaba giriş yapıldı!');
-    } catch (err) {
-      showToast(getFriendlyErrorMessage(err, 'Giriş yapılamadı.'));
+  const ensurePlayerReady = useCallback(async (): Promise<string | null> => {
+    let targetUid = onlineUid || sanitizePlayerUid(saveRef.current.profile?.id);
+    if (!targetUid) {
+      const generated = createLocalProfile(saveRef.current.profile?.name || 'Kaptan');
+      saveProfilePermanent(generated);
+      setSave((prev) => ({ ...prev, profile: generated }));
+      targetUid = sanitizePlayerUid(generated.id);
     }
+    if (!targetUid) return null;
+    if (onlineUid !== targetUid) setOnlineUid(targetUid);
+    try {
+      await ensureAndSyncPlayer(targetUid, saveRef.current);
+      cloudReadyRef.current = true;
+    } catch (err) {
+      console.error('ensurePlayerReady error:', err);
+    }
+    return targetUid;
+  }, [onlineUid]);
+
+  const handleAddFriend = useCallback(
+    (targetUid: string, displayName?: string) => {
+      const res = addFriendToState(saveRef.current, targetUid, onlineUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playBubble(1.15);
+      showToast(displayName ? `${displayName} arkadaş listene eklendi!` : 'Arkadaş listene eklendi!');
+    },
+    [onlineUid, showToast]
+  );
+
+  const handleRemoveFriend = useCallback(
+    (targetUid: string) => {
+      setSave((prev) => removeFriendFromState(prev, targetUid));
+      soundEngine.playTap();
+      showToast('Arkadaş listesinden çıkarıldı.');
+    },
+    [showToast]
+  );
+
+  const handleBuyFriendSlots = useCallback(() => {
+    const res = buyFriendSlots(saveRef.current);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playCoin();
+    showToast(`+10 arkadaş yeri açıldı! Toplam: ${res.newCapacity} (-${formatCoins(res.spent)})`);
   }, [showToast]);
 
-  const handleGoogleSignOut = useCallback(async () => {
-    try {
-      await signOutAccount();
-      setVisitingSave(null);
-      setVisitingMeta(null);
-      showToast('Online hesaptan çıkış yapıldı.');
-    } catch (err) {
-      showToast(getFriendlyErrorMessage(err, 'Çıkış yapılamadı.'));
-    }
-  }, [showToast]);
+  const applyVisitorData = useCallback((targetUid: string, docData: Record<string, unknown>) => {
+    const merged = mergeOnlineDocIntoSave(createInitialSaveState(null), docData);
+    const visitorState: GameSaveData = {
+      ...merged,
+      eggs: [],
+      carcasses: [],
+    };
+    const meta: LeaderboardEntry = {
+      uid: targetUid,
+      displayName: String(docData.displayName || 'Kaptan'),
+      telegramId: String(docData.telegramId || ''),
+      telegramUsername: String(docData.telegramUsername || ''),
+      balance: Number(docData.balance || 0),
+      netWorth: Number(docData.netWorth || calculateNetWorth(visitorState)),
+      fishCount: Number(docData.fishCount || visitorState.fish.length),
+      tankLevel: Number(docData.tankLevel || 1),
+      rank: 0,
+    };
+    setVisitingMeta(meta);
+    setVisitingSave(visitorState);
+    setScreenState('playing');
+    return meta;
+  }, []);
 
   const handleVisitPlayer = useCallback(
     async (targetUid: string) => {
+      // Close overlays immediately so switching aquariums feels instant!
+      setMarketOpen(false);
+      setLeaderboardOpen(false);
+      setPlayersOpen(false);
+      setActiveTab('none');
+      setFeedMode(false);
+      setDecorEditMode(false);
+      setSelectedFishUid(null);
+
+      const cached = getCachedOnlinePlayer(targetUid);
+      if (cached) {
+        const meta = applyVisitorData(targetUid, cached);
+        soundEngine.playBubble(1.1);
+        showToast(`${meta.displayName} akvaryumu açıldı!`);
+        // Silently refresh latest snapshot in background
+        void loadOnlinePlayer(targetUid)
+          .then((fresh) => {
+            if (fresh && visitingRef.current) applyVisitorData(targetUid, fresh);
+          })
+          .catch(() => {});
+        return;
+      }
+
+      showToast('Akvaryum yükleniyor...');
       try {
         const docData = await loadOnlinePlayer(targetUid);
         if (!docData) {
           showToast('Oyuncu akvaryumu bulunamadı.');
           return;
         }
-        const merged = mergeOnlineDocIntoSave(createInitialSaveState(null), docData);
-        const visitorState: GameSaveData = {
-          ...merged,
-          eggs: [],
-          carcasses: [],
-        };
-        const meta: LeaderboardEntry = {
-          uid: targetUid,
-          displayName: String(docData.displayName || 'Kaptan'),
-          telegramId: String(docData.telegramId || ''),
-          telegramUsername: String(docData.telegramUsername || ''),
-          balance: Number(docData.balance || 0),
-          netWorth: Number(docData.netWorth || calculateNetWorth(visitorState)),
-          fishCount: Number(docData.fishCount || visitorState.fish.length),
-          tankLevel: Number(docData.tankLevel || 1),
-          rank: 0,
-        };
-        setMarketOpen(false);
-        setLeaderboardOpen(false);
-        setPlayersOpen(false);
-        setActiveTab('none');
-        setFeedMode(false);
-        setDecorEditMode(false);
-        setSelectedFishUid(null);
-        setVisitingMeta(meta);
-        setVisitingSave(visitorState);
-        setScreenState('playing');
+        const meta = applyVisitorData(targetUid, docData);
         soundEngine.playBubble(1.1);
-        showToast(`${meta.displayName} akvaryumunu ziyaret ediyorsun!`);
+        showToast(`${meta.displayName} akvaryumu açıldı!`);
       } catch (err) {
         showToast(getFriendlyErrorMessage(err, 'Akvaryum yüklenemedi.'));
       }
     },
-    [showToast]
+    [applyVisitorData, showToast]
   );
 
   const handleExitVisitor = useCallback(() => {
@@ -1159,9 +1232,9 @@ export default function App() {
   }, []);
 
   const handleWheelRequestSpin = useCallback(
-    (bet: number): WheelSpinTicket | null => {
+    (bet: number, useFreeSpin = false): WheelSpinTicket | null => {
       const now = Date.now();
-      const res = spinMoneyWheel(saveRef.current, bet, Math.random, now);
+      const res = spinMoneyWheel(saveRef.current, bet, Math.random, now, useFreeSpin);
       if (!res.ok) {
         showToast(res.error);
         return null;
@@ -1176,18 +1249,18 @@ export default function App() {
               multiplier: res.multiplier,
             }
           : null;
-      // Deduct bet immediately and store 12h/10-spin window + crash-safe pendingWheelWin!
+      // Deduct paid bet immediately (free spins cost $0!) and store 12h window + crash-safe pendingWheelWin
       setSave((prev) =>
         trackMissionProgress(
           {
             ...prev,
-            balance: Math.max(0, prev.balance - res.effectiveBet),
+            balance: res.usedFreeSpin ? prev.balance : Math.max(0, prev.balance - res.effectiveBet),
             lastWheelMultiplier: res.multiplier,
             lastWheelSpinAt: res.state.lastWheelSpinAt,
             wheelWindowStartAt: res.state.wheelWindowStartAt,
             wheelSpinsUsedInWindow: res.state.wheelSpinsUsedInWindow,
-            wheelFreeSpins: 0,
-            wheelFreeSpinBet: 0,
+            wheelFreeSpins: res.state.wheelFreeSpins,
+            wheelFreeSpinBet: res.state.wheelFreeSpinBet,
             pendingWheelWin: pending,
             totalWheelSpins: (prev.totalWheelSpins ?? 0) + 1,
           },
@@ -1204,7 +1277,6 @@ export default function App() {
         bonusSpins: res.bonusSpins,
         usedFreeSpin: res.usedFreeSpin,
       };
-      // Absolute failsafe: even if modal unmounts/hangs, credit payout after 4.4s!
       if (pending) {
         window.setTimeout(() => {
           handleWheelRevealWin(ticket);
@@ -1294,15 +1366,31 @@ export default function App() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {!(save.friendUids ?? []).includes(visitingMeta.uid) ? (
+              <button
+                type="button"
+                onClick={() => handleAddFriend(visitingMeta.uid, visitingMeta.displayName)}
+                className="px-2.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Ekle
+              </button>
+            ) : (
+              <span className="px-2.5 py-1.5 rounded-xl bg-emerald-500/25 border border-emerald-400/45 text-emerald-200 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
+                <Users className="w-3.5 h-3.5" />
+                Arkadaş
+              </span>
+            )}
             <button
               type="button"
               onClick={() => {
                 setPlayersGiftTarget(visitingMeta);
-                setPlayersModalTab('search');
+                setPlayersGiftMode('money');
+                setPlayersModalTab('friends');
                 setPlayersOpen(true);
               }}
-              className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               <Wallet className="w-3.5 h-3.5" />
               Para
@@ -1311,10 +1399,11 @@ export default function App() {
               type="button"
               onClick={() => {
                 setPlayersGiftTarget(visitingMeta);
-                setPlayersModalTab('search');
+                setPlayersGiftMode('fish');
+                setPlayersModalTab('friends');
                 setPlayersOpen(true);
               }}
-              className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               <Gift className="w-3.5 h-3.5" />
               Hediye
@@ -1322,9 +1411,9 @@ export default function App() {
             <button
               type="button"
               onClick={handleExitVisitor}
-              className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
             >
-              Akvaryumuma Dön
+              Dön
             </button>
           </div>
         </div>
@@ -1398,7 +1487,8 @@ export default function App() {
           onOpenLeaderboard={() => setLeaderboardOpen(true)}
           onOpenPlayers={() => {
             setPlayersGiftTarget(null);
-            setPlayersModalTab('search');
+            setPlayersGiftMode('money');
+            setPlayersModalTab('friends');
             setPlayersOpen(true);
           }}
         />
@@ -1525,7 +1615,7 @@ export default function App() {
         <MarketplaceModal
           uid={onlineUid}
           save={save}
-          onRequireSignIn={() => void handleGoogleSignIn()}
+          onEnsurePlayerReady={ensurePlayerReady}
           onRefreshOnlineState={refreshOnlineState}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
           onToast={showToast}
@@ -1537,7 +1627,7 @@ export default function App() {
         <LeaderboardModal
           uid={onlineUid}
           save={save}
-          onRequireSignIn={() => void handleGoogleSignIn()}
+          onAddFriend={handleAddFriend}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
           onClose={() => setLeaderboardOpen(false)}
         />
@@ -1548,9 +1638,12 @@ export default function App() {
           uid={onlineUid}
           save={save}
           initialTargetPlayer={playersGiftTarget}
+          initialGiftMode={playersGiftMode}
           initialTab={playersModalTab}
-          onRequireSignIn={() => void handleGoogleSignIn()}
-          onSignOut={() => void handleGoogleSignOut()}
+          onEnsurePlayerReady={ensurePlayerReady}
+          onAddFriend={handleAddFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onBuyFriendSlots={handleBuyFriendSlots}
           onRefreshOnlineState={refreshOnlineState}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
           onToast={showToast}

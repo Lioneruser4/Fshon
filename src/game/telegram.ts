@@ -142,22 +142,47 @@ export function requestLandscapeLock(): void {
   }
 }
 
+function parseTelegramUserFromUrl(): TelegramUser | null {
+  try {
+    const sources = [window.location.hash.replace(/^#/, ''), window.location.search.replace(/^\?/, '')];
+    for (const raw of sources) {
+      if (!raw || !raw.includes('tgWebAppData')) continue;
+      const outer = new URLSearchParams(raw);
+      const dataStr = outer.get('tgWebAppData');
+      if (!dataStr) continue;
+      const inner = new URLSearchParams(dataStr);
+      const userJson = inner.get('user');
+      if (!userJson) continue;
+      const parsed = JSON.parse(userJson) as TelegramUser;
+      if (parsed && parsed.id) return parsed;
+    }
+  } catch {
+    // ignore malformed URL data
+  }
+  return null;
+}
+
 export function getTelegramProfile(): PlayerProfile | null {
   const wa = getTelegramWebApp();
-  const u = wa?.initDataUnsafe?.user;
+  const u = wa?.initDataUnsafe?.user ?? parseTelegramUserFromUrl();
   if (!u || !u.id) return null;
   const fullName = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+  const cleanId = String(u.id).replace(/[^\d]/g, '').slice(0, 24);
+  const cleanUser = (u.username ?? '').replace(/^@+/, '').trim().slice(0, 32);
   return {
-    id: `tg_${u.id}`,
-    name: fullName || u.username || `Oyuncu ${u.id}`,
-    username: u.username,
+    id: `tg_${cleanId}`,
+    name: (fullName || cleanUser || `Oyuncu ${cleanId}`).slice(0, 40),
+    username: cleanUser || undefined,
+    telegramId: cleanId,
+    telegramUsername: cleanUser || undefined,
     source: 'telegram',
     createdAt: Date.now(),
   };
 }
 
 export function getTelegramLanguageCode(): string | null {
-  return getTelegramWebApp()?.initDataUnsafe?.user?.language_code ?? null;
+  const wa = getTelegramWebApp();
+  return wa?.initDataUnsafe?.user?.language_code ?? parseTelegramUserFromUrl()?.language_code ?? null;
 }
 
 export function readTelegramCloud(key: string): Promise<string | null> {

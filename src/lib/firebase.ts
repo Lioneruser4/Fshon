@@ -54,8 +54,18 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error: ', errInfo.operationType, errInfo.path, errInfo.error);
+  const raw = errInfo.error;
+  if (raw.includes('permission') || raw.includes('PERMISSION_DENIED')) {
+    throw new Error('Sunucu izni reddedildi. Lütfen birkaç saniye sonra tekrar dene.');
+  }
+  if (raw.includes('network') || raw.includes('unavailable') || raw.includes('offline')) {
+    throw new Error('Bağlantı kurulamadı. İnternetini kontrol et.');
+  }
+  if (raw.includes('quota') || raw.includes('RESOURCE_EXHAUSTED')) {
+    throw new Error('Sunucu günlük limite ulaştı. Lütfen daha sonra tekrar dene.');
+  }
+  throw new Error('İşlem tamamlanamadı. Lütfen tekrar dene.');
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {
@@ -67,7 +77,6 @@ export async function testFirestoreConnection(): Promise<boolean> {
       console.error('Please check your Firebase configuration.');
       return false;
     }
-    // Permission denied on nonexistent test doc still proves connectivity
     return true;
   }
 }
@@ -82,22 +91,27 @@ export async function signOutAccount() {
 
 export function getFriendlyErrorMessage(err: unknown, fallback = 'İşlem başarısız.'): string {
   if (err instanceof Error) {
-    const raw = err.message;
-    try {
-      const parsed = JSON.parse(raw) as { error?: string };
-      if (parsed?.error) {
-        if (parsed.error.includes('permission') || parsed.error.includes('PERMISSION_DENIED')) {
-          return 'Yetki hatası. Lütfen hesabına yeniden giriş yap.';
-        }
-        return parsed.error;
+    const raw = err.message || '';
+    // Never expose raw JSON, tokens, auth info, or stack traces in the UI
+    if (raw.includes('authInfo') || raw.includes('apiKey') || raw.includes('token') || raw.trim().startsWith('{')) {
+      if (raw.toLowerCase().includes('permission')) {
+        return 'İşlem şu an tamamlanamadı. Lütfen tekrar dene.';
       }
-    } catch {
-      // plain error message
+      return fallback;
+    }
+    if (raw.includes('permission') || raw.includes('PERMISSION_DENIED')) {
+      return 'İşlem izni reddedildi. Lütfen tekrar dene.';
     }
     if (raw.includes('popup-closed-by-user')) return 'Giriş penceresi kapatıldı.';
-    if (raw.includes('popup-blocked')) return 'Tarayıcı giriş penceresini engelledi.';
-    if (raw.includes('network')) return 'Ağ hatası. İnternet bağlantını kontrol et.';
-    return raw.slice(0, 140);
+    if (raw.includes('popup-blocked')) return 'Tarayıcı pencereyi engelledi.';
+    if (raw.includes('network') || raw.includes('offline') || raw.includes('unavailable')) {
+      return 'Bağlantı hatası. İnternetini kontrol et.';
+    }
+    if (raw.includes('not-found')) return 'Aranan kayıt bulunamadı.';
+    if (raw.includes('quota') || raw.includes('RESOURCE_EXHAUSTED')) {
+      return 'Sunucu yoğun, biraz sonra tekrar dene.';
+    }
+    if (raw.length > 0 && raw.length <= 120) return raw;
   }
   return fallback;
 }

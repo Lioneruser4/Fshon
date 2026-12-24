@@ -317,6 +317,8 @@ export interface GameSaveData {
   ownedThemeIds?: string[];
   activeThemeId?: string;
   upgrades?: Partial<Record<UpgradeTrackId, number>>;
+  friendUids?: string[];
+  friendSlotUpgrades?: number;
 }
 
 export type UpgradeTrackId =

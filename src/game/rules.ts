@@ -48,35 +48,122 @@ export const ROULETTE_LENGTH = 56;
 export const ROULETTE_WINNER_INDEX = 42;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const WHEEL_MAX_SPINS = 10;
-export const WHEEL_MAX_BET = 5000;
+export const WHEEL_FREE_SPINS = 5;
+export const WHEEL_FREE_SPIN_BET = 250;
+export const WHEEL_MAX_BET = 500_000;
 export const WHEEL_RESET_WINDOW_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const WHEEL_COOLDOWN_MS = 0;
+
+export const BASE_FRIEND_SLOTS = 10;
+export const FRIEND_SLOT_STEP = 10;
+export const FRIEND_SLOT_BASE_PRICE = 10_000;
+
+export function getFriendCapacity(state: GameSaveData): number {
+  const upgrades = Math.max(0, Math.floor(state.friendSlotUpgrades ?? 0));
+  return BASE_FRIEND_SLOTS + upgrades * FRIEND_SLOT_STEP;
+}
+
+export function getNextFriendSlotPrice(state: GameSaveData): number {
+  const upgrades = Math.max(0, Math.floor(state.friendSlotUpgrades ?? 0));
+  return Math.round(FRIEND_SLOT_BASE_PRICE * Math.pow(2, upgrades));
+}
+
+export function buyFriendSlots(
+  state: GameSaveData
+): { ok: true; state: GameSaveData; newCapacity: number; spent: number } | { ok: false; error: string } {
+  const price = getNextFriendSlotPrice(state);
+  if (state.balance < price) {
+    return { ok: false, error: `Yetersiz bakiye (${price.toLocaleString('en-US')}$ gerekli).` };
+  }
+  const nextUpgrades = Math.max(0, Math.floor(state.friendSlotUpgrades ?? 0)) + 1;
+  const nextState: GameSaveData = {
+    ...state,
+    balance: state.balance - price,
+    friendSlotUpgrades: nextUpgrades,
+  };
+  return {
+    ok: true,
+    state: nextState,
+    newCapacity: getFriendCapacity(nextState),
+    spent: price,
+  };
+}
+
+export function addFriendToState(
+  state: GameSaveData,
+  friendUid: string,
+  myUid?: string | null
+): { ok: true; state: GameSaveData } | { ok: false; error: string } {
+  const clean = friendUid.trim();
+  if (!clean) return { ok: false, error: 'Geçersiz oyuncu ID.' };
+  if (myUid && clean === myUid) return { ok: false, error: 'Kendini arkadaş ekleyemezsin.' };
+  const current = Array.isArray(state.friendUids) ? state.friendUids : [];
+  if (current.includes(clean)) {
+    return { ok: false, error: 'Bu oyuncu zaten arkadaş listende.' };
+  }
+  const capacity = getFriendCapacity(state);
+  if (current.length >= capacity) {
+    return {
+      ok: false,
+      error: `Arkadaş yerin dolu (${current.length}/${capacity}). +10 yer alarak kapasiteni artır!`,
+    };
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      friendUids: [...current, clean],
+    },
+  };
+}
+
+export function removeFriendFromState(state: GameSaveData, friendUid: string): GameSaveData {
+  const current = Array.isArray(state.friendUids) ? state.friendUids : [];
+  return {
+    ...state,
+    friendUids: current.filter((id) => id !== friendUid),
+  };
+}
 
 export interface WheelSpinStatus {
   used: number;
   remaining: number;
   max: number;
+  freeRemaining: number;
+  freeMax: number;
+  freeSpinBet: number;
   resetInMs: number;
   windowStartAt: number;
 }
 
 export function getWheelSpinStatus(state: GameSaveData, nowMs = Date.now()): WheelSpinStatus {
   const winStart = typeof state.wheelWindowStartAt === 'number' ? state.wheelWindowStartAt : 0;
-  const rawUsed = typeof state.wheelSpinsUsedInWindow === 'number' ? Math.max(0, Math.floor(state.wheelSpinsUsedInWindow)) : 0;
+  const rawUsed =
+    typeof state.wheelSpinsUsedInWindow === 'number' ? Math.max(0, Math.floor(state.wheelSpinsUsedInWindow)) : 0;
   if (!winStart || nowMs - winStart >= WHEEL_RESET_WINDOW_MS) {
     return {
       used: 0,
       remaining: WHEEL_MAX_SPINS,
       max: WHEEL_MAX_SPINS,
+      freeRemaining: WHEEL_FREE_SPINS,
+      freeMax: WHEEL_FREE_SPINS,
+      freeSpinBet: WHEEL_FREE_SPIN_BET,
       resetInMs: 0,
       windowStartAt: 0,
     };
   }
   const remaining = Math.max(0, WHEEL_MAX_SPINS - rawUsed);
+  const rawFree =
+    typeof state.wheelFreeSpins === 'number' && Number.isFinite(state.wheelFreeSpins)
+      ? Math.max(0, Math.min(WHEEL_FREE_SPINS, Math.floor(state.wheelFreeSpins)))
+      : WHEEL_FREE_SPINS;
   return {
     used: rawUsed,
     remaining,
     max: WHEEL_MAX_SPINS,
+    freeRemaining: rawFree,
+    freeMax: WHEEL_FREE_SPINS,
+    freeSpinBet: WHEEL_FREE_SPIN_BET,
     resetInMs: Math.max(0, winStart + WHEEL_RESET_WINDOW_MS - nowMs),
     windowStartAt: winStart,
   };
@@ -1153,7 +1240,8 @@ export function spinMoneyWheel(
   state: GameSaveData,
   bet: number,
   rng: () => number = Math.random,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  useFreeSpin = false
 ):
   | {
       ok: true;
@@ -1167,15 +1255,21 @@ export function spinMoneyWheel(
     }
   | { ok: false; error: string } {
   const spinStatus = getWheelSpinStatus(state, nowMs);
-  if (spinStatus.remaining <= 0) {
-    return { ok: false, error: '12 saatte en fazla 10 kez çark çevirebilirsin!' };
+  const wantFree = Boolean(useFreeSpin && spinStatus.freeRemaining > 0);
+
+  if (wantFree) {
+    if (spinStatus.freeRemaining <= 0) {
+      return { ok: false, error: 'Ücretsiz çevirme hakkın kalmadı!' };
+    }
+  } else if (spinStatus.remaining <= 0) {
+    return { ok: false, error: '12 saatte en fazla 10 bahisli çark çevirebilirsin!' };
   }
 
-  const effectiveBet = Math.min(WHEEL_MAX_BET, Math.round(bet));
+  const effectiveBet = wantFree ? WHEEL_FREE_SPIN_BET : Math.min(WHEEL_MAX_BET, Math.round(bet));
   if (!Number.isFinite(effectiveBet) || effectiveBet <= 0) {
     return { ok: false, error: 'Geçerli bir bahis seç.' };
   }
-  if (state.balance < effectiveBet) {
+  if (!wantFree && state.balance < effectiveBet) {
     return { ok: false, error: 'Yetersiz bakiye.' };
   }
 
@@ -1193,9 +1287,10 @@ export function spinMoneyWheel(
 
   const segment = WHEEL_SEGMENTS[segmentIndex];
   const winAmount = Math.round(effectiveBet * segment.multiplier);
-  const nextBalance = state.balance - effectiveBet + winAmount;
+  const nextBalance = wantFree ? state.balance + winAmount : state.balance - effectiveBet + winAmount;
   const nextWindowStart = spinStatus.windowStartAt > 0 ? spinStatus.windowStartAt : nowMs;
-  const nextUsed = spinStatus.used + 1;
+  const nextUsed = wantFree ? spinStatus.used : spinStatus.used + 1;
+  const nextFree = wantFree ? Math.max(0, spinStatus.freeRemaining - 1) : spinStatus.freeRemaining;
 
   return {
     ok: true,
@@ -1203,8 +1298,8 @@ export function spinMoneyWheel(
     multiplier: segment.multiplier,
     winAmount,
     bonusSpins: 0,
-    usedFreeSpin: false,
-    effectiveBet,
+    usedFreeSpin: wantFree,
+    effectiveBet: wantFree ? 0 : effectiveBet,
     state: {
       ...state,
       balance: Math.max(0, nextBalance),
@@ -1212,8 +1307,8 @@ export function spinMoneyWheel(
       lastWheelSpinAt: nowMs,
       wheelWindowStartAt: nextWindowStart,
       wheelSpinsUsedInWindow: nextUsed,
-      wheelFreeSpins: 0,
-      wheelFreeSpinBet: 0,
+      wheelFreeSpins: nextFree,
+      wheelFreeSpinBet: wantFree ? WHEEL_FREE_SPIN_BET : 0,
       totalWheelSpins: (state.totalWheelSpins ?? 0) + 1,
     },
   };
@@ -1846,8 +1941,14 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
       typeof obj.wheelSpinsUsedInWindow === 'number' && Number.isFinite(obj.wheelSpinsUsedInWindow)
         ? Math.max(0, Math.min(WHEEL_MAX_SPINS, Math.floor(obj.wheelSpinsUsedInWindow)))
         : 0,
-    wheelFreeSpins: 0,
-    wheelFreeSpinBet: 0,
+    wheelFreeSpins:
+      typeof obj.wheelFreeSpins === 'number' && Number.isFinite(obj.wheelFreeSpins)
+        ? Math.max(0, Math.min(WHEEL_FREE_SPINS, Math.floor(obj.wheelFreeSpins)))
+        : WHEEL_FREE_SPINS,
+    wheelFreeSpinBet:
+      typeof obj.wheelFreeSpinBet === 'number' && Number.isFinite(obj.wheelFreeSpinBet)
+        ? Math.max(0, Math.round(obj.wheelFreeSpinBet))
+        : 0,
     qualityMode:
       obj.qualityMode === 'low' || obj.qualityMode === 'high' || obj.qualityMode === 'auto'
         ? obj.qualityMode
@@ -1923,6 +2024,19 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
       }
       return clean;
     })(),
+    friendUids: Array.isArray(obj.friendUids)
+      ? Array.from(
+          new Set(
+            (obj.friendUids as unknown[]).filter(
+              (x): x is string => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(x)
+            )
+          )
+        ).slice(0, 1010)
+      : [],
+    friendSlotUpgrades:
+      typeof obj.friendSlotUpgrades === 'number' && Number.isFinite(obj.friendSlotUpgrades)
+        ? Math.max(0, Math.min(100, Math.floor(obj.friendSlotUpgrades)))
+        : 0,
   };
 }
 

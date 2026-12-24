@@ -22,6 +22,9 @@ export interface OnlinePlayerDoc {
   upgrades: Record<string, number>;
   wheelWindowStartAt: number;
   wheelSpinsUsedInWindow: number;
+  wheelFreeSpins?: number;
+  friendUids?: string[];
+  friendSlotUpgrades?: number;
   totalCasesOpened: number;
   totalFishSold: number;
   totalEggsSold: number;

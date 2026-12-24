@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Disc3, Sparkles, X } from 'lucide-react';
+import { Clock, Disc3, Gift, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { WHEEL_SEGMENTS, formatCoins } from '../game/catalog';
 import { LangCode, getText } from '../game/i18n';
@@ -19,17 +19,20 @@ interface MoneyWheelModalProps {
   balance: number;
   lang: LangCode;
   spinStatus: WheelSpinStatus;
-  onRequestSpin: (bet: number) => WheelSpinTicket | null;
+  onRequestSpin: (bet: number, useFreeSpin?: boolean) => WheelSpinTicket | null;
   onRevealWin: (ticket: WheelSpinTicket) => void;
   onClose: () => void;
 }
 
 const SLICE_COUNT = WHEEL_SEGMENTS.length;
 const SLICE_DEG = 360 / SLICE_COUNT;
-const BET_PRESETS = [25, 50, 100, 250, 500, 1000, 2500, 5000];
+const BET_PRESETS = [25, 50, 100, 250, 500, 1000, 2500, 5000, 20000, 50000, 100000, 500000];
 
 function formatPresetLabel(amt: number): string {
-  if (amt >= 1000) return `${amt / 1000}k`;
+  if (amt >= 1000) {
+    const k = amt / 1000;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  }
   return String(amt);
 }
 
@@ -66,6 +69,7 @@ export function MoneyWheelModal({
 }: MoneyWheelModalProps) {
   const t = getText(lang);
   const [bet, setBet] = useState<number>(() => Math.min(100, Math.max(25, Math.min(balance, WHEEL_MAX_BET))));
+  const [useFreeMode, setUseFreeMode] = useState<boolean>(() => spinStatus.freeRemaining > 0);
   const [rotationDeg, setRotationDeg] = useState(0);
   const [spinning, setSpinning] = useState(false);
   const [pointerBounce, setPointerBounce] = useState(false);
@@ -81,11 +85,18 @@ export function MoneyWheelModal({
   const onRevealWinRef = useRef(onRevealWin);
   onRevealWinRef.current = onRevealWin;
 
+  // Automatically leave free-spin mode when free spins run out
   useEffect(() => {
-    if (spinStatus.remaining > 0) return;
+    if (spinStatus.freeRemaining <= 0 && useFreeMode) {
+      setUseFreeMode(false);
+    }
+  }, [spinStatus.freeRemaining, useFreeMode]);
+
+  useEffect(() => {
+    if (spinStatus.remaining > 0 || spinStatus.freeRemaining > 0) return;
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [spinStatus.remaining]);
+  }, [spinStatus.remaining, spinStatus.freeRemaining]);
 
   const flushActiveTicket = (ticket: WheelSpinTicket | null) => {
     if (!ticket) return;
@@ -119,8 +130,12 @@ export function MoneyWheelModal({
       ? Math.max(0, spinStatus.windowStartAt + 12 * 60 * 60 * 1000 - nowTick)
       : spinStatus.resetInMs;
 
-  const safeBet = Math.max(0, Math.min(Math.round(bet), Math.min(balance, WHEEL_MAX_BET)));
-  const canSpin = !spinning && spinStatus.remaining > 0 && safeBet > 0;
+  const maxAllowedBet = Math.max(0, Math.min(Math.floor(balance), WHEEL_MAX_BET));
+  const safeBet = Math.max(0, Math.min(Math.round(bet), maxAllowedBet));
+  const activeFree = useFreeMode && spinStatus.freeRemaining > 0;
+  const displayStake = activeFree ? spinStatus.freeSpinBet : safeBet;
+  const canSpin = !spinning && (activeFree ? spinStatus.freeRemaining > 0 : spinStatus.remaining > 0 && safeBet > 0);
+  const allSpinsSpent = spinStatus.remaining <= 0 && spinStatus.freeRemaining <= 0;
 
   const slices = useMemo(() => {
     const cx = 160;
@@ -152,7 +167,7 @@ export function MoneyWheelModal({
 
   const handleSpin = () => {
     if (!canSpin) return;
-    const ticket = onRequestSpin(safeBet);
+    const ticket = onRequestSpin(activeFree ? spinStatus.freeSpinBet : safeBet, activeFree);
     if (!ticket) return;
 
     activeTicketRef.current = ticket;
@@ -182,7 +197,7 @@ export function MoneyWheelModal({
       flushActiveTicket(ticket);
       soundEngine.playWheelStop();
       window.setTimeout(() => {
-        if (ticket.multiplier >= 5) {
+        if (ticket.multiplier >= 10) {
           soundEngine.playWheelWin('gold');
         } else if (ticket.multiplier >= 2) {
           soundEngine.playWheelWin('epic');
@@ -227,11 +242,11 @@ export function MoneyWheelModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center px-3 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center px-2.5 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y"
       style={{
         backgroundColor: 'rgba(2, 12, 22, 0.9)',
-        paddingTop: 'max(18px, calc(env(safe-area-inset-top) + 12px))',
-        paddingBottom: 'max(28px, calc(env(safe-area-inset-bottom) + 18px))',
+        paddingTop: 'max(14px, calc(env(safe-area-inset-top) + 10px))',
+        paddingBottom: 'max(24px, calc(env(safe-area-inset-bottom) + 14px))',
       }}
       role="dialog"
       aria-modal="true"
@@ -245,19 +260,20 @@ export function MoneyWheelModal({
         }}
       >
         <div
-          className="shrink-0 flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-sky-200/12"
+          className="shrink-0 flex items-center justify-between px-4 sm:px-6 py-3 border-b border-sky-200/12"
           style={{ background: 'linear-gradient(90deg, rgba(245,183,39,0.12) 0%, rgba(14,165,233,0.06) 100%)' }}
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[#f5b727]/18 border border-[#f5b727]/40 shrink-0">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#f5b727]/18 border border-[#f5b727]/40 shrink-0">
               <Disc3 className={`w-5 h-5 text-[#fde047] ${spinning ? 'animate-spin' : ''}`} />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display font-extrabold text-lg text-white leading-tight truncate">
+              <h2 className="font-display font-extrabold text-base sm:text-lg text-white leading-tight truncate">
                 {t.wheelTitle}
               </h2>
-              <p className="text-xs text-sky-200/75 font-mono-num">
-                Kalan hak: <strong className="text-amber-300">{spinStatus.remaining} / {spinStatus.max}</strong> · 12 saatte yenilenir
+              <p className="text-[11px] sm:text-xs text-sky-200/80 font-mono-num">
+                Bedava: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · Bahisli:{' '}
+                <strong className="text-amber-300">{spinStatus.remaining}/{spinStatus.max}</strong> · 12 saatte yenilenir
               </p>
             </div>
           </div>
@@ -272,13 +288,13 @@ export function MoneyWheelModal({
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 flex flex-col md:flex-row items-center justify-center gap-6">
-          <div className="relative w-[270px] h-[270px] sm:w-[300px] sm:h-[300px] shrink-0">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-5 flex flex-col md:flex-row items-center justify-center gap-5">
+          <div className="relative w-[248px] h-[248px] sm:w-[290px] sm:h-[290px] shrink-0">
             <div
               className="absolute left-1/2 -top-2 -translate-x-1/2 z-20 transition-transform duration-75"
               style={{ transform: `translateX(-50%) rotate(${pointerBounce ? 14 : 0}deg)` }}
             >
-              <div className="w-0 h-0 border-l-[12px] border-r-[12px] border-t-[24px] border-l-transparent border-r-transparent border-t-[#fde047] drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)]" />
+              <div className="w-0 h-0 border-l-[11px] border-r-[11px] border-t-[22px] border-l-transparent border-r-transparent border-t-[#fde047]" />
             </div>
 
             <svg viewBox="0 0 320 320" className="w-full h-full">
@@ -320,51 +336,117 @@ export function MoneyWheelModal({
             </svg>
           </div>
 
-          <div className="w-full max-w-xs flex flex-col gap-3.5">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200/80 mb-2">
-                {t.wheelBet} (Maks {formatCoins(WHEEL_MAX_BET)})
-              </div>
-              <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                {BET_PRESETS.map((amt) => {
-                  const active = safeBet === amt;
-                  const affordable = balance >= amt;
-                  return (
-                    <button
-                      key={amt}
-                      type="button"
-                      disabled={spinning || spinStatus.remaining <= 0 || !affordable}
-                      onClick={() => {
-                        soundEngine.playTap();
-                        setBet(amt);
-                      }}
-                      className="min-h-[40px] py-2 rounded-xl font-mono-num text-xs font-bold border cursor-pointer disabled:opacity-35 transition-colors"
-                      style={{
-                        background: active
-                          ? 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)'
-                          : 'rgba(12, 42, 64, 0.92)',
-                        borderColor: active ? '#fef08a' : 'rgba(125,211,252,0.22)',
-                        color: active ? '#041824' : '#e2f4ff',
-                      }}
-                    >
-                      {formatPresetLabel(amt)}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="w-full max-w-sm flex flex-col gap-3">
+            {/* Free Spin vs Paid Mode Switch */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={spinning || spinStatus.freeRemaining <= 0}
+                onClick={() => {
+                  soundEngine.playTap();
+                  setUseFreeMode(true);
+                }}
+                className={`py-2 px-2.5 rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                  activeFree
+                    ? 'bg-emerald-400 border-emerald-200 text-[#041824]'
+                    : 'bg-[#092438] border-white/15 text-emerald-200'
+                }`}
+              >
+                <Gift className="w-3.5 h-3.5 shrink-0" />
+                Bedava ({spinStatus.freeRemaining}/{spinStatus.freeMax})
+              </button>
+              <button
+                type="button"
+                disabled={spinning || spinStatus.remaining <= 0}
+                onClick={() => {
+                  soundEngine.playTap();
+                  setUseFreeMode(false);
+                }}
+                className={`py-2 px-2.5 rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                  !activeFree
+                    ? 'bg-amber-400 border-amber-200 text-[#041824]'
+                    : 'bg-[#092438] border-white/15 text-amber-200'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                Bahisli ({spinStatus.remaining}/{spinStatus.max})
+              </button>
             </div>
 
-            <div className="rounded-2xl p-3.5 border border-[#f5b727]/28 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num bg-[#092438]">
+            {activeFree ? (
+              <div className="rounded-xl p-3 border border-emerald-400/40 bg-emerald-950/40 text-xs text-emerald-100 text-center">
+                Ücretsiz dönüş: bakiyenden <strong>$0</strong> kesilir, ödül <strong>{formatCoins(spinStatus.freeSpinBet)}</strong> üzerinden hesaplanır!
+              </div>
+            ) : (
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200/80 mb-1.5 flex items-center justify-between gap-2">
+                  <span>{t.wheelBet}</span>
+                  <span className="font-mono-num text-amber-300">Maks {formatCoins(WHEEL_MAX_BET)}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {BET_PRESETS.map((amt) => {
+                    const active = safeBet === amt;
+                    const affordable = balance >= amt;
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        disabled={spinning || spinStatus.remaining <= 0 || !affordable}
+                        onClick={() => {
+                          soundEngine.playTap();
+                          setBet(amt);
+                        }}
+                        className="min-h-[36px] py-1.5 rounded-lg font-mono-num text-xs font-bold border cursor-pointer disabled:opacity-35 transition-colors"
+                        style={{
+                          background: active
+                            ? 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)'
+                            : 'rgba(12, 42, 64, 0.92)',
+                          borderColor: active ? '#fef08a' : 'rgba(125,211,252,0.22)',
+                          color: active ? '#041824' : '#e2f4ff',
+                        }}
+                      >
+                        {formatPresetLabel(amt)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  disabled={spinning || spinStatus.remaining <= 0 || maxAllowedBet <= 0}
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setBet(maxAllowedBet);
+                  }}
+                  className={`mt-1.5 w-full min-h-[36px] py-1.5 rounded-lg font-mono-num text-xs font-extrabold border cursor-pointer disabled:opacity-35 transition-colors ${
+                    safeBet === maxAllowedBet && maxAllowedBet > 0
+                      ? 'bg-orange-400 border-orange-200 text-[#041824]'
+                      : 'bg-orange-500/20 border-orange-400/50 text-orange-200 hover:bg-orange-500/35'
+                  }`}
+                >
+                  MAX · {formatCoins(maxAllowedBet)}
+                </button>
+              </div>
+            )}
+
+            <div className="rounded-xl p-3 border border-[#f5b727]/28 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num bg-[#092438]">
               <span className="text-sky-200/80">
-                Bahis: <strong className="text-white">{formatCoins(safeBet)}</strong>
+                {activeFree ? (
+                  <>
+                    Ücret: <strong className="text-emerald-300">$0 (Bedava)</strong>
+                  </>
+                ) : (
+                  <>
+                    Bahis: <strong className="text-white">{formatCoins(safeBet)}</strong>
+                  </>
+                )}
               </span>
-              <span className="text-[#fde047] font-extrabold">5x★ = {formatCoins(safeBet * 5)}</span>
+              <span className="text-[#fde047] font-extrabold">50x★ = {formatCoins(displayStake * 50)}</span>
             </div>
 
-            {spinStatus.remaining <= 0 && (
-              <div className="rounded-2xl px-4 py-3 border border-amber-400/45 bg-amber-950/60 text-amber-200 text-xs flex items-center justify-center gap-2 font-mono-num">
+            {allSpinsSpent && (
+              <div className="rounded-xl px-3.5 py-2.5 border border-amber-400/45 bg-amber-950/60 text-amber-200 text-xs flex items-center justify-center gap-2 font-mono-num">
                 <Clock className="w-4 h-4 shrink-0" />
-                <span>10 hakkın doldu · Yenilenme: {formatCountdown(liveResetMs)}</span>
+                <span>Hakların doldu · Yenilenme: {formatCountdown(liveResetMs)}</span>
               </div>
             )}
 
@@ -376,22 +458,26 @@ export function MoneyWheelModal({
                 handleSpin();
               }}
               disabled={!canSpin}
-              className="w-full min-h-[52px] py-3 rounded-2xl font-display font-extrabold text-base text-[#041824] border border-[#fef08a]/80 disabled:opacity-45 transition-all cursor-pointer inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] py-2.5 rounded-2xl font-display font-extrabold text-sm sm:text-base text-[#041824] border border-[#fef08a]/80 disabled:opacity-45 transition-all cursor-pointer inline-flex items-center justify-center gap-2"
               style={{
-                background: 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)',
+                background: activeFree
+                  ? 'linear-gradient(180deg, #4ade80 0%, #16a34a 100%)'
+                  : 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)',
               }}
             >
-              <Sparkles className="w-5 h-5" />
+              {activeFree ? <Gift className="w-5 h-5" /> : <Sparkles className="w-5 h-5" />}
               {spinning
                 ? t.wheelSpinning
-                : spinStatus.remaining <= 0
+                : allSpinsSpent
                 ? '12 Saat Bekle'
+                : activeFree
+                ? 'Ücretsiz Çevir ($0)'
                 : `${t.wheelSpin} · ${formatCoins(safeBet)}`}
             </button>
 
             {lastResult && (
               <div
-                className="rounded-2xl px-4 py-3 border text-center reveal-pop"
+                className="rounded-xl px-3.5 py-2.5 border text-center reveal-pop"
                 style={{
                   backgroundColor:
                     lastResult.multiplier >= 2
@@ -416,7 +502,7 @@ export function MoneyWheelModal({
             )}
 
             <p className="text-[11px] text-sky-200/70 text-center leading-snug">
-              Dengeli ekonomi: 12 saatte 10 dönüş, en yüksek çarpan 5x (%0.5).
+              12 saatte 5 bedava + 10 bahisli dönüş. Çarpanlar: 0x (%60), 0.5x (%17.5), 1x (%11), 1.5x (%4.5), 2x (%4), 3x (%2.3), 10x (%0.6), 50x★ (%0.1).
             </p>
           </div>
         </div>

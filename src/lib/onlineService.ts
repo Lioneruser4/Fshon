@@ -120,6 +120,19 @@ function compactFoodInventory(inv?: Record<string, number>): Record<string, numb
   return out;
 }
 
+const playerDocCache = new Map<string, { data: Record<string, unknown>; fetchedAt: number }>();
+const PLAYER_CACHE_TTL_MS = 30_000;
+
+export function getCachedOnlinePlayer(uid: string): Record<string, unknown> | null {
+  const hit = playerDocCache.get(uid);
+  return hit ? hit.data : null;
+}
+
+export function cacheOnlinePlayer(uid: string, data: Record<string, unknown>): void {
+  if (!uid || !data) return;
+  playerDocCache.set(uid, { data, fetchedAt: Date.now() });
+}
+
 function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean) {
   const displayName = (state.profile?.name || 'Kaptan').trim().slice(0, 40) || 'Kaptan';
   const telegramUsername = cleanUsername(state.profile?.telegramUsername || state.profile?.username);
@@ -128,8 +141,12 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
   );
   const fish = state.fish.slice(0, 120).map(compactFishForCloud);
   const storedFish = (state.storedFish ?? []).slice(0, 600).map(compactFishForCloud);
-  const balance = Math.max(0, Math.round(isCreate ? Math.min(1000, state.balance) : state.balance));
+  const balance = Math.max(0, Math.round(isCreate ? Math.min(5_000_000, state.balance) : state.balance));
   const netWorth = computeDocNetWorth(balance, fish, storedFish, state.ownedDecorIds);
+  const friendUids = Array.isArray(state.friendUids)
+    ? Array.from(new Set(state.friendUids.filter((x) => /^[a-zA-Z0-9_-]{1,128}$/.test(x)))).slice(0, 1010)
+    : [];
+  const friendSlotUpgrades = Math.max(0, Math.min(100, Math.floor(state.friendSlotUpgrades ?? 0)));
 
   const payload: Record<string, unknown> = {
     uid,
@@ -153,6 +170,9 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     upgrades: state.upgrades ?? {},
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
     wheelSpinsUsedInWindow: Math.max(0, Math.min(10, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
+    wheelFreeSpins: Math.max(0, Math.min(5, Math.floor(state.wheelFreeSpins ?? 5))),
+    friendUids,
+    friendSlotUpgrades,
     totalCasesOpened: Math.max(0, Math.floor(state.totalCasesOpened ?? 0)),
     totalFishSold: Math.max(0, Math.floor(state.totalFishSold ?? 0)),
     totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
@@ -167,14 +187,53 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
   return payload;
 }
 
-export async function loadOnlinePlayer(uid: string): Promise<Record<string, unknown> | null> {
+export async function loadOnlinePlayer(
+  uid: string,
+  options?: { preferCache?: boolean }
+): Promise<Record<string, unknown> | null> {
+  if (options?.preferCache) {
+    const cached = playerDocCache.get(uid);
+    if (cached && Date.now() - cached.fetchedAt < PLAYER_CACHE_TTL_MS) {
+      return cached.data;
+    }
+  }
   const path = `players/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'players', uid));
-    return snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    cacheOnlinePlayer(uid, data);
+    return data;
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
+}
+
+export async function loadOnlinePlayersBatch(uids: string[]): Promise<LeaderboardEntry[]> {
+  const unique = Array.from(new Set(uids.filter((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id)))).slice(0, 60);
+  if (unique.length === 0) return [];
+  const results = await Promise.all(
+    unique.map(async (id) => {
+      try {
+        const data = await loadOnlinePlayer(id, { preferCache: true });
+        if (!data) return null;
+        return {
+          uid: String(data.uid || id),
+          displayName: String(data.displayName || 'Kaptan'),
+          telegramId: String(data.telegramId || ''),
+          telegramUsername: String(data.telegramUsername || ''),
+          balance: Number(data.balance || 0),
+          netWorth: Number(data.netWorth || 0),
+          fishCount: Number(data.fishCount || 0),
+          tankLevel: Number(data.tankLevel || 1),
+          rank: 0,
+        } as LeaderboardEntry;
+      } catch {
+        return null;
+      }
+    })
+  );
+  return results.filter((x): x is LeaderboardEntry => x !== null);
 }
 
 export async function ensureAndSyncPlayer(uid: string, state: GameSaveData): Promise<Record<string, unknown> | null> {
@@ -185,9 +244,12 @@ export async function ensureAndSyncPlayer(uid: string, state: GameSaveData): Pro
     if (!snap.exists()) {
       const payload = buildPlayerPayload(uid, state, true);
       await setDoc(ref, payload);
+      cacheOnlinePlayer(uid, payload);
       return payload;
     }
-    return snap.data() as Record<string, unknown>;
+    const data = snap.data() as Record<string, unknown>;
+    cacheOnlinePlayer(uid, data);
+    return data;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -200,11 +262,14 @@ export async function saveOnlinePlayerState(uid: string, state: GameSaveData): P
   delete payload.createdAt;
   try {
     await updateDoc(ref, payload);
+    cacheOnlinePlayer(uid, payload);
   } catch (err) {
     const code = (err as { code?: string })?.code;
     if (code === 'not-found') {
       try {
-        await setDoc(ref, buildPlayerPayload(uid, state, true));
+        const createPayload = buildPlayerPayload(uid, state, true);
+        await setDoc(ref, createPayload);
+        cacheOnlinePlayer(uid, createPayload);
         return;
       } catch (createErr) {
         handleFirestoreError(createErr, OperationType.CREATE, path);
@@ -279,6 +344,23 @@ export function mergeOnlineDocIntoSave(
       typeof onlineData.wheelSpinsUsedInWindow === 'number'
         ? onlineData.wheelSpinsUsedInWindow
         : base.wheelSpinsUsedInWindow,
+    wheelFreeSpins:
+      typeof onlineData.wheelFreeSpins === 'number'
+        ? Math.max(0, Math.min(5, Math.floor(onlineData.wheelFreeSpins)))
+        : base.wheelFreeSpins,
+    friendUids: Array.isArray(onlineData.friendUids)
+      ? Array.from(
+          new Set(
+            (onlineData.friendUids as unknown[]).filter(
+              (x): x is string => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(x)
+            )
+          )
+        ).slice(0, 1010)
+      : base.friendUids ?? [],
+    friendSlotUpgrades:
+      typeof onlineData.friendSlotUpgrades === 'number'
+        ? Math.max(0, Math.min(100, Math.floor(onlineData.friendSlotUpgrades)))
+        : base.friendSlotUpgrades ?? 0,
     totalCasesOpened:
       typeof onlineData.totalCasesOpened === 'number' ? onlineData.totalCasesOpened : base.totalCasesOpened,
     totalFishSold: typeof onlineData.totalFishSold === 'number' ? onlineData.totalFishSold : base.totalFishSold,
