@@ -3,6 +3,7 @@ import { GameSaveData, PlayerProfile } from './types';
 
 export const SAVE_STORAGE_KEY = 'derin_resif_save_v4';
 export const PROFILE_STORAGE_KEY = 'derin_resif_profile_v4';
+export const FRESH_START_EPOCH_KEY = 'fshon_fresh_start_2026_v1';
 const IDB_NAME = 'derin_resif_permanent_db';
 const IDB_STORE = 'saves';
 const IDB_VERSION = 1;
@@ -198,4 +199,47 @@ export function createLocalProfile(name: string): PlayerProfile {
     source: 'local',
     createdAt: Date.now(),
   };
+}
+
+/**
+ * Clears all old save data left over from previous bots/versions once per device.
+ * Returns true if a clean reset occurred on this boot.
+ */
+export function runOneTimeFreshResetIfNeeded(): boolean {
+  try {
+    if (window.localStorage.getItem(FRESH_START_EPOCH_KEY) === '1') {
+      return false;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (
+        k.startsWith('derin_resif_save') ||
+        k.startsWith('akvarium') ||
+        k.startsWith('aquarium') ||
+        k.startsWith('fshon_save') ||
+        k === PROFILE_STORAGE_KEY
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      window.localStorage.removeItem(k);
+    }
+    window.localStorage.setItem(FRESH_START_EPOCH_KEY, '1');
+    // Wipe IndexedDB saves asynchronously
+    void openIdb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).clear();
+      } catch {
+        // ignore
+      }
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

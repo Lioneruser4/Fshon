@@ -91,7 +91,7 @@
       "description": "Notification event for received money, gifts, and marketplace trade updates.",
       "type": "object",
       "properties": {
-        "type": { "type": "string", "enum": ["money_received", "fish_gift", "food_gift", "market_sold", "market_offer", "offer_accepted", "offer_rejected"] },
+        "type": { "type": "string", "enum": ["money_received", "fish_gift", "food_gift", "market_sold", "market_offer", "offer_accepted", "offer_rejected", "friend_request", "friend_accepted"] },
         "fromUid": { "type": "string", "maxLength": 128 },
         "fromName": { "type": "string", "maxLength": 40 },
         "fromUsername": { "type": "string", "maxLength": 40 },
@@ -103,6 +103,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["type", "fromUid", "title", "detail", "read", "createdAtMs", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Two-way friend request requiring recipient acceptance.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "maxLength": 40 },
+        "fromUsername": { "type": "string", "maxLength": 40 },
+        "toUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "maxLength": 40 },
+        "toUsername": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "cancelled"] },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "status", "createdAtMs", "updatedAt"]
     }
   },
   "firestore": {
@@ -118,9 +136,13 @@
       "schema": { "$ref": "#/entities/MarketOffer" },
       "description": "Price offers placed by buyers on marketplace listings (top-level for fast seller & buyer queries)."
     },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Pending and resolved two-way friend requests."
+    },
     "/inbox/{uid}/events/{eventId}": {
       "schema": { "$ref": "#/entities/InboxEvent" },
-      "description": "Per-player inbox notifications for gifts, transfers, and trade results."
+      "description": "Per-player inbox notifications for gifts, transfers, friend requests, and trade results."
     }
   }
 }

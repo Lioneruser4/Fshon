@@ -1,14 +1,33 @@
 import { useEffect, useState } from 'react';
-import { Bell, Eye, Gift, Loader2, Search, Send, User, UserMinus, UserPlus, Users, X } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  CheckCheck,
+  Clock,
+  Eye,
+  Gift,
+  Loader2,
+  Search,
+  Send,
+  User,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { formatCoins, getFoodById, getSpeciesById } from '../game/catalog';
-import { InboxEventDoc, LeaderboardEntry } from '../game/onlineTypes';
+import { FriendRequestDoc, InboxEventDoc, LeaderboardEntry } from '../game/onlineTypes';
 import { getFriendCapacity, getNextFriendSlotPrice } from '../game/rules';
 import { GameSaveData } from '../game/types';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
+  acceptFriendRequest,
   loadInboxEvents,
+  loadIncomingFriendRequests,
   loadOnlinePlayersBatch,
+  loadOutgoingFriendRequests,
   markInboxEventRead,
+  rejectOrCancelFriendRequest,
   searchPlayersByTelegram,
   sendFishGiftToPlayer,
   sendFoodGiftToPlayer,
@@ -16,17 +35,31 @@ import {
   updateTelegramIdentity,
 } from '../lib/onlineService';
 
+export type LocalTransferPatch =
+  | { kind: 'money'; newBalance: number }
+  | { kind: 'fish'; fishUid: string }
+  | { kind: 'food'; foodId: string; qty: number };
+
 interface PlayersModalProps {
   uid: string | null;
   save: GameSaveData;
   initialTargetPlayer?: LeaderboardEntry | null;
   initialGiftMode?: 'money' | 'fish' | 'food';
   initialTab?: 'friends' | 'search' | 'profile' | 'inbox';
+  pendingSentFriendUids: Set<string>;
   onEnsurePlayerReady: () => Promise<string | null>;
-  onAddFriend: (targetUid: string, displayName: string) => void;
+  onSendFriendRequest: (target: {
+    uid: string;
+    displayName: string;
+    telegramUsername?: string;
+  }) => Promise<boolean>;
   onRemoveFriend: (targetUid: string) => void;
   onBuyFriendSlots: () => void;
   onRefreshOnlineState: () => Promise<void>;
+  onLocalTransferApplied: (patch: LocalTransferPatch) => void;
+  onSentConfirm: (title: string, detail: string) => void;
+  onFriendRequestsChanged?: () => void;
+  onInboxUnreadChange?: (count: number) => void;
   onVisitPlayer: (targetUid: string) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
@@ -38,11 +71,16 @@ export function PlayersModal({
   initialTargetPlayer = null,
   initialGiftMode = 'money',
   initialTab = 'friends',
+  pendingSentFriendUids,
   onEnsurePlayerReady,
-  onAddFriend,
+  onSendFriendRequest,
   onRemoveFriend,
   onBuyFriendSlots,
   onRefreshOnlineState,
+  onLocalTransferApplied,
+  onSentConfirm,
+  onFriendRequestsChanged,
+  onInboxUnreadChange,
   onVisitPlayer,
   onToast,
   onClose,
@@ -51,9 +89,12 @@ export function PlayersModal({
   const [queryText, setQueryText] = useState('');
   const [results, setResults] = useState<LeaderboardEntry[]>([]);
   const [friendsList, setFriendsList] = useState<LeaderboardEntry[]>([]);
+  const [incomingReqs, setIncomingReqs] = useState<FriendRequestDoc[]>([]);
+  const [outgoingReqs, setOutgoingReqs] = useState<FriendRequestDoc[]>([]);
   const [inbox, setInbox] = useState<InboxEventDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reqBusyId, setReqBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   // Selected target for sending money/gift
@@ -79,16 +120,19 @@ export function PlayersModal({
   const friendCapacity = getFriendCapacity(save);
   const nextSlotPrice = getNextFriendSlotPrice(save);
 
-  const fetchFriends = async () => {
-    if (friendUids.length === 0) {
-      setFriendsList([]);
-      return;
-    }
+  const fetchFriendsAndRequests = async () => {
     setLoading(true);
     setErrorMsg('');
     try {
-      const list = await loadOnlinePlayersBatch(friendUids);
-      setFriendsList(list);
+      const actorUid = uid;
+      const [friends, incoming, outgoing] = await Promise.all([
+        friendUids.length > 0 ? loadOnlinePlayersBatch(friendUids) : Promise.resolve([]),
+        actorUid ? loadIncomingFriendRequests(actorUid).catch(() => []) : Promise.resolve([]),
+        actorUid ? loadOutgoingFriendRequests(actorUid).catch(() => []) : Promise.resolve([]),
+      ]);
+      setFriendsList(friends);
+      setIncomingReqs(incoming);
+      setOutgoingReqs(outgoing);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -116,6 +160,7 @@ export function PlayersModal({
     try {
       const list = await loadInboxEvents(actorUid);
       setInbox(list);
+      onInboxUnreadChange?.(list.filter((e) => !e.read).length);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -124,7 +169,7 @@ export function PlayersModal({
   };
 
   useEffect(() => {
-    if (tab === 'friends') void fetchFriends();
+    if (tab === 'friends') void fetchFriendsAndRequests();
     if (tab === 'search') void runSearch(queryText);
     if (tab === 'inbox') void fetchInbox();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,44 +182,116 @@ export function PlayersModal({
       const actorUid = uid || (await onEnsurePlayerReady());
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await updateTelegramIdentity(actorUid, nameInput, tgIdInput, tgUserInput);
-      onToast('Profil ve Telegram bilgileri güncellendi!');
-      await onRefreshOnlineState();
+      setBusy(false);
+      onSentConfirm('Kaydedildi!', 'Profil ve Telegram bilgilerin güncellendi.');
+      void onRefreshOnlineState().catch(() => {});
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
       setBusy(false);
     }
   };
 
   const handleSendTransfer = async () => {
-    if (!giftTarget) return;
+    if (!giftTarget || busy) return;
     setBusy(true);
     setErrorMsg('');
     try {
       const actorUid = uid || (await onEnsurePlayerReady());
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
+
       if (giftMode === 'money') {
-        const amt = Number(moneyAmount);
-        await sendMoneyToPlayer(actorUid, giftTarget.uid, amt, moneyNote);
-        onToast(`${giftTarget.displayName} oyuncusuna ${formatCoins(amt)} gönderildi!`);
+        const amt = Math.round(Number(moneyAmount));
+        if (!Number.isFinite(amt) || amt < 1) {
+          throw new Error('Geçerli bir tutar gir.');
+        }
+        const res = await sendMoneyToPlayer(actorUid, giftTarget.uid, amt, moneyNote);
+        onLocalTransferApplied({ kind: 'money', newBalance: res.newBalance });
+        const targetName = giftTarget.displayName;
         setMoneyNote('');
+        setGiftTarget(null);
+        setBusy(false);
+        onSentConfirm('Gönderildi!', `${targetName} oyuncusuna ${formatCoins(amt)} gönderildi.`);
+        void onRefreshOnlineState().catch(() => {});
       } else if (giftMode === 'fish') {
         if (!selectedFishUid) throw new Error('Göndereceğin balığı seç.');
-        const res = await sendFishGiftToPlayer(actorUid, giftTarget.uid, selectedFishUid);
-        onToast(`${res.giftedSpeciesName} hediye olarak gönderildi!`);
+        const fishUidToRemove = selectedFishUid;
+        const targetName = giftTarget.displayName;
+        const res = await sendFishGiftToPlayer(actorUid, giftTarget.uid, fishUidToRemove);
+        onLocalTransferApplied({ kind: 'fish', fishUid: fishUidToRemove });
         setSelectedFishUid('');
+        setGiftTarget(null);
+        setBusy(false);
+        onSentConfirm('Gönderildi!', `${targetName} oyuncusuna ${res.giftedSpeciesName} hediye edildi.`);
+        void onRefreshOnlineState().catch(() => {});
       } else {
         if (!selectedFoodId) throw new Error('Göndereceğin yemi seç.');
-        await sendFoodGiftToPlayer(actorUid, giftTarget.uid, selectedFoodId, Number(foodQty) || 1);
-        onToast('Yem hediyesi gönderildi!');
+        const qty = Math.max(1, Math.floor(Number(foodQty) || 1));
+        const foodName = getFoodById(selectedFoodId).name;
+        const targetName = giftTarget.displayName;
+        const foodIdToSend = selectedFoodId;
+        await sendFoodGiftToPlayer(actorUid, giftTarget.uid, foodIdToSend, qty);
+        onLocalTransferApplied({ kind: 'food', foodId: foodIdToSend, qty });
+        setFoodQty('1');
+        setGiftTarget(null);
+        setBusy(false);
+        onSentConfirm('Gönderildi!', `${targetName} oyuncusuna ${foodName} x${qty} gönderildi.`);
+        void onRefreshOnlineState().catch(() => {});
       }
-      await onRefreshOnlineState();
-      setGiftTarget(null);
+    } catch (err) {
+      setErrorMsg(getFriendlyErrorMessage(err));
+      setBusy(false);
+    }
+  };
+
+  const handleAcceptRequest = async (req: FriendRequestDoc) => {
+    setReqBusyId(req.id);
+    setErrorMsg('');
+    try {
+      const actorUid = uid || (await onEnsurePlayerReady());
+      if (!actorUid) throw new Error('Sunucuya bağlanılamadı.');
+      const res = await acceptFriendRequest(actorUid, req.id);
+      setIncomingReqs((prev) => prev.filter((r) => r.id !== req.id));
+      onSentConfirm('Arkadaş Oldunuz!', `${res.friendName} artık arkadaş listende.`);
+      onFriendRequestsChanged?.();
+      void onRefreshOnlineState()
+        .then(() => fetchFriendsAndRequests())
+        .catch(() => {});
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
-      setBusy(false);
+      setReqBusyId(null);
     }
+  };
+
+  const handleRejectOrCancel = async (req: FriendRequestDoc, mode: 'reject' | 'cancel') => {
+    setReqBusyId(req.id);
+    setErrorMsg('');
+    try {
+      const actorUid = uid || (await onEnsurePlayerReady());
+      if (!actorUid) throw new Error('Sunucuya bağlanılamadı.');
+      await rejectOrCancelFriendRequest(actorUid, req.id, mode);
+      if (mode === 'reject') {
+        setIncomingReqs((prev) => prev.filter((r) => r.id !== req.id));
+        onToast(`${req.fromName} isteği reddedildi.`);
+      } else {
+        setOutgoingReqs((prev) => prev.filter((r) => r.id !== req.id));
+        onToast('İstek iptal edildi.');
+      }
+      onFriendRequestsChanged?.();
+    } catch (err) {
+      setErrorMsg(getFriendlyErrorMessage(err));
+    } finally {
+      setReqBusyId(null);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!uid) return;
+    const unread = inbox.filter((e) => !e.read);
+    if (unread.length === 0) return;
+    setInbox((prev) => prev.map((e) => ({ ...e, read: true })));
+    onInboxUnreadChange?.(0);
+    await Promise.all(unread.map((e) => markInboxEventRead(uid, e.id).catch(() => {})));
   };
 
   const ownedFoodEntries = Object.entries(save.foodInventory).filter(([, qty]) => qty > 0);
@@ -200,7 +317,7 @@ export function PlayersModal({
                 Arkadaşlar & Hediye
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/75 truncate">
-                Kapasite: {friendUids.length}/{friendCapacity} · Doğrudan para & balık gönder
+                Kapasite: {friendUids.length}/{friendCapacity} · İstekler karşılıklı onayla eklenir
               </p>
             </div>
           </div>
@@ -221,11 +338,16 @@ export function PlayersModal({
               setTab('friends');
               setGiftTarget(null);
             }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
               tab === 'friends' ? 'bg-sky-400 text-[#041824]' : 'text-sky-200 hover:bg-white/10'
             }`}
           >
             Arkadaşlar ({friendUids.length}/{friendCapacity})
+            {incomingReqs.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">
+                {incomingReqs.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -366,10 +488,10 @@ export function PlayersModal({
               <button
                 type="button"
                 disabled={busy}
-                onClick={handleSendTransfer}
-                className="w-full py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#041824] font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
+                onClick={() => void handleSendTransfer()}
+                className="w-full py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-[#041824] font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
-                <Send className="w-3.5 h-3.5" />
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 {busy ? 'Gönderiliyor...' : 'Hediye / Para Gönder'}
               </button>
             </div>
@@ -378,11 +500,59 @@ export function PlayersModal({
           {/* FRIENDS TAB */}
           {tab === 'friends' && (
             <div className="space-y-3">
+              {/* Incoming Friend Requests */}
+              {incomingReqs.length > 0 && (
+                <div className="rounded-xl border border-rose-400/45 bg-[#1e1222] p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-2 font-display font-bold text-sm text-rose-200">
+                    <UserPlus className="w-4 h-4 text-rose-300" />
+                    Gelen Arkadaşlık İstekleri ({incomingReqs.length})
+                  </div>
+                  <div className="space-y-2">
+                    {incomingReqs.map((req) => (
+                      <div
+                        key={req.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#092438] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-display font-bold text-sm text-white truncate">{req.fromName}</div>
+                          <div className="text-[11px] text-sky-200/70 truncate">
+                            {req.fromUsername ? `@${req.fromUsername}` : 'Oyuncu'} · Arkadaş olmak istiyor
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={reqBusyId === req.id}
+                            onClick={() => void handleAcceptRequest(req)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-[#041824] text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Kabul Et
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reqBusyId === req.id}
+                            onClick={() => void handleRejectOrCancel(req, 'reject')}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Reddet
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Expandable Friends Slot Card (10 base, +10 per buy, price doubles: 10k -> 20k -> 40k...) */}
               <div className="rounded-xl border border-emerald-400/35 bg-[#051828] p-3.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <div className="font-display font-bold text-sm text-white">
-                    Arkadaş Yeri: <span className="font-mono-num text-emerald-300">{friendUids.length} / {friendCapacity}</span>
+                    Arkadaş Yeri:{' '}
+                    <span className="font-mono-num text-emerald-300">
+                      {friendUids.length} / {friendCapacity}
+                    </span>
                   </div>
                   <div className="text-[11px] text-sky-200/75">
                     Limitsiz genişletme: her +10 yer fiyatı 2 katına çıkar (10k → 20k → 40k...)
@@ -405,14 +575,14 @@ export function PlayersModal({
                 </div>
               ) : friendUids.length === 0 ? (
                 <div className="py-8 text-center space-y-2.5">
-                  <p className="text-sm text-sky-200/75">Henüz arkadaş eklemedin.</p>
+                  <p className="text-sm text-sky-200/75">Henüz arkadaşın yok.</p>
                   <button
                     type="button"
                     onClick={() => setTab('search')}
                     className="px-4 py-2 rounded-lg bg-sky-400 text-[#041824] font-bold text-xs cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    Oyuncu Ara & Ekle
+                    Oyuncu Ara & İstek Gönder
                   </button>
                 </div>
               ) : (
@@ -425,7 +595,12 @@ export function PlayersModal({
                       <div className="min-w-0">
                         <div className="font-display font-bold text-sm text-white truncate">{p.displayName}</div>
                         <div className="text-[11px] text-sky-200/70 truncate font-mono-num">
-                          {p.telegramUsername ? `@${p.telegramUsername}` : p.telegramId ? `TG: ${p.telegramId}` : 'Oyuncu'} · {p.fishCount} balık · {formatCoins(p.netWorth)}
+                          {p.telegramUsername
+                            ? `@${p.telegramUsername}`
+                            : p.telegramId
+                            ? `TG: ${p.telegramId}`
+                            : 'Oyuncu'}{' '}
+                          · {p.fishCount} balık · {formatCoins(p.netWorth)}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -457,6 +632,34 @@ export function PlayersModal({
                           <UserMinus className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Outgoing Pending Friend Requests */}
+              {outgoingReqs.length > 0 && (
+                <div className="rounded-xl border border-amber-300/25 bg-[#051828] p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
+                    <Clock className="w-3.5 h-3.5" />
+                    Onay Bekleyen İsteklerin ({outgoingReqs.length})
+                  </div>
+                  {outgoingReqs.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#092438] border border-white/10 px-3 py-2 text-xs"
+                    >
+                      <span className="text-white font-semibold truncate">
+                        {req.toName} {req.toUsername ? `(@${req.toUsername})` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={reqBusyId === req.id}
+                        onClick={() => void handleRejectOrCancel(req, 'cancel')}
+                        className="px-2.5 py-1 rounded bg-white/10 hover:bg-red-500/25 text-sky-200 hover:text-red-200 text-[11px] font-semibold cursor-pointer shrink-0"
+                      >
+                        İptal
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -504,6 +707,7 @@ export function PlayersModal({
                   {results.map((p) => {
                     const isMe = Boolean(uid && p.uid === uid);
                     const isFriend = friendSet.has(p.uid);
+                    const isPending = pendingSentFriendUids.has(p.uid);
                     return (
                       <div
                         key={p.uid}
@@ -514,7 +718,8 @@ export function PlayersModal({
                             {p.displayName} {isMe ? '(Sen)' : ''}
                           </div>
                           <div className="text-[11px] text-sky-200/70 truncate font-mono-num">
-                            {p.telegramUsername ? `@${p.telegramUsername}` : 'Username yok'} · TG: {p.telegramId || '—'} · {formatCoins(p.netWorth)}
+                            {p.telegramUsername ? `@${p.telegramUsername}` : 'Username yok'} · TG:{' '}
+                            {p.telegramId || '—'} · {formatCoins(p.netWorth)}
                           </div>
                         </div>
                         {!isMe && (
@@ -528,14 +733,29 @@ export function PlayersModal({
                                 <Users className="w-3.5 h-3.5" />
                                 Ekli
                               </button>
+                            ) : isPending ? (
+                              <span className="px-2.5 py-1.5 rounded-lg bg-amber-400/15 border border-amber-300/40 text-amber-200 text-xs font-semibold inline-flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5" />
+                                İstek Gitti
+                              </span>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => onAddFriend(p.uid, p.displayName)}
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  const ok = await onSendFriendRequest({
+                                    uid: p.uid,
+                                    displayName: p.displayName,
+                                    telegramUsername: p.telegramUsername,
+                                  });
+                                  setBusy(false);
+                                  if (ok) void fetchFriendsAndRequests();
+                                }}
                                 className="px-2.5 py-1.5 rounded-lg bg-emerald-400/20 hover:bg-emerald-400/35 border border-emerald-400/40 text-emerald-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                               >
                                 <UserPlus className="w-3.5 h-3.5" />
-                                Ekle
+                                İstek Gönder
                               </button>
                             )}
                             <button
@@ -606,7 +826,7 @@ export function PlayersModal({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={handleSaveProfile}
+                  onClick={() => void handleSaveProfile()}
                   className="w-full py-2.5 rounded-lg bg-emerald-400 text-[#041824] font-bold text-xs cursor-pointer"
                 >
                   {busy ? 'Kaydediliyor...' : 'Kaydet'}
@@ -618,33 +838,63 @@ export function PlayersModal({
           {/* INBOX TAB */}
           {tab === 'inbox' && (
             <div className="space-y-2">
-              {inbox.length === 0 ? (
+              {unreadCount > 0 && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkAllRead()}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-sky-100 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    Tümünü Okundu Yap
+                  </button>
+                </div>
+              )}
+              {loading ? (
+                <div className="py-8 flex items-center justify-center gap-2 text-sky-200 text-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Bildirimler yükleniyor...
+                </div>
+              ) : inbox.length === 0 ? (
                 <p className="text-sm text-sky-200/70 text-center py-8">Gelen kutun boş.</p>
               ) : (
                 inbox.map((evt) => (
                   <div
                     key={evt.id}
-                    className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
-                      evt.read ? 'bg-[#092438]/70 border-white/10' : 'bg-sky-500/15 border-sky-400/40'
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+                      evt.read ? 'bg-[#092438]/70 border-white/10' : 'bg-sky-500/15 border-sky-400/45'
                     }`}
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="font-bold text-sm text-white truncate">{evt.title}</div>
                       <div className="text-xs text-sky-200/80">{evt.detail}</div>
                     </div>
-                    {!evt.read && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!uid) return;
-                          await markInboxEventRead(uid, evt.id);
-                          setInbox((prev) => prev.map((x) => (x.id === evt.id ? { ...x, read: true } : x)));
-                        }}
-                        className="px-2.5 py-1 rounded bg-white/10 text-[11px] text-sky-100 cursor-pointer shrink-0"
-                      >
-                        Okundu
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {evt.type === 'friend_request' && (
+                        <button
+                          type="button"
+                          onClick={() => setTab('friends')}
+                          className="px-2.5 py-1 rounded bg-rose-500/25 border border-rose-400/40 text-[11px] font-bold text-rose-100 cursor-pointer"
+                        >
+                          İsteklere Git
+                        </button>
+                      )}
+                      {!evt.read && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!uid) return;
+                            const next = inbox.map((x) => (x.id === evt.id ? { ...x, read: true } : x));
+                            setInbox(next);
+                            onInboxUnreadChange?.(next.filter((x) => !x.read).length);
+                            await markInboxEventRead(uid, evt.id).catch(() => {});
+                          }}
+                          className="px-2.5 py-1 rounded bg-white/10 text-[11px] text-sky-100 cursor-pointer shrink-0"
+                        >
+                          Okundu
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}

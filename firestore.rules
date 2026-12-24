@@ -117,7 +117,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'type', 'fromUid', 'fromName', 'fromUsername', 'title', 'detail', 'amount', 'read', 'createdAtMs', 'createdAt'
         ])
-        && data.type in ['money_received', 'fish_gift', 'food_gift', 'market_sold', 'market_offer', 'offer_accepted', 'offer_rejected']
+        && data.type in ['money_received', 'fish_gift', 'food_gift', 'market_sold', 'market_offer', 'offer_accepted', 'offer_rejected', 'friend_request', 'friend_accepted']
         && isValidId(data.fromUid)
         && data.fromName is string && data.fromName.size() <= 40
         && data.fromUsername is string && data.fromUsername.size() <= 40
@@ -125,6 +125,28 @@ service cloud.firestore {
         && data.detail is string && data.detail.size() <= 200
         && data.amount is number && data.amount >= 0 && data.amount <= 100000000
         && data.read is bool
+        && data.createdAtMs is number;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+          'fromUid', 'fromName', 'fromUsername',
+          'toUid', 'toName', 'toUsername',
+          'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'fromName', 'fromUsername',
+          'toUid', 'toName', 'toUsername',
+          'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUid)
+        && data.fromName is string && data.fromName.size() <= 40
+        && data.fromUsername is string && data.fromUsername.size() <= 40
+        && isValidId(data.toUid)
+        && data.toName is string && data.toName.size() <= 40
+        && data.toUsername is string && data.toUsername.size() <= 40
+        && data.fromUid != data.toUid
+        && data.status in ['pending', 'accepted', 'rejected', 'cancelled']
         && data.createdAtMs is number;
     }
 
@@ -209,6 +231,27 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existing().status == 'pending'
         && incoming().status in ['accepted', 'rejected', 'cancelled', 'refunded']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // /friendRequests/{requestId}
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if true;
+      allow create: if isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && incoming().status in ['accepted', 'rejected', 'cancelled']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if false;
     }

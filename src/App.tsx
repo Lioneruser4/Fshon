@@ -1,12 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Eye, Gift, RotateCcw, RotateCw, UserPlus, Users, Wallet } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Bell,
+  Check,
+  CheckCircle2,
+  Clock,
+  Eye,
+  Gift,
+  RotateCcw,
+  RotateCw,
+  UserPlus,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { HudAndDock } from './components/HudAndDock';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MarketplaceModal } from './components/MarketplaceModal';
 import { MoneyWheelModal, WheelSpinTicket } from './components/MoneyWheelModal';
-import { PlayersModal } from './components/PlayersModal';
+import { LocalTransferPatch, PlayersModal } from './components/PlayersModal';
 import { RewardsModal } from './components/RewardsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './game/aquarium3d';
@@ -24,7 +41,6 @@ import {
 import { LangCode, detectLanguage, getText } from './game/i18n';
 import {
   addCaseFishWithAutoStorage,
-  addFriendToState,
   applyFishFightDamage,
   applyRealTimeElapsed,
   applySharkAttack,
@@ -66,14 +82,18 @@ import {
   upgradeStorage,
   upgradeTank,
 } from './game/rules';
-import { LeaderboardEntry } from './game/onlineTypes';
+import { InboxEventDoc, LeaderboardEntry } from './game/onlineTypes';
 import { getFriendlyErrorMessage, testFirestoreConnection } from './lib/firebase';
 import {
   ensureAndSyncPlayer,
   getCachedOnlinePlayer,
+  loadIncomingFriendRequests,
   loadOnlinePlayer,
+  loadOutgoingFriendRequests,
   mergeOnlineDocIntoSave,
   saveOnlinePlayerState,
+  sendFriendRequest,
+  subscribeInboxNotifications,
 } from './lib/onlineService';
 import { startSilentRenderBridge } from './lib/renderBridge';
 import {
@@ -82,6 +102,7 @@ import {
   loadGameSync,
   loadLocalProfileSync,
   requestPersistentStorage,
+  runOneTimeFreshResetIfNeeded,
   saveGameSync,
   saveProfilePermanent,
 } from './game/storage';
@@ -129,6 +150,9 @@ function sanitizePlayerUid(raw?: string | null): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+// One-time cleanup of old bot saves per device before reading profile/save
+const DID_FRESH_RESET_ON_BOOT = runOneTimeFreshResetIfNeeded();
+
 export default function App() {
   const initialProfile = useMemo<PlayerProfile | null>(() => {
     const tg = getTelegramProfile();
@@ -136,10 +160,14 @@ export default function App() {
       saveProfilePermanent(tg);
       return tg;
     }
+    if (DID_FRESH_RESET_ON_BOOT) return null;
     return loadLocalProfileSync();
   }, []);
 
   const [save, setSave] = useState<GameSaveData>(() => {
+    if (DID_FRESH_RESET_ON_BOOT) {
+      return createInitialSaveState(initialProfile);
+    }
     let loaded: GameSaveData;
     try {
       const raw = loadGameSync(initialProfile?.id);
@@ -195,6 +223,11 @@ export default function App() {
   const [playersGiftMode, setPlayersGiftMode] = useState<'money' | 'fish' | 'food'>('money');
   const [visitingSave, setVisitingSave] = useState<GameSaveData | null>(null);
   const [visitingMeta, setVisitingMeta] = useState<LeaderboardEntry | null>(null);
+  const [incomingFriendReqCount, setIncomingFriendReqCount] = useState(0);
+  const [pendingSentFriendUids, setPendingSentFriendUids] = useState<Set<string>>(() => new Set());
+  const [unreadInboxCount, setUnreadInboxCount] = useState(0);
+  const [liveNotification, setLiveNotification] = useState<InboxEventDoc | null>(null);
+  const [sentPopup, setSentPopup] = useState<{ id: number; title: string; detail: string } | null>(null);
 
   const lang: LangCode = useMemo(
     () => save.language ?? detectLanguage(getTelegramLanguageCode()),
@@ -211,6 +244,9 @@ export default function App() {
   const lastCaseFishUidRef = useRef<string | null>(null);
   const lastSyncedFingerprintRef = useRef<string>('');
   const cloudReadyRef = useRef<boolean>(false);
+  const didFreshResetPendingRef = useRef<boolean>(DID_FRESH_RESET_ON_BOOT);
+  const seenInboxIdsRef = useRef<Set<string>>(new Set());
+  const inboxInitializedRef = useRef<boolean>(false);
   saveRef.current = save;
   screenRef.current = screenState;
   feedModeRef.current = feedMode;
@@ -220,10 +256,28 @@ export default function App() {
     setToast({ id: Date.now() + Math.random(), text });
   }, []);
 
+  const showSentConfirm = useCallback((title: string, detail: string) => {
+    soundEngine.playCoin();
+    setSentPopup({ id: Date.now() + Math.random(), title, detail });
+  }, []);
+
+  useEffect(() => {
+    if (!sentPopup) return;
+    const timer = window.setTimeout(() => setSentPopup(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [sentPopup]);
+
+  useEffect(() => {
+    if (!liveNotification) return;
+    const timer = window.setTimeout(() => setLiveNotification(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [liveNotification]);
+
   // Telegram fullscreen landscape init + permanent storage persistence + IndexedDB/Cloud hydration
   useEffect(() => {
     initTelegramViewport();
     void requestPersistentStorage();
+    if (DID_FRESH_RESET_ON_BOOT) return;
 
     void loadBestStoredSave(initialProfile?.id).then((bestRaw) => {
       if (!bestRaw) return;
@@ -287,6 +341,21 @@ export default function App() {
     }
   }, [save.profile?.id, onlineUid]);
 
+  const refreshFriendRequestsMeta = useCallback(async (targetUid?: string | null) => {
+    const actor = targetUid ?? onlineUid;
+    if (!actor) return;
+    try {
+      const [incoming, outgoing] = await Promise.all([
+        loadIncomingFriendRequests(actor),
+        loadOutgoingFriendRequests(actor),
+      ]);
+      setIncomingFriendReqCount(incoming.length);
+      setPendingSentFriendUids(new Set(outgoing.map((r) => r.toUid)));
+    } catch {
+      // ignore offline
+    }
+  }, [onlineUid]);
+
   // Direct Firestore hydration on boot (zero popup, works inside iOS Telegram WebView)
   useEffect(() => {
     void testFirestoreConnection();
@@ -297,6 +366,16 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
+        if (didFreshResetPendingRef.current) {
+          // One-time clean reset: overwrite this player's old test cloud doc with fresh starter state
+          didFreshResetPendingRef.current = false;
+          await saveOnlinePlayerState(onlineUid, saveRef.current);
+          if (cancelled) return;
+          lastSyncedFingerprintRef.current = computeSyncFingerprint(saveRef.current);
+          cloudReadyRef.current = true;
+          void refreshFriendRequestsMeta(onlineUid);
+          return;
+        }
         const docData = await ensureAndSyncPlayer(onlineUid, saveRef.current);
         if (cancelled) return;
         if (docData) {
@@ -307,6 +386,7 @@ export default function App() {
           });
         }
         cloudReadyRef.current = true;
+        void refreshFriendRequestsMeta(onlineUid);
       } catch {
         // Stay seamlessly playable offline; silent bridge retries when reachable
         cloudReadyRef.current = false;
@@ -315,7 +395,61 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [onlineUid]);
+  }, [onlineUid, refreshFriendRequestsMeta]);
+
+  // Real-time recipient notifications (money, gifts, friend requests, accepted requests, market sales)
+  useEffect(() => {
+    if (!onlineUid) return;
+    inboxInitializedRef.current = false;
+    seenInboxIdsRef.current = new Set();
+
+    const unsub = subscribeInboxNotifications(onlineUid, (events) => {
+      const unread = events.filter((e) => !e.read).length;
+      setUnreadInboxCount(unread);
+
+      if (!inboxInitializedRef.current) {
+        for (const e of events) seenInboxIdsRef.current.add(e.id);
+        inboxInitializedRef.current = true;
+        return;
+      }
+
+      const newestNew = events.find((e) => !e.read && !seenInboxIdsRef.current.has(e.id));
+      for (const e of events) seenInboxIdsRef.current.add(e.id);
+
+      if (newestNew) {
+        setLiveNotification(newestNew);
+        if (newestNew.type === 'money_received' || newestNew.type === 'market_sold' || newestNew.type === 'offer_accepted') {
+          soundEngine.playCoin();
+        } else {
+          soundEngine.playBubble(1.25);
+        }
+        if (
+          newestNew.type === 'money_received' ||
+          newestNew.type === 'fish_gift' ||
+          newestNew.type === 'food_gift' ||
+          newestNew.type === 'friend_accepted' ||
+          newestNew.type === 'market_sold' ||
+          newestNew.type === 'offer_accepted'
+        ) {
+          void loadOnlinePlayer(onlineUid)
+            .then((docData) => {
+              if (!docData) return;
+              setSave((prev) => {
+                const merged = mergeOnlineDocIntoSave(prev, docData);
+                lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
+                return merged;
+              });
+            })
+            .catch(() => {});
+        }
+        if (newestNew.type === 'friend_request' || newestNew.type === 'friend_accepted') {
+          void refreshFriendRequestsMeta(onlineUid);
+        }
+      }
+    });
+
+    return () => unsub();
+  }, [onlineUid, refreshFriendRequestsMeta]);
 
   // Debounced cloud save (skips no-op writes and never runs during visitor mode)
   useEffect(() => {
@@ -401,18 +535,66 @@ export default function App() {
     return targetUid;
   }, [onlineUid]);
 
-  const handleAddFriend = useCallback(
-    (targetUid: string, displayName?: string) => {
-      const res = addFriendToState(saveRef.current, targetUid, onlineUid);
-      if (!res.ok) {
-        showToast(res.error);
-        return;
+  const handleLocalTransferApplied = useCallback((patch: LocalTransferPatch) => {
+    setSave((prev) => {
+      if (patch.kind === 'money') {
+        const next = { ...prev, balance: Math.max(0, Math.round(patch.newBalance)) };
+        lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+        return next;
       }
-      setSave(res.state);
-      soundEngine.playBubble(1.15);
-      showToast(displayName ? `${displayName} arkadaş listene eklendi!` : 'Arkadaş listene eklendi!');
+      if (patch.kind === 'fish') {
+        const next = {
+          ...prev,
+          fish: prev.fish.filter((f) => f.uid !== patch.fishUid),
+          storedFish: (prev.storedFish ?? []).filter((f) => f.uid !== patch.fishUid),
+        };
+        lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+        return next;
+      }
+      const inv = { ...prev.foodInventory };
+      const left = Math.max(0, (inv[patch.foodId] ?? 0) - patch.qty);
+      if (left === 0) delete inv[patch.foodId];
+      else inv[patch.foodId] = left;
+      const next = { ...prev, foodInventory: inv };
+      lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+      return next;
+    });
+  }, []);
+
+  const handleSendFriendRequest = useCallback(
+    async (target: { uid: string; displayName: string; telegramUsername?: string }): Promise<boolean> => {
+      const actorUid = await ensurePlayerReady();
+      if (!actorUid) {
+        showToast('Sunucuya bağlanılamadı. Tekrar dene.');
+        return false;
+      }
+      if ((saveRef.current.friendUids ?? []).includes(target.uid)) {
+        showToast('Zaten arkadaş listenizdesiniz.');
+        return false;
+      }
+      try {
+        await sendFriendRequest(
+          actorUid,
+          saveRef.current.profile?.name || 'Kaptan',
+          saveRef.current.profile?.telegramUsername || saveRef.current.profile?.username || '',
+          target
+        );
+        setPendingSentFriendUids((prev) => {
+          const next = new Set(prev);
+          next.add(target.uid);
+          return next;
+        });
+        showSentConfirm(
+          'İstek Gönderildi!',
+          `${target.displayName} kabul edince arkadaş olacaksınız.`
+        );
+        return true;
+      } catch (err) {
+        showToast(getFriendlyErrorMessage(err, 'İstek gönderilemedi.'));
+        return false;
+      }
     },
-    [onlineUid, showToast]
+    [ensurePlayerReady, showSentConfirm, showToast]
   );
 
   const handleRemoveFriend = useCallback(
@@ -1367,20 +1549,31 @@ export default function App() {
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {!(save.friendUids ?? []).includes(visitingMeta.uid) ? (
-              <button
-                type="button"
-                onClick={() => handleAddFriend(visitingMeta.uid, visitingMeta.displayName)}
-                className="px-2.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Ekle
-              </button>
-            ) : (
+            {(save.friendUids ?? []).includes(visitingMeta.uid) ? (
               <span className="px-2.5 py-1.5 rounded-xl bg-emerald-500/25 border border-emerald-400/45 text-emerald-200 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
                 <Users className="w-3.5 h-3.5" />
                 Arkadaş
               </span>
+            ) : pendingSentFriendUids.has(visitingMeta.uid) ? (
+              <span className="px-2.5 py-1.5 rounded-xl bg-amber-400/20 border border-amber-300/45 text-amber-200 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
+                <Clock className="w-3.5 h-3.5" />
+                İstek Gitti
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  void handleSendFriendRequest({
+                    uid: visitingMeta.uid,
+                    displayName: visitingMeta.displayName,
+                    telegramUsername: visitingMeta.telegramUsername,
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                İstek Gönder
+              </button>
             )}
             <button
               type="button"
@@ -1430,6 +1623,7 @@ export default function App() {
           selectedFish={selectedFish}
           pendingIncome={pendingIncome}
           claimableRewardsCount={claimableRewardsCount}
+          unreadNotificationsCount={unreadInboxCount + incomingFriendReqCount}
           onClaimIncome={handleClaimIncome}
           onOpenRewards={() => setRewardsOpen(true)}
           onSelectTab={(tab) => {
@@ -1627,7 +1821,8 @@ export default function App() {
         <LeaderboardModal
           uid={onlineUid}
           save={save}
-          onAddFriend={handleAddFriend}
+          pendingSentFriendUids={pendingSentFriendUids}
+          onSendFriendRequest={(target) => void handleSendFriendRequest(target)}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
           onClose={() => setLeaderboardOpen(false)}
         />
@@ -1640,11 +1835,16 @@ export default function App() {
           initialTargetPlayer={playersGiftTarget}
           initialGiftMode={playersGiftMode}
           initialTab={playersModalTab}
+          pendingSentFriendUids={pendingSentFriendUids}
           onEnsurePlayerReady={ensurePlayerReady}
-          onAddFriend={handleAddFriend}
+          onSendFriendRequest={handleSendFriendRequest}
           onRemoveFriend={handleRemoveFriend}
           onBuyFriendSlots={handleBuyFriendSlots}
           onRefreshOnlineState={refreshOnlineState}
+          onLocalTransferApplied={handleLocalTransferApplied}
+          onSentConfirm={showSentConfirm}
+          onFriendRequestsChanged={() => void refreshFriendRequestsMeta(onlineUid)}
+          onInboxUnreadChange={setUnreadInboxCount}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
           onToast={showToast}
           onClose={() => setPlayersOpen(false)}
@@ -1802,6 +2002,74 @@ export default function App() {
           }}
         >
           {toast.text}
+        </div>
+      )}
+
+      {/* Real-time Recipient Notification Banner */}
+      {liveNotification && (
+        <div
+          key={liveNotification.id}
+          className="fixed left-1/2 -translate-x-1/2 z-[65] w-[92vw] max-w-md rounded-2xl border border-amber-300/60 bg-[#072236] px-4 py-3 flex items-center gap-3"
+          style={{
+            top: 'max(14px, calc(env(safe-area-inset-top) + 10px))',
+            boxShadow: '0 16px 38px rgba(0,0,0,0.65)',
+          }}
+          role="status"
+        >
+          <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/45 flex items-center justify-center shrink-0">
+            <Bell className="w-4 h-4 text-amber-300" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="font-display font-bold text-sm text-white truncate">
+              {liveNotification.title}
+            </div>
+            <div className="text-xs text-sky-200/85 truncate">{liveNotification.detail}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const goFriends = liveNotification.type === 'friend_request';
+              setLiveNotification(null);
+              setPlayersGiftTarget(null);
+              setPlayersModalTab(goFriends ? 'friends' : 'inbox');
+              setPlayersOpen(true);
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#041824] text-xs font-extrabold cursor-pointer shrink-0"
+          >
+            Aç
+          </button>
+          <button
+            type="button"
+            onClick={() => setLiveNotification(null)}
+            className="p-1 text-sky-200/80 hover:text-white cursor-pointer shrink-0"
+            aria-label="Bildirimi kapat"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Centered "Gönderildi!" Confirmation Overlay */}
+      {sentPopup && (
+        <div
+          key={sentPopup.id}
+          onClick={() => setSentPopup(null)}
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 cursor-pointer"
+          style={{ backgroundColor: 'rgba(2, 12, 22, 0.55)' }}
+          role="alert"
+        >
+          <div
+            className="rounded-3xl border border-emerald-300/60 bg-[#062436] px-7 py-6 text-center max-w-xs w-full"
+            style={{ boxShadow: '0 22px 60px rgba(0,0,0,0.72)' }}
+          >
+            <div className="w-14 h-14 mx-auto rounded-full bg-emerald-400/20 border-2 border-emerald-300 flex items-center justify-center mb-3">
+              <CheckCircle2 className="w-8 h-8 text-emerald-300" />
+            </div>
+            <div className="font-display font-extrabold text-xl text-white">
+              {sentPopup.title}
+            </div>
+            <p className="text-sm text-sky-100/90 mt-1.5">{sentPopup.detail}</p>
+          </div>
         </div>
       )}
     </div>

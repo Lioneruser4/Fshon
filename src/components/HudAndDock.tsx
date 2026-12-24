@@ -117,6 +117,7 @@ interface HudAndDockProps {
   onOpenMarket: () => void;
   onOpenLeaderboard: () => void;
   onOpenPlayers: () => void;
+  unreadNotificationsCount?: number;
 }
 
 function getHungerColor(hunger: number): string {
@@ -172,6 +173,7 @@ export function HudAndDock({
   onOpenMarket,
   onOpenLeaderboard,
   onOpenPlayers,
+  unreadNotificationsCount = 0,
 }: HudAndDockProps) {
   const [inventoryView, setInventoryView] = useState<'tank' | 'storage'>('tank');
   const t = getText(lang);
@@ -337,11 +339,16 @@ export function HudAndDock({
               soundEngine.playTap();
               onOpenPlayers();
             }}
-            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-emerald-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-emerald-200 active:scale-[0.96] transition-transform"
-            title="Oyuncular, Telegram Arama & Hediye"
+            className="relative h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-emerald-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-emerald-200 active:scale-[0.96] transition-transform"
+            title="Arkadaşlar, İstekler & Hediye"
           >
             <Users className="w-4 h-4 shrink-0" />
-            <span className="hidden lg:inline">Oyuncular</span>
+            <span className="hidden lg:inline">Arkadaşlar</span>
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white font-mono-num text-[10px] font-extrabold flex items-center justify-center border border-[#051828]">
+                {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+              </span>
+            )}
           </button>
 
           <button

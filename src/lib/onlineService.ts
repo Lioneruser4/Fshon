@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -15,12 +16,13 @@ import {
 } from 'firebase/firestore';
 import { getDecorById, getFoodById, getSpeciesById, getTankTier } from '../game/catalog';
 import {
+  FriendRequestDoc,
   InboxEventDoc,
   LeaderboardEntry,
   MarketListingDoc,
   MarketOfferDoc,
 } from '../game/onlineTypes';
-import { calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
+import { BASE_FRIEND_SLOTS, FRIEND_SLOT_STEP, calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
 import { GameSaveData, OwnedFish, RarityId } from '../game/types';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
@@ -578,27 +580,66 @@ export async function searchPlayersByTelegram(rawQuery: string): Promise<Leaderb
   }
 }
 
-async function pushInboxEvent(
+function pushInboxEventSafe(
   toUid: string,
   event: Omit<InboxEventDoc, 'id' | 'read' | 'createdAtMs' | 'createdAt'>
-) {
+): Promise<void> {
   const eventId = makeUid('evt');
-  const path = `inbox/${toUid}/events/${eventId}`;
-  try {
-    await setDoc(doc(db, 'inbox', toUid, 'events', eventId), {
-      ...event,
-      fromName: (event.fromName || 'Kaptan').slice(0, 40),
-      fromUsername: cleanUsername(event.fromUsername).slice(0, 40),
-      title: event.title.slice(0, 80),
-      detail: event.detail.slice(0, 200),
-      amount: Math.max(0, Math.round(event.amount)),
-      read: false,
-      createdAtMs: Date.now(),
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const writePromise = setDoc(doc(db, 'inbox', toUid, 'events', eventId), {
+    ...event,
+    fromName: (event.fromName || 'Kaptan').slice(0, 40),
+    fromUsername: cleanUsername(event.fromUsername).slice(0, 40),
+    title: event.title.slice(0, 80),
+    detail: event.detail.slice(0, 200),
+    amount: Math.max(0, Math.round(event.amount)),
+    read: false,
+    createdAtMs: Date.now(),
+    createdAt: serverTimestamp(),
+  }).catch((err) => {
+    console.error('Inbox notification skipped:', err);
+  });
+  return writePromise;
+}
+
+function pushInboxEvent(
+  toUid: string,
+  event: Omit<InboxEventDoc, 'id' | 'read' | 'createdAtMs' | 'createdAt'>
+): Promise<void> {
+  const timeout = new Promise<void>((resolve) => {
+    setTimeout(resolve, 1800);
+  });
+  return Promise.race([pushInboxEventSafe(toUid, event), timeout]);
+}
+
+function mapInboxDoc(id: string, data: Record<string, unknown>): InboxEventDoc {
+  return {
+    id,
+    type: data.type as InboxEventDoc['type'],
+    fromUid: String(data.fromUid || ''),
+    fromName: String(data.fromName || 'Kaptan'),
+    fromUsername: String(data.fromUsername || ''),
+    title: String(data.title || ''),
+    detail: String(data.detail || ''),
+    amount: Number(data.amount || 0),
+    read: Boolean(data.read),
+    createdAtMs: Number(data.createdAtMs || 0),
+  };
+}
+
+export function subscribeInboxNotifications(
+  uid: string,
+  onEvents: (events: InboxEventDoc[]) => void
+): () => void {
+  const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onEvents(snap.docs.map((d) => mapInboxDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    (err) => {
+      console.error('Inbox listener warning:', err);
+    }
+  );
 }
 
 export async function loadInboxEvents(uid: string): Promise<InboxEventDoc[]> {
@@ -606,23 +647,233 @@ export async function loadInboxEvents(uid: string): Promise<InboxEventDoc[]> {
   try {
     const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(40));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        type: data.type,
-        fromUid: String(data.fromUid || ''),
-        fromName: String(data.fromName || 'Kaptan'),
-        fromUsername: String(data.fromUsername || ''),
-        title: String(data.title || ''),
-        detail: String(data.detail || ''),
-        amount: Number(data.amount || 0),
-        read: Boolean(data.read),
-        createdAtMs: Number(data.createdAtMs || 0),
-      };
-    });
+    return snap.docs.map((d) => mapInboxDoc(d.id, d.data() as Record<string, unknown>));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+// ============================================================================
+// TWO-WAY FRIEND REQUESTS (Requires recipient acceptance!)
+// ============================================================================
+
+function mapFriendRequestDoc(id: string, data: Record<string, unknown>): FriendRequestDoc {
+  return {
+    id,
+    fromUid: String(data.fromUid || ''),
+    fromName: String(data.fromName || 'Kaptan'),
+    fromUsername: String(data.fromUsername || ''),
+    toUid: String(data.toUid || ''),
+    toName: String(data.toName || 'Kaptan'),
+    toUsername: String(data.toUsername || ''),
+    status: (data.status as FriendRequestDoc['status']) || 'pending',
+    createdAtMs: Number(data.createdAtMs || 0),
+  };
+}
+
+export async function loadIncomingFriendRequests(uid: string): Promise<FriendRequestDoc[]> {
+  const path = 'friendRequests';
+  try {
+    const q = query(
+      collection(db, 'friendRequests'),
+      where('toUid', '==', uid),
+      where('status', '==', 'pending'),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapFriendRequestDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function loadOutgoingFriendRequests(uid: string): Promise<FriendRequestDoc[]> {
+  const path = 'friendRequests';
+  try {
+    const q = query(
+      collection(db, 'friendRequests'),
+      where('fromUid', '==', uid),
+      where('status', '==', 'pending'),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapFriendRequestDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function sendFriendRequest(
+  fromUid: string,
+  fromName: string,
+  fromUsername: string,
+  toPlayer: { uid: string; displayName: string; telegramUsername?: string }
+): Promise<FriendRequestDoc> {
+  if (fromUid === toPlayer.uid) throw new Error('Kendine arkadaşlık isteği gönderemezsin.');
+  const path = 'friendRequests';
+  try {
+    // Check if an open pending request already exists in either direction
+    const [outSnap, inSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'friendRequests'),
+          where('fromUid', '==', fromUid),
+          where('toUid', '==', toPlayer.uid),
+          where('status', '==', 'pending'),
+          limit(1)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'friendRequests'),
+          where('fromUid', '==', toPlayer.uid),
+          where('toUid', '==', fromUid),
+          where('status', '==', 'pending'),
+          limit(1)
+        )
+      ),
+    ]);
+    if (!outSnap.empty) {
+      throw new Error('Bu oyuncuya zaten arkadaşlık isteği gönderdin.');
+    }
+    if (!inSnap.empty) {
+      throw new Error('Bu oyuncu sana zaten istek gönderdi! Arkadaşlar sekmesinden kabul et.');
+    }
+
+    const reqId = makeUid('frq');
+    const createdAtMs = Date.now();
+    const payload = {
+      fromUid,
+      fromName: (fromName || 'Kaptan').slice(0, 40),
+      fromUsername: cleanUsername(fromUsername).slice(0, 40),
+      toUid: toPlayer.uid,
+      toName: (toPlayer.displayName || 'Kaptan').slice(0, 40),
+      toUsername: cleanUsername(toPlayer.telegramUsername).slice(0, 40),
+      status: 'pending' as const,
+      createdAtMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'friendRequests', reqId), payload);
+
+    void pushInboxEventSafe(toPlayer.uid, {
+      type: 'friend_request',
+      fromUid,
+      fromName: payload.fromName,
+      fromUsername: payload.fromUsername,
+      title: `Arkadaşlık İsteği: ${payload.fromName}`,
+      detail: `${payload.fromName} seninle arkadaş olmak istiyor. Arkadaşlar sekmesinden kabul veya reddet.`,
+      amount: 0,
+    });
+
+    return {
+      id: reqId,
+      fromUid: payload.fromUid,
+      fromName: payload.fromName,
+      fromUsername: payload.fromUsername,
+      toUid: payload.toUid,
+      toName: payload.toName,
+      toUsername: payload.toUsername,
+      status: 'pending',
+      createdAtMs,
+    };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function acceptFriendRequest(
+  actorUid: string,
+  requestId: string
+): Promise<{ friendUid: string; friendName: string }> {
+  const reqRef = doc(db, 'friendRequests', requestId);
+  let fromUid = '';
+  let fromName = 'Kaptan';
+  let toName = 'Kaptan';
+  let toUsername = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const rSnap = await tx.get(reqRef);
+      if (!rSnap.exists()) throw new Error('Arkadaşlık isteği bulunamadı.');
+      const rData = rSnap.data();
+      if (rData.toUid !== actorUid) throw new Error('Bu isteği sadece alıcı kabul edebilir.');
+      if (rData.status !== 'pending') throw new Error('Bu istek artık beklemede değil.');
+
+      fromUid = String(rData.fromUid);
+      fromName = String(rData.fromName || 'Kaptan');
+      const fromRef = doc(db, 'players', fromUid);
+      const toRef = doc(db, 'players', actorUid);
+      const fSnap = await tx.get(fromRef);
+      const tSnap = await tx.get(toRef);
+      if (!fSnap.exists() || !tSnap.exists()) throw new Error('Oyuncu profili bulunamadı.');
+
+      const fData = fSnap.data();
+      const tData = tSnap.data();
+      toName = String(tData.displayName || 'Kaptan');
+      toUsername = String(tData.telegramUsername || '');
+
+      const fFriends = Array.isArray(fData.friendUids) ? [...(fData.friendUids as string[])] : [];
+      const tFriends = Array.isArray(tData.friendUids) ? [...(tData.friendUids as string[])] : [];
+      const fCap = BASE_FRIEND_SLOTS + Math.max(0, Math.floor(Number(fData.friendSlotUpgrades || 0))) * FRIEND_SLOT_STEP;
+      const tCap = BASE_FRIEND_SLOTS + Math.max(0, Math.floor(Number(tData.friendSlotUpgrades || 0))) * FRIEND_SLOT_STEP;
+
+      if (!tFriends.includes(fromUid) && tFriends.length >= tCap) {
+        throw new Error(`Arkadaş yerin dolu (${tFriends.length}/${tCap}). +10 yer alarak kabul edebilirsin!`);
+      }
+      if (!fFriends.includes(actorUid) && fFriends.length >= fCap) {
+        throw new Error(`${fromName} oyuncusunun arkadaş listesi dolu.`);
+      }
+
+      if (!tFriends.includes(fromUid)) tFriends.push(fromUid);
+      if (!fFriends.includes(actorUid)) fFriends.push(actorUid);
+
+      tx.update(reqRef, { status: 'accepted', updatedAt: serverTimestamp() });
+      tx.update(toRef, { friendUids: tFriends, updatedAt: serverTimestamp() });
+      tx.update(fromRef, { friendUids: fFriends, updatedAt: serverTimestamp() });
+    });
+
+    void pushInboxEventSafe(fromUid, {
+      type: 'friend_accepted',
+      fromUid: actorUid,
+      fromName: toName,
+      fromUsername: toUsername,
+      title: `Arkadaşlık Kabul Edildi!`,
+      detail: `${toName} arkadaşlık isteğini kabul etti.`,
+      amount: 0,
+    });
+
+    return { friendUid: fromUid, friendName: fromName };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `friendRequests/${requestId}`);
+  }
+}
+
+export async function rejectOrCancelFriendRequest(
+  actorUid: string,
+  requestId: string,
+  mode: 'reject' | 'cancel'
+): Promise<void> {
+  const reqRef = doc(db, 'friendRequests', requestId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const rSnap = await tx.get(reqRef);
+      if (!rSnap.exists()) throw new Error('İstek bulunamadı.');
+      const rData = rSnap.data();
+      if (rData.status !== 'pending') throw new Error('İstek zaten sonuçlanmış.');
+      if (mode === 'reject' && rData.toUid !== actorUid) throw new Error('Yetkin yok.');
+      if (mode === 'cancel' && rData.fromUid !== actorUid) throw new Error('Yetkin yok.');
+      tx.update(reqRef, { status: mode === 'reject' ? 'rejected' : 'cancelled', updatedAt: serverTimestamp() });
+    });
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `friendRequests/${requestId}`);
   }
 }
 

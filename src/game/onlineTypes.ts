@@ -84,7 +84,25 @@ export type InboxEventType =
   | 'market_sold'
   | 'market_offer'
   | 'offer_accepted'
-  | 'offer_rejected';
+  | 'offer_rejected'
+  | 'friend_request'
+  | 'friend_accepted';
+
+export type FriendRequestStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled';
+
+export interface FriendRequestDoc {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  fromUsername: string;
+  toUid: string;
+  toName: string;
+  toUsername: string;
+  status: FriendRequestStatus;
+  createdAtMs: number;
+  updatedAt?: unknown;
+  createdAt?: unknown;
+}
 
 export interface InboxEventDoc {
   id: string;

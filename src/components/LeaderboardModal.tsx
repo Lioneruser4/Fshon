@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Eye, Loader2, RefreshCw, Trophy, UserPlus, X } from 'lucide-react';
+import { Clock, Eye, Loader2, RefreshCw, Trophy, UserPlus, X } from 'lucide-react';
 import { formatCoins } from '../game/catalog';
 import { LeaderboardEntry } from '../game/onlineTypes';
 import { calculateNetWorth } from '../game/rules';
@@ -10,7 +10,12 @@ import { loadLeaderboard } from '../lib/onlineService';
 interface LeaderboardModalProps {
   uid: string | null;
   save: GameSaveData;
-  onAddFriend?: (targetUid: string, displayName: string) => void;
+  pendingSentFriendUids?: Set<string>;
+  onSendFriendRequest?: (target: {
+    uid: string;
+    displayName: string;
+    telegramUsername?: string;
+  }) => void;
   onVisitPlayer: (targetUid: string) => void;
   onClose: () => void;
 }
@@ -18,7 +23,8 @@ interface LeaderboardModalProps {
 export function LeaderboardModal({
   uid,
   save,
-  onAddFriend,
+  pendingSentFriendUids,
+  onSendFriendRequest,
   onVisitPlayer,
   onClose,
 }: LeaderboardModalProps) {
@@ -153,16 +159,30 @@ export function LeaderboardModal({
                       <span className="font-mono-num font-bold text-xs sm:text-sm text-amber-300">
                         {formatCoins(entry.netWorth)}
                       </span>
-                      {!isMe && onAddFriend && !isFriend && (
+                      {!isMe && !isFriend && pendingSentFriendUids?.has(entry.uid) ? (
+                        <span
+                          className="p-1.5 rounded-lg bg-amber-400/15 border border-amber-300/35 text-amber-200 inline-flex items-center"
+                          title="Arkadaşlık isteği gönderildi"
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                        </span>
+                      ) : !isMe && onSendFriendRequest && !isFriend ? (
                         <button
                           type="button"
-                          onClick={() => onAddFriend(entry.uid, entry.displayName)}
+                          onClick={() =>
+                            onSendFriendRequest({
+                              uid: entry.uid,
+                              displayName: entry.displayName,
+                              telegramUsername: entry.telegramUsername,
+                            })
+                          }
                           className="p-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-400 hover:text-[#041824] text-emerald-200 cursor-pointer transition-colors"
-                          aria-label="Arkadaş ekle"
+                          aria-label="Arkadaşlık isteği gönder"
+                          title="Arkadaşlık isteği gönder"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                      ) : null}
                       {!isMe && (
                         <button
                           type="button"
