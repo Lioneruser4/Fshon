@@ -1,0 +1,1319 @@
+import {
+  collection,
+  doc,
+  getCountFromServer,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { getDecorById, getFoodById, getSpeciesById, getTankTier } from '../game/catalog';
+import {
+  InboxEventDoc,
+  LeaderboardEntry,
+  MarketListingDoc,
+  MarketOfferDoc,
+} from '../game/onlineTypes';
+import { calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
+import { GameSaveData, OwnedFish, RarityId } from '../game/types';
+import { OperationType, db, handleFirestoreError } from './firebase';
+
+function cleanUsername(raw?: string | null): string {
+  return (raw ?? '').replace(/^@+/, '').trim().slice(0, 32);
+}
+
+function cleanTelegramId(raw?: string | null): string {
+  return (raw ?? '').replace(/^tg_/i, '').replace(/[^\d]/g, '').slice(0, 24);
+}
+
+function computeDocNetWorth(
+  balance: number,
+  fish: OwnedFish[],
+  storedFish: OwnedFish[],
+  ownedDecorIds: string[]
+): number {
+  const fishVal = [...fish, ...storedFish].reduce((sum, f) => sum + getFishSellValue(f), 0);
+  const decorVal = ownedDecorIds.reduce((sum, id) => sum + Math.round(getDecorById(id).price * 0.5), 0);
+  return Math.max(0, Math.round(balance + fishVal + decorVal));
+}
+
+function placeFishIntoPlayerArrays(
+  fishArr: OwnedFish[],
+  storedArr: OwnedFish[],
+  tankLevel: number,
+  incomingFish: OwnedFish
+): { fish: OwnedFish[]; storedFish: OwnedFish[] } {
+  const tier = getTankTier(tankLevel);
+  if (fishArr.length < tier.maxFish) {
+    return {
+      fish: [...fishArr, incomingFish],
+      storedFish: storedArr,
+    };
+  }
+  return {
+    fish: fishArr,
+    storedFish: [...storedArr, incomingFish],
+  };
+}
+
+function compactFishForCloud(f: OwnedFish): OwnedFish {
+  const sp = getSpeciesById(f.speciesId);
+  const compact: OwnedFish = {
+    uid: f.uid,
+    speciesId: f.speciesId,
+    nickname: f.nickname && f.nickname !== sp.name ? f.nickname.slice(0, 24) : '',
+    acquiredAt: Math.round(f.acquiredAt || Date.now()),
+    source: f.source ?? 'shop',
+    growth: Math.round((f.growth ?? 1) * 100) / 100,
+    hueShift: Math.round((f.hueShift ?? 0) * 100) / 100,
+    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100))),
+    hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
+  };
+  return compact;
+}
+
+function expandFishFromCloud(raw: OwnedFish): OwnedFish {
+  const sp = getSpeciesById(raw.speciesId);
+  return {
+    uid: raw.uid,
+    speciesId: raw.speciesId,
+    nickname: raw.nickname && raw.nickname.trim() ? raw.nickname : sp.name,
+    acquiredAt: typeof raw.acquiredAt === 'number' ? raw.acquiredAt : Date.now(),
+    source: raw.source ?? 'shop',
+    growth: typeof raw.growth === 'number' ? raw.growth : 1,
+    hueShift: typeof raw.hueShift === 'number' ? raw.hueShift : 0,
+    hunger: typeof raw.hunger === 'number' ? raw.hunger : 100,
+    hp: typeof raw.hp === 'number' ? raw.hp : sp.maxHp,
+    lastEggAt: typeof raw.lastEggAt === 'number' ? raw.lastEggAt : undefined,
+  };
+}
+
+function compactDecorTransforms(
+  transforms?: GameSaveData['decorTransforms']
+): Record<string, { x: number; z: number; rotY: number }> {
+  const out: Record<string, { x: number; z: number; rotY: number }> = {};
+  if (!transforms) return out;
+  for (const [id, t] of Object.entries(transforms)) {
+    if (!t) continue;
+    out[id] = {
+      x: Math.round(t.x * 100) / 100,
+      z: Math.round(t.z * 100) / 100,
+      rotY: Math.round(t.rotY * 100) / 100,
+    };
+  }
+  return out;
+}
+
+function compactFoodInventory(inv?: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!inv) return out;
+  for (const [id, qty] of Object.entries(inv)) {
+    const clean = Math.floor(Number(qty) || 0);
+    if (clean > 0) out[id] = clean;
+  }
+  return out;
+}
+
+function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean) {
+  const displayName = (state.profile?.name || 'Kaptan').trim().slice(0, 40) || 'Kaptan';
+  const telegramUsername = cleanUsername(state.profile?.telegramUsername || state.profile?.username);
+  const telegramId = cleanTelegramId(
+    state.profile?.telegramId || (state.profile?.id?.startsWith('tg_') ? state.profile.id : '')
+  );
+  const fish = state.fish.slice(0, 120).map(compactFishForCloud);
+  const storedFish = (state.storedFish ?? []).slice(0, 600).map(compactFishForCloud);
+  const balance = Math.max(0, Math.round(isCreate ? Math.min(1000, state.balance) : state.balance));
+  const netWorth = computeDocNetWorth(balance, fish, storedFish, state.ownedDecorIds);
+
+  const payload: Record<string, unknown> = {
+    uid,
+    displayName,
+    telegramId,
+    telegramUsername,
+    telegramUsernameLower: telegramUsername.toLowerCase(),
+    balance,
+    netWorth,
+    fishCount: fish.length + storedFish.length,
+    tankLevel: Math.max(1, Math.min(20, state.tankLevel)),
+    storageLevel: Math.max(1, state.storageLevel ?? 1),
+    activeThemeId: (state.activeThemeId || 'ocean_blue').slice(0, 64),
+    ownedThemeIds: (state.ownedThemeIds ?? ['ocean_blue']).slice(0, 30),
+    ownedDecorIds: (state.ownedDecorIds ?? ['decor_chest']).slice(0, 100),
+    activeDecorIds: (state.activeDecorIds ?? ['decor_chest']).slice(0, 100),
+    decorTransforms: compactDecorTransforms(state.decorTransforms),
+    foodInventory: compactFoodInventory(state.foodInventory),
+    fish,
+    storedFish,
+    upgrades: state.upgrades ?? {},
+    wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
+    wheelSpinsUsedInWindow: Math.max(0, Math.min(10, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
+    totalCasesOpened: Math.max(0, Math.floor(state.totalCasesOpened ?? 0)),
+    totalFishSold: Math.max(0, Math.floor(state.totalFishSold ?? 0)),
+    totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
+    totalPearlsCollected: Math.max(0, Math.floor(state.totalPearlsCollected ?? 0)),
+    bestDropValue: Math.max(0, Math.round(state.bestDropValue ?? 0)),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (isCreate) {
+    payload.createdAt = serverTimestamp();
+  }
+  return payload;
+}
+
+export async function loadOnlinePlayer(uid: string): Promise<Record<string, unknown> | null> {
+  const path = `players/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'players', uid));
+    return snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function ensureAndSyncPlayer(uid: string, state: GameSaveData): Promise<Record<string, unknown> | null> {
+  const path = `players/${uid}`;
+  try {
+    const ref = doc(db, 'players', uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const payload = buildPlayerPayload(uid, state, true);
+      await setDoc(ref, payload);
+      return payload;
+    }
+    return snap.data() as Record<string, unknown>;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveOnlinePlayerState(uid: string, state: GameSaveData): Promise<void> {
+  const path = `players/${uid}`;
+  const ref = doc(db, 'players', uid);
+  const payload = buildPlayerPayload(uid, state, false);
+  delete payload.createdAt;
+  try {
+    await updateDoc(ref, payload);
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'not-found') {
+      try {
+        await setDoc(ref, buildPlayerPayload(uid, state, true));
+        return;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.CREATE, path);
+      }
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export function mergeOnlineDocIntoSave(
+  base: GameSaveData,
+  onlineData: Record<string, unknown>
+): GameSaveData {
+  const fish = Array.isArray(onlineData.fish)
+    ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
+    : base.fish;
+  const storedFish = Array.isArray(onlineData.storedFish)
+    ? (onlineData.storedFish as OwnedFish[]).map(expandFishFromCloud)
+    : base.storedFish ?? [];
+  const telegramId = typeof onlineData.telegramId === 'string' ? onlineData.telegramId : base.profile?.telegramId;
+  const telegramUsername =
+    typeof onlineData.telegramUsername === 'string'
+      ? onlineData.telegramUsername
+      : base.profile?.telegramUsername;
+  const displayName =
+    typeof onlineData.displayName === 'string' && onlineData.displayName.trim()
+      ? onlineData.displayName
+      : base.profile?.name || 'Kaptan';
+
+  return {
+    ...base,
+    profile: {
+      id: base.profile?.id || String(onlineData.uid || 'online'),
+      name: displayName,
+      username: telegramUsername || base.profile?.username,
+      telegramId,
+      telegramUsername,
+      source: telegramId ? 'telegram' : base.profile?.source || 'local',
+      createdAt: base.profile?.createdAt || Date.now(),
+    },
+    balance: typeof onlineData.balance === 'number' ? Math.max(0, Math.round(onlineData.balance)) : base.balance,
+    tankLevel: typeof onlineData.tankLevel === 'number' ? Math.max(1, onlineData.tankLevel) : base.tankLevel,
+    storageLevel:
+      typeof onlineData.storageLevel === 'number' ? Math.max(1, onlineData.storageLevel) : base.storageLevel ?? 1,
+    activeThemeId: typeof onlineData.activeThemeId === 'string' ? onlineData.activeThemeId : base.activeThemeId,
+    ownedThemeIds: Array.isArray(onlineData.ownedThemeIds)
+      ? (onlineData.ownedThemeIds as string[])
+      : base.ownedThemeIds,
+    ownedDecorIds: Array.isArray(onlineData.ownedDecorIds)
+      ? (onlineData.ownedDecorIds as string[])
+      : base.ownedDecorIds,
+    activeDecorIds: Array.isArray(onlineData.activeDecorIds)
+      ? (onlineData.activeDecorIds as string[])
+      : base.activeDecorIds,
+    decorTransforms:
+      onlineData.decorTransforms && typeof onlineData.decorTransforms === 'object'
+        ? (onlineData.decorTransforms as GameSaveData['decorTransforms'])
+        : base.decorTransforms,
+    foodInventory:
+      onlineData.foodInventory && typeof onlineData.foodInventory === 'object'
+        ? (onlineData.foodInventory as Record<string, number>)
+        : base.foodInventory,
+    fish,
+    storedFish,
+    upgrades:
+      onlineData.upgrades && typeof onlineData.upgrades === 'object'
+        ? (onlineData.upgrades as GameSaveData['upgrades'])
+        : base.upgrades,
+    wheelWindowStartAt:
+      typeof onlineData.wheelWindowStartAt === 'number' ? onlineData.wheelWindowStartAt : base.wheelWindowStartAt,
+    wheelSpinsUsedInWindow:
+      typeof onlineData.wheelSpinsUsedInWindow === 'number'
+        ? onlineData.wheelSpinsUsedInWindow
+        : base.wheelSpinsUsedInWindow,
+    totalCasesOpened:
+      typeof onlineData.totalCasesOpened === 'number' ? onlineData.totalCasesOpened : base.totalCasesOpened,
+    totalFishSold: typeof onlineData.totalFishSold === 'number' ? onlineData.totalFishSold : base.totalFishSold,
+    totalEggsSold: typeof onlineData.totalEggsSold === 'number' ? onlineData.totalEggsSold : base.totalEggsSold,
+    totalPearlsCollected:
+      typeof onlineData.totalPearlsCollected === 'number'
+        ? onlineData.totalPearlsCollected
+        : base.totalPearlsCollected,
+    bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
+    lastTickAt: Date.now(),
+  };
+}
+
+export async function updateTelegramIdentity(
+  uid: string,
+  displayName: string,
+  telegramIdRaw: string,
+  telegramUsernameRaw: string
+): Promise<{ displayName: string; telegramId: string; telegramUsername: string }> {
+  const cleanName = displayName.trim().slice(0, 40) || 'Kaptan';
+  const telegramId = cleanTelegramId(telegramIdRaw);
+  const telegramUsername = cleanUsername(telegramUsernameRaw);
+  const path = `players/${uid}`;
+  try {
+    await updateDoc(doc(db, 'players', uid), {
+      displayName: cleanName,
+      telegramId,
+      telegramUsername,
+      telegramUsernameLower: telegramUsername.toLowerCase(),
+      updatedAt: serverTimestamp(),
+    });
+    return { displayName: cleanName, telegramId, telegramUsername };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function loadLeaderboard(
+  currentUid?: string | null,
+  localFallback?: {
+    displayName: string;
+    telegramId?: string;
+    telegramUsername?: string;
+    balance: number;
+    netWorth: number;
+    fishCount: number;
+    tankLevel: number;
+  }
+): Promise<{
+  top10: LeaderboardEntry[];
+  me: LeaderboardEntry | null;
+}> {
+  const path = 'players';
+  try {
+    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(10));
+    const snap = await getDocs(q);
+    const top10: LeaderboardEntry[] = snap.docs.map((d, idx) => {
+      const data = d.data();
+      return {
+        uid: String(data.uid || d.id),
+        displayName: String(data.displayName || 'Kaptan'),
+        telegramId: String(data.telegramId || ''),
+        telegramUsername: String(data.telegramUsername || ''),
+        balance: Number(data.balance || 0),
+        netWorth: Number(data.netWorth || 0),
+        fishCount: Number(data.fishCount || 0),
+        tankLevel: Number(data.tankLevel || 1),
+        rank: idx + 1,
+      };
+    });
+
+    if (!currentUid) {
+      if (!localFallback) return { top10, me: null };
+      const higherQ = query(collection(db, 'players'), where('netWorth', '>', localFallback.netWorth));
+      const countSnap = await getCountFromServer(higherQ);
+      return {
+        top10,
+        me: {
+          uid: 'local',
+          displayName: localFallback.displayName || 'Kaptan',
+          telegramId: localFallback.telegramId || '',
+          telegramUsername: localFallback.telegramUsername || '',
+          balance: localFallback.balance,
+          netWorth: localFallback.netWorth,
+          fishCount: localFallback.fishCount,
+          tankLevel: localFallback.tankLevel,
+          rank: Number(countSnap.data().count) + 1,
+        },
+      };
+    }
+
+    const inTop = top10.find((e) => e.uid === currentUid);
+    if (inTop) return { top10, me: inTop };
+
+    const mySnap = await getDoc(doc(db, 'players', currentUid));
+    if (!mySnap.exists()) return { top10, me: null };
+    const myData = mySnap.data();
+    const myNetWorth = Number(myData.netWorth || 0);
+
+    // Count how many players strictly exceed myNetWorth -> rank = count + 1
+    const higherQ = query(collection(db, 'players'), where('netWorth', '>', myNetWorth));
+    const countSnap = await getCountFromServer(higherQ);
+    const myRank = Number(countSnap.data().count) + 1;
+
+    return {
+      top10,
+      me: {
+        uid: currentUid,
+        displayName: String(myData.displayName || 'Kaptan'),
+        telegramId: String(myData.telegramId || ''),
+        telegramUsername: String(myData.telegramUsername || ''),
+        balance: Number(myData.balance || 0),
+        netWorth: myNetWorth,
+        fishCount: Number(myData.fishCount || 0),
+        tankLevel: Number(myData.tankLevel || 1),
+        rank: myRank,
+      },
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function searchPlayersByTelegram(rawQuery: string): Promise<LeaderboardEntry[]> {
+  const cleaned = rawQuery.trim();
+  const usernameLower = cleanUsername(cleaned).toLowerCase();
+  const tgId = cleanTelegramId(cleaned);
+  const path = 'players';
+
+  try {
+    const resultsMap = new Map<string, LeaderboardEntry>();
+    if (tgId && tgId.length >= 3) {
+      const qId = query(collection(db, 'players'), where('telegramId', '==', tgId), limit(10));
+      const snapId = await getDocs(qId);
+      for (const d of snapId.docs) {
+        const data = d.data();
+        resultsMap.set(d.id, {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Kaptan'),
+          telegramId: String(data.telegramId || ''),
+          telegramUsername: String(data.telegramUsername || ''),
+          balance: Number(data.balance || 0),
+          netWorth: Number(data.netWorth || 0),
+          fishCount: Number(data.fishCount || 0),
+          tankLevel: Number(data.tankLevel || 1),
+          rank: 0,
+        });
+      }
+    }
+
+    if (usernameLower) {
+      const qUser = query(
+        collection(db, 'players'),
+        where('telegramUsernameLower', '>=', usernameLower),
+        where('telegramUsernameLower', '<=', `${usernameLower}\uf8ff`),
+        limit(12)
+      );
+      const snapUser = await getDocs(qUser);
+      for (const d of snapUser.docs) {
+        if (resultsMap.has(d.id)) continue;
+        const data = d.data();
+        resultsMap.set(d.id, {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Kaptan'),
+          telegramId: String(data.telegramId || ''),
+          telegramUsername: String(data.telegramUsername || ''),
+          balance: Number(data.balance || 0),
+          netWorth: Number(data.netWorth || 0),
+          fishCount: Number(data.fishCount || 0),
+          tankLevel: Number(data.tankLevel || 1),
+          rank: 0,
+        });
+      }
+    }
+
+    // Also allow exact UID lookup or list top recent players if query is empty
+    if (!cleaned) {
+      const qRecent = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(20));
+      const snapRecent = await getDocs(qRecent);
+      for (const d of snapRecent.docs) {
+        const data = d.data();
+        resultsMap.set(d.id, {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Kaptan'),
+          telegramId: String(data.telegramId || ''),
+          telegramUsername: String(data.telegramUsername || ''),
+          balance: Number(data.balance || 0),
+          netWorth: Number(data.netWorth || 0),
+          fishCount: Number(data.fishCount || 0),
+          tankLevel: Number(data.tankLevel || 1),
+          rank: 0,
+        });
+      }
+    } else if (resultsMap.size === 0 && /^[a-zA-Z0-9_-]{8,128}$/.test(cleaned)) {
+      const snapUid = await getDoc(doc(db, 'players', cleaned));
+      if (snapUid.exists()) {
+        const data = snapUid.data();
+        resultsMap.set(snapUid.id, {
+          uid: String(data.uid || snapUid.id),
+          displayName: String(data.displayName || 'Kaptan'),
+          telegramId: String(data.telegramId || ''),
+          telegramUsername: String(data.telegramUsername || ''),
+          balance: Number(data.balance || 0),
+          netWorth: Number(data.netWorth || 0),
+          fishCount: Number(data.fishCount || 0),
+          tankLevel: Number(data.tankLevel || 1),
+          rank: 0,
+        });
+      }
+    }
+
+    return Array.from(resultsMap.values());
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+async function pushInboxEvent(
+  toUid: string,
+  event: Omit<InboxEventDoc, 'id' | 'read' | 'createdAtMs' | 'createdAt'>
+) {
+  const eventId = makeUid('evt');
+  const path = `inbox/${toUid}/events/${eventId}`;
+  try {
+    await setDoc(doc(db, 'inbox', toUid, 'events', eventId), {
+      ...event,
+      fromName: (event.fromName || 'Kaptan').slice(0, 40),
+      fromUsername: cleanUsername(event.fromUsername).slice(0, 40),
+      title: event.title.slice(0, 80),
+      detail: event.detail.slice(0, 200),
+      amount: Math.max(0, Math.round(event.amount)),
+      read: false,
+      createdAtMs: Date.now(),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function loadInboxEvents(uid: string): Promise<InboxEventDoc[]> {
+  const path = `inbox/${uid}/events`;
+  try {
+    const q = query(collection(db, 'inbox', uid, 'events'), orderBy('createdAtMs', 'desc'), limit(40));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        type: data.type,
+        fromUid: String(data.fromUid || ''),
+        fromName: String(data.fromName || 'Kaptan'),
+        fromUsername: String(data.fromUsername || ''),
+        title: String(data.title || ''),
+        detail: String(data.detail || ''),
+        amount: Number(data.amount || 0),
+        read: Boolean(data.read),
+        createdAtMs: Number(data.createdAtMs || 0),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function markInboxEventRead(uid: string, eventId: string): Promise<void> {
+  const path = `inbox/${uid}/events/${eventId}`;
+  try {
+    await updateDoc(doc(db, 'inbox', uid, 'events', eventId), { read: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// ATOMIC PEER-TO-PEER MONEY & GIFT TRANSFERS
+// ============================================================================
+
+export async function sendMoneyToPlayer(
+  fromUid: string,
+  toUid: string,
+  amountRaw: number,
+  note = ''
+): Promise<{ newBalance: number }> {
+  const amount = Math.round(amountRaw);
+  if (fromUid === toUid) throw new Error('Kendine para gönderemezsin.');
+  if (!Number.isFinite(amount) || amount < 1) throw new Error('Geçerli bir tutar gir.');
+
+  const fromRef = doc(db, 'players', fromUid);
+  const toRef = doc(db, 'players', toUid);
+  let fromName = 'Kaptan';
+  let fromUsername = '';
+  let newBalance = 0;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const fromSnap = await tx.get(fromRef);
+      const toSnap = await tx.get(toRef);
+      if (!fromSnap.exists()) throw new Error('Hesabın bulunamadı.');
+      if (!toSnap.exists()) throw new Error('Alıcı oyuncu bulunamadı.');
+
+      const fData = fromSnap.data();
+      const tData = toSnap.data();
+      fromName = String(fData.displayName || 'Kaptan');
+      fromUsername = String(fData.telegramUsername || '');
+
+      const fBal = Number(fData.balance || 0);
+      if (fBal < amount) throw new Error('Yetersiz bakiye.');
+
+      const tBal = Number(tData.balance || 0);
+      newBalance = fBal - amount;
+
+      const fFish = Array.isArray(fData.fish) ? (fData.fish as OwnedFish[]) : [];
+      const fStored = Array.isArray(fData.storedFish) ? (fData.storedFish as OwnedFish[]) : [];
+      const fDecor = Array.isArray(fData.ownedDecorIds) ? (fData.ownedDecorIds as string[]) : [];
+
+      const tFish = Array.isArray(tData.fish) ? (tData.fish as OwnedFish[]) : [];
+      const tStored = Array.isArray(tData.storedFish) ? (tData.storedFish as OwnedFish[]) : [];
+      const tDecor = Array.isArray(tData.ownedDecorIds) ? (tData.ownedDecorIds as string[]) : [];
+
+      tx.update(fromRef, {
+        balance: newBalance,
+        netWorth: computeDocNetWorth(newBalance, fFish, fStored, fDecor),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(toRef, {
+        balance: tBal + amount,
+        netWorth: computeDocNetWorth(tBal + amount, tFish, tStored, tDecor),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await pushInboxEvent(toUid, {
+      type: 'money_received',
+      fromUid,
+      fromName,
+      fromUsername,
+      title: `+$${amount.toLocaleString('en-US')} geldi`,
+      detail: note.trim() ? `${fromName}: "${note.trim().slice(0, 120)}"` : `${fromName} sana para gönderdi.`,
+      amount,
+    });
+
+    return { newBalance };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `players/${toUid}`);
+  }
+}
+
+export async function sendFishGiftToPlayer(
+  fromUid: string,
+  toUid: string,
+  fishUid: string
+): Promise<{ giftedSpeciesName: string }> {
+  if (fromUid === toUid) throw new Error('Kendine hediye gönderemezsin.');
+  const fromRef = doc(db, 'players', fromUid);
+  const toRef = doc(db, 'players', toUid);
+  let fromName = 'Kaptan';
+  let fromUsername = '';
+  let giftedSpeciesName = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const fromSnap = await tx.get(fromRef);
+      const toSnap = await tx.get(toRef);
+      if (!fromSnap.exists() || !toSnap.exists()) throw new Error('Oyuncu bulunamadı.');
+
+      const fData = fromSnap.data();
+      const tData = toSnap.data();
+      fromName = String(fData.displayName || 'Kaptan');
+      fromUsername = String(fData.telegramUsername || '');
+
+      const fFish = Array.isArray(fData.fish) ? (fData.fish as OwnedFish[]) : [];
+      const fStored = Array.isArray(fData.storedFish) ? (fData.storedFish as OwnedFish[]) : [];
+      const targetFish = fFish.find((f) => f.uid === fishUid) || fStored.find((f) => f.uid === fishUid);
+      if (!targetFish) throw new Error('Balık envanterinde bulunamadı.');
+
+      const nextFFish = fFish.filter((f) => f.uid !== fishUid);
+      const nextFStored = fStored.filter((f) => f.uid !== fishUid);
+      const fBal = Number(fData.balance || 0);
+      const fDecor = Array.isArray(fData.ownedDecorIds) ? (fData.ownedDecorIds as string[]) : [];
+
+      const tFish = Array.isArray(tData.fish) ? (tData.fish as OwnedFish[]) : [];
+      const tStored = Array.isArray(tData.storedFish) ? (tData.storedFish as OwnedFish[]) : [];
+      const tTankLevel = Number(tData.tankLevel || 1);
+      const tBal = Number(tData.balance || 0);
+      const tDecor = Array.isArray(tData.ownedDecorIds) ? (tData.ownedDecorIds as string[]) : [];
+
+      const placed = placeFishIntoPlayerArrays(tFish, tStored, tTankLevel, targetFish);
+      giftedSpeciesName = getSpeciesById(targetFish.speciesId).name;
+
+      tx.update(fromRef, {
+        fish: nextFFish,
+        storedFish: nextFStored,
+        fishCount: nextFFish.length + nextFStored.length,
+        netWorth: computeDocNetWorth(fBal, nextFFish, nextFStored, fDecor),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(toRef, {
+        fish: placed.fish,
+        storedFish: placed.storedFish,
+        fishCount: placed.fish.length + placed.storedFish.length,
+        netWorth: computeDocNetWorth(tBal, placed.fish, placed.storedFish, tDecor),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await pushInboxEvent(toUid, {
+      type: 'fish_gift',
+      fromUid,
+      fromName,
+      fromUsername,
+      title: `Hediye balık: ${giftedSpeciesName}`,
+      detail: `${fromName} sana ${giftedSpeciesName} hediye etti!`,
+      amount: 0,
+    });
+    return { giftedSpeciesName };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `players/${toUid}`);
+  }
+}
+
+export async function sendFoodGiftToPlayer(
+  fromUid: string,
+  toUid: string,
+  foodId: string,
+  qtyRaw: number
+): Promise<void> {
+  const qty = Math.max(1, Math.floor(qtyRaw));
+  if (fromUid === toUid) throw new Error('Kendine hediye gönderemezsin.');
+  const fromRef = doc(db, 'players', fromUid);
+  const toRef = doc(db, 'players', toUid);
+  let fromName = 'Kaptan';
+  let fromUsername = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const fromSnap = await tx.get(fromRef);
+      const toSnap = await tx.get(toRef);
+      if (!fromSnap.exists() || !toSnap.exists()) throw new Error('Oyuncu bulunamadı.');
+
+      const fData = fromSnap.data();
+      const tData = toSnap.data();
+      fromName = String(fData.displayName || 'Kaptan');
+      fromUsername = String(fData.telegramUsername || '');
+
+      const fInv = { ...((fData.foodInventory as Record<string, number>) ?? {}) };
+      if ((fInv[foodId] ?? 0) < qty) throw new Error('Yeterli yem yok.');
+      fInv[foodId] = Math.max(0, (fInv[foodId] ?? 0) - qty);
+      if (fInv[foodId] === 0) delete fInv[foodId];
+
+      const tInv = { ...((tData.foodInventory as Record<string, number>) ?? {}) };
+      tInv[foodId] = (tInv[foodId] ?? 0) + qty;
+
+      tx.update(fromRef, { foodInventory: fInv, updatedAt: serverTimestamp() });
+      tx.update(toRef, { foodInventory: tInv, updatedAt: serverTimestamp() });
+    });
+
+    const food = getFoodById(foodId);
+    await pushInboxEvent(toUid, {
+      type: 'food_gift',
+      fromUid,
+      fromName,
+      fromUsername,
+      title: `Hediye yem: ${food.name} x${qty}`,
+      detail: `${fromName} sana ${qty} adet ${food.name} gönderdi!`,
+      amount: 0,
+    });
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `players/${toUid}`);
+  }
+}
+
+// ============================================================================
+// ATOMIC ONLINE MARKETPLACE (LISTINGS + OFFERS + ESCROW + ZERO-LOSS TRADES)
+// ============================================================================
+
+export async function loadOpenMarketListings(): Promise<MarketListingDoc[]> {
+  const path = 'marketListings';
+  try {
+    const q = query(
+      collection(db, 'marketListings'),
+      where('status', '==', 'open'),
+      limit(80)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapListingDoc(d.id, d.data()))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function loadMyMarketListings(uid: string): Promise<MarketListingDoc[]> {
+  const path = 'marketListings';
+  try {
+    const q = query(
+      collection(db, 'marketListings'),
+      where('sellerUid', '==', uid),
+      limit(60)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapListingDoc(d.id, d.data()))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+function mapListingDoc(id: string, data: Record<string, unknown>): MarketListingDoc {
+  return {
+    id,
+    sellerUid: String(data.sellerUid || ''),
+    sellerName: String(data.sellerName || 'Kaptan'),
+    sellerUsername: String(data.sellerUsername || ''),
+    sellerTelegramId: String(data.sellerTelegramId || ''),
+    fish: data.fish as OwnedFish,
+    speciesId: String(data.speciesId || ''),
+    speciesName: String(data.speciesName || ''),
+    speciesNameLower: String(data.speciesNameLower || ''),
+    rarity: (data.rarity as RarityId) || 'common',
+    fromCase: Boolean(data.fromCase),
+    askPrice: Number(data.askPrice || 0),
+    status: (data.status as MarketListingDoc['status']) || 'open',
+    buyerUid: String(data.buyerUid || ''),
+    soldPrice: Number(data.soldPrice || 0),
+    offerCount: Number(data.offerCount || 0),
+    createdAtMs: Number(data.createdAtMs || 0),
+  };
+}
+
+export async function createMarketListing(
+  sellerUid: string,
+  fishUid: string,
+  askPriceRaw: number
+): Promise<string> {
+  const askPrice = Math.round(askPriceRaw);
+  if (!Number.isFinite(askPrice) || askPrice < 1 || askPrice > 100_000_000) {
+    throw new Error('Geçerli bir satış fiyatı gir ($1 - $100M).');
+  }
+
+  const listingId = makeUid('mkt');
+  const sellerRef = doc(db, 'players', sellerUid);
+  const listingRef = doc(db, 'marketListings', listingId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const sellerSnap = await tx.get(sellerRef);
+      if (!sellerSnap.exists()) throw new Error('Oyuncu profili bulunamadı.');
+
+      const sData = sellerSnap.data();
+      const sFish = Array.isArray(sData.fish) ? (sData.fish as OwnedFish[]) : [];
+      const sStored = Array.isArray(sData.storedFish) ? (sData.storedFish as OwnedFish[]) : [];
+      const targetFish = sFish.find((f) => f.uid === fishUid) || sStored.find((f) => f.uid === fishUid);
+      if (!targetFish) throw new Error('Balık envanterinde bulunamadı.');
+
+      const nextFish = sFish.filter((f) => f.uid !== fishUid);
+      const nextStored = sStored.filter((f) => f.uid !== fishUid);
+      const sp = getSpeciesById(targetFish.speciesId);
+
+      tx.update(sellerRef, {
+        fish: nextFish,
+        storedFish: nextStored,
+        fishCount: nextFish.length + nextStored.length,
+        netWorth: computeDocNetWorth(
+          Number(sData.balance || 0),
+          nextFish,
+          nextStored,
+          Array.isArray(sData.ownedDecorIds) ? (sData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(listingRef, {
+        sellerUid,
+        sellerName: String(sData.displayName || 'Kaptan').slice(0, 40),
+        sellerUsername: String(sData.telegramUsername || '').slice(0, 40),
+        sellerTelegramId: String(sData.telegramId || '').slice(0, 32),
+        fish: targetFish,
+        speciesId: sp.id,
+        speciesName: sp.name.slice(0, 80),
+        speciesNameLower: sp.name.toLowerCase().slice(0, 80),
+        rarity: sp.rarity,
+        fromCase: targetFish.source === 'case' || Boolean(sp.caseOnly),
+        askPrice,
+        status: 'open',
+        buyerUid: '',
+        soldPrice: 0,
+        offerCount: 0,
+        createdAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    return listingId;
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `marketListings/${listingId}`);
+  }
+}
+
+export async function cancelMarketListing(sellerUid: string, listingId: string): Promise<void> {
+  const listingRef = doc(db, 'marketListings', listingId);
+  const sellerRef = doc(db, 'players', sellerUid);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const lSnap = await tx.get(listingRef);
+      const sSnap = await tx.get(sellerRef);
+      if (!lSnap.exists()) throw new Error('İlan bulunamadı.');
+      if (!sSnap.exists()) throw new Error('Profil bulunamadı.');
+
+      const lData = lSnap.data();
+      if (lData.sellerUid !== sellerUid) throw new Error('Sadece kendi ilanını iptal edebilirsin.');
+      if (lData.status !== 'open') throw new Error('Bu ilan zaten kapalı.');
+
+      const sData = sSnap.data();
+      const sFish = Array.isArray(sData.fish) ? (sData.fish as OwnedFish[]) : [];
+      const sStored = Array.isArray(sData.storedFish) ? (sData.storedFish as OwnedFish[]) : [];
+      const placed = placeFishIntoPlayerArrays(sFish, sStored, Number(sData.tankLevel || 1), lData.fish as OwnedFish);
+
+      tx.update(listingRef, { status: 'cancelled', updatedAt: serverTimestamp() });
+      tx.update(sellerRef, {
+        fish: placed.fish,
+        storedFish: placed.storedFish,
+        fishCount: placed.fish.length + placed.storedFish.length,
+        netWorth: computeDocNetWorth(
+          Number(sData.balance || 0),
+          placed.fish,
+          placed.storedFish,
+          Array.isArray(sData.ownedDecorIds) ? (sData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `marketListings/${listingId}`);
+  }
+}
+
+export async function buyMarketListingNow(buyerUid: string, listingId: string): Promise<{ paid: number; speciesName: string }> {
+  const listingRef = doc(db, 'marketListings', listingId);
+  const buyerRef = doc(db, 'players', buyerUid);
+  let sellerUid = '';
+  let buyerName = 'Kaptan';
+  let buyerUsername = '';
+  let paid = 0;
+  let speciesName = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const lSnap = await tx.get(listingRef);
+      if (!lSnap.exists()) throw new Error('İlan bulunamadı.');
+      const lData = lSnap.data();
+      if (lData.status !== 'open') throw new Error('Bu ilan artık aktif değil.');
+      sellerUid = String(lData.sellerUid);
+      if (sellerUid === buyerUid) throw new Error('Kendi ilanını satın alamazsın.');
+
+      paid = Number(lData.askPrice || 0);
+      speciesName = String(lData.speciesName || 'Balık');
+
+      const sellerRef = doc(db, 'players', sellerUid);
+      const bSnap = await tx.get(buyerRef);
+      const sSnap = await tx.get(sellerRef);
+      if (!bSnap.exists() || !sSnap.exists()) throw new Error('Oyuncu verisi bulunamadı.');
+
+      const bData = bSnap.data();
+      const sData = sSnap.data();
+      buyerName = String(bData.displayName || 'Kaptan');
+      buyerUsername = String(bData.telegramUsername || '');
+
+      const bBal = Number(bData.balance || 0);
+      if (bBal < paid) throw new Error('Yetersiz bakiye.');
+
+      const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
+      const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
+      const placed = placeFishIntoPlayerArrays(bFish, bStored, Number(bData.tankLevel || 1), lData.fish as OwnedFish);
+
+      const sBal = Number(sData.balance || 0);
+      const sFish = Array.isArray(sData.fish) ? (sData.fish as OwnedFish[]) : [];
+      const sStored = Array.isArray(sData.storedFish) ? (sData.storedFish as OwnedFish[]) : [];
+
+      tx.update(listingRef, {
+        status: 'sold',
+        buyerUid,
+        soldPrice: paid,
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(buyerRef, {
+        balance: bBal - paid,
+        fish: placed.fish,
+        storedFish: placed.storedFish,
+        fishCount: placed.fish.length + placed.storedFish.length,
+        netWorth: computeDocNetWorth(
+          bBal - paid,
+          placed.fish,
+          placed.storedFish,
+          Array.isArray(bData.ownedDecorIds) ? (bData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(sellerRef, {
+        balance: sBal + paid,
+        netWorth: computeDocNetWorth(
+          sBal + paid,
+          sFish,
+          sStored,
+          Array.isArray(sData.ownedDecorIds) ? (sData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await pushInboxEvent(sellerUid, {
+      type: 'market_sold',
+      fromUid: buyerUid,
+      fromName: buyerName,
+      fromUsername: buyerUsername,
+      title: `Satıldı: ${speciesName}`,
+      detail: `${buyerName} ilanını $${paid.toLocaleString('en-US')} karşılığında satın aldı.`,
+      amount: paid,
+    });
+
+    return { paid, speciesName };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `marketListings/${listingId}`);
+  }
+}
+
+export async function createMarketOffer(
+  buyerUid: string,
+  listingId: string,
+  amountRaw: number,
+  message = ''
+): Promise<string> {
+  const amount = Math.round(amountRaw);
+  if (!Number.isFinite(amount) || amount < 1 || amount > 100_000_000) {
+    throw new Error('Geçerli bir teklif tutarı gir.');
+  }
+
+  const offerId = makeUid('ofr');
+  const listingRef = doc(db, 'marketListings', listingId);
+  const buyerRef = doc(db, 'players', buyerUid);
+  const offerRef = doc(db, 'marketOffers', offerId);
+
+  let sellerUid = '';
+  let buyerName = 'Kaptan';
+  let buyerUsername = '';
+  let speciesName = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const lSnap = await tx.get(listingRef);
+      const bSnap = await tx.get(buyerRef);
+      if (!lSnap.exists()) throw new Error('İlan bulunamadı.');
+      if (!bSnap.exists()) throw new Error('Oyuncu profili bulunamadı.');
+
+      const lData = lSnap.data();
+      if (lData.status !== 'open') throw new Error('Bu ilan artık teklife kapalı.');
+      sellerUid = String(lData.sellerUid);
+      if (sellerUid === buyerUid) throw new Error('Kendi ilanına teklif veremezsin.');
+
+      const bData = bSnap.data();
+      buyerName = String(bData.displayName || 'Kaptan');
+      buyerUsername = String(bData.telegramUsername || '');
+      speciesName = String(lData.speciesName || 'Balık');
+
+      const bBal = Number(bData.balance || 0);
+      if (bBal < amount) throw new Error('Teklif için yeterli bakiyen yok (tutar emanette tutulur).');
+
+      const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
+      const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
+
+      // Escrow buyer's money atomically so offers are 100% real and zero-error!
+      tx.update(buyerRef, {
+        balance: bBal - amount,
+        netWorth: computeDocNetWorth(
+          bBal - amount,
+          bFish,
+          bStored,
+          Array.isArray(bData.ownedDecorIds) ? (bData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(listingRef, {
+        offerCount: Number(lData.offerCount || 0) + 1,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(offerRef, {
+        listingId,
+        listingSpeciesName: speciesName.slice(0, 80),
+        listingRarity: (lData.rarity as RarityId) || 'common',
+        sellerUid,
+        buyerUid,
+        buyerName: buyerName.slice(0, 40),
+        buyerUsername: buyerUsername.slice(0, 40),
+        amount,
+        message: message.trim().slice(0, 160),
+        status: 'pending',
+        createdAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await pushInboxEvent(sellerUid, {
+      type: 'market_offer',
+      fromUid: buyerUid,
+      fromName: buyerName,
+      fromUsername: buyerUsername,
+      title: `Yeni Teklif: $${amount.toLocaleString('en-US')}`,
+      detail: `${buyerName}, ${speciesName} için $${amount.toLocaleString('en-US')} teklif etti.`,
+      amount,
+    });
+    return offerId;
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `marketOffers/${offerId}`);
+  }
+}
+
+export async function loadIncomingOffers(sellerUid: string): Promise<MarketOfferDoc[]> {
+  const path = 'marketOffers';
+  try {
+    const q = query(
+      collection(db, 'marketOffers'),
+      where('sellerUid', '==', sellerUid),
+      limit(60)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapOfferDoc(d.id, d.data()))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function loadMyOutgoingOffers(buyerUid: string): Promise<MarketOfferDoc[]> {
+  const path = 'marketOffers';
+  try {
+    const q = query(
+      collection(db, 'marketOffers'),
+      where('buyerUid', '==', buyerUid),
+      limit(60)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapOfferDoc(d.id, d.data()))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+function mapOfferDoc(id: string, data: Record<string, unknown>): MarketOfferDoc {
+  return {
+    id,
+    listingId: String(data.listingId || ''),
+    listingSpeciesName: String(data.listingSpeciesName || ''),
+    listingRarity: (data.listingRarity as RarityId) || 'common',
+    sellerUid: String(data.sellerUid || ''),
+    buyerUid: String(data.buyerUid || ''),
+    buyerName: String(data.buyerName || 'Kaptan'),
+    buyerUsername: String(data.buyerUsername || ''),
+    amount: Number(data.amount || 0),
+    message: String(data.message || ''),
+    status: (data.status as MarketOfferDoc['status']) || 'pending',
+    createdAtMs: Number(data.createdAtMs || 0),
+  };
+}
+
+export async function acceptMarketOffer(sellerUid: string, offerId: string): Promise<void> {
+  const offerRef = doc(db, 'marketOffers', offerId);
+  let buyerUid = '';
+  let sellerName = 'Kaptan';
+  let sellerUsername = '';
+  let speciesName = '';
+  let amount = 0;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const oSnap = await tx.get(offerRef);
+      if (!oSnap.exists()) throw new Error('Teklif bulunamadı.');
+      const oData = oSnap.data();
+      if (oData.sellerUid !== sellerUid) throw new Error('Bu teklif sana ait değil.');
+      if (oData.status !== 'pending') throw new Error('Bu teklif artık beklemede değil.');
+
+      const listingRef = doc(db, 'marketListings', String(oData.listingId));
+      const lSnap = await tx.get(listingRef);
+      if (!lSnap.exists()) throw new Error('İlan bulunamadı.');
+      const lData = lSnap.data();
+      if (lData.status !== 'open') throw new Error('İlan zaten satıldı veya iptal edildi.');
+
+      buyerUid = String(oData.buyerUid);
+      amount = Number(oData.amount || 0);
+      speciesName = String(lData.speciesName || 'Balık');
+
+      const sellerRef = doc(db, 'players', sellerUid);
+      const buyerRef = doc(db, 'players', buyerUid);
+      const sSnap = await tx.get(sellerRef);
+      const bSnap = await tx.get(buyerRef);
+      if (!sSnap.exists() || !bSnap.exists()) throw new Error('Oyuncu verisi bulunamadı.');
+
+      const sData = sSnap.data();
+      const bData = bSnap.data();
+      sellerName = String(sData.displayName || 'Kaptan');
+      sellerUsername = String(sData.telegramUsername || '');
+
+      const sBal = Number(sData.balance || 0);
+      const sFish = Array.isArray(sData.fish) ? (sData.fish as OwnedFish[]) : [];
+      const sStored = Array.isArray(sData.storedFish) ? (sData.storedFish as OwnedFish[]) : [];
+
+      const bBal = Number(bData.balance || 0);
+      const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
+      const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
+      const placed = placeFishIntoPlayerArrays(bFish, bStored, Number(bData.tankLevel || 1), lData.fish as OwnedFish);
+
+      // Atomic transfer: money to seller, fish to buyer (buyer already escrowed money on offer create!)
+      tx.update(offerRef, { status: 'accepted', updatedAt: serverTimestamp() });
+      tx.update(listingRef, {
+        status: 'sold',
+        buyerUid,
+        soldPrice: amount,
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(sellerRef, {
+        balance: sBal + amount,
+        netWorth: computeDocNetWorth(
+          sBal + amount,
+          sFish,
+          sStored,
+          Array.isArray(sData.ownedDecorIds) ? (sData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(buyerRef, {
+        fish: placed.fish,
+        storedFish: placed.storedFish,
+        fishCount: placed.fish.length + placed.storedFish.length,
+        netWorth: computeDocNetWorth(
+          bBal,
+          placed.fish,
+          placed.storedFish,
+          Array.isArray(bData.ownedDecorIds) ? (bData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await pushInboxEvent(buyerUid, {
+      type: 'offer_accepted',
+      fromUid: sellerUid,
+      fromName: sellerName,
+      fromUsername: sellerUsername,
+      title: `Teklifin kabul edildi: ${speciesName}`,
+      detail: `${sellerName} $${amount.toLocaleString('en-US')} teklifini kabul etti. Balık akvaryumunda/depoda!`,
+      amount,
+    });
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `marketOffers/${offerId}`);
+  }
+}
+
+export async function rejectOrCancelMarketOffer(
+  actorUid: string,
+  offerId: string,
+  mode: 'reject' | 'cancel' | 'refund'
+): Promise<void> {
+  const offerRef = doc(db, 'marketOffers', offerId);
+  let notifyBuyerUid = '';
+  let speciesName = '';
+  let amount = 0;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const oSnap = await tx.get(offerRef);
+      if (!oSnap.exists()) throw new Error('Teklif bulunamadı.');
+      const oData = oSnap.data();
+      if (oData.status !== 'pending') throw new Error('Bu teklif zaten sonuçlanmış.');
+
+      if (mode === 'reject' && oData.sellerUid !== actorUid) throw new Error('Yetkin yok.');
+      if ((mode === 'cancel' || mode === 'refund') && oData.buyerUid !== actorUid) throw new Error('Yetkin yok.');
+
+      notifyBuyerUid = String(oData.buyerUid);
+      speciesName = String(oData.listingSpeciesName || 'Balık');
+      amount = Number(oData.amount || 0);
+
+      const buyerRef = doc(db, 'players', notifyBuyerUid);
+      const bSnap = await tx.get(buyerRef);
+      if (!bSnap.exists()) throw new Error('Alıcı profili bulunamadı.');
+      const bData = bSnap.data();
+      const bBal = Number(bData.balance || 0);
+      const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
+      const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
+
+      const nextStatus = mode === 'reject' ? 'rejected' : mode === 'refund' ? 'refunded' : 'cancelled';
+      tx.update(offerRef, { status: nextStatus, updatedAt: serverTimestamp() });
+      tx.update(buyerRef, {
+        balance: bBal + amount,
+        netWorth: computeDocNetWorth(
+          bBal + amount,
+          bFish,
+          bStored,
+          Array.isArray(bData.ownedDecorIds) ? (bData.ownedDecorIds as string[]) : []
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    if (mode === 'reject' && notifyBuyerUid) {
+      await pushInboxEvent(notifyBuyerUid, {
+        type: 'offer_rejected',
+        fromUid: actorUid,
+        fromName: 'Pazar',
+        fromUsername: '',
+        title: `Teklif reddedildi (${speciesName})`,
+        detail: `$${amount.toLocaleString('en-US')} tutarın hesabına iade edildi.`,
+        amount,
+      });
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `marketOffers/${offerId}`);
+  }
+}
+
+export function getDisplayNetWorth(state: GameSaveData): number {
+  return calculateNetWorth(state);
+}

@@ -1,0 +1,1701 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Eye, Gift, RotateCcw, RotateCw, Wallet } from 'lucide-react';
+import { CaseOpeningModal } from './components/CaseOpeningModal';
+import { HudAndDock } from './components/HudAndDock';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { LoadingScreen } from './components/LoadingScreen';
+import { MarketplaceModal } from './components/MarketplaceModal';
+import { MoneyWheelModal, WheelSpinTicket } from './components/MoneyWheelModal';
+import { PlayersModal } from './components/PlayersModal';
+import { RewardsModal } from './components/RewardsModal';
+import { TitleScreen } from './components/TitleScreen';
+import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './game/aquarium3d';
+import { soundEngine } from './game/audio';
+import {
+  formatCoins,
+  getCaseById,
+  getDecorById,
+  getFoodById,
+  getSpeciesById,
+  getStorageTier,
+  getTankThemeById,
+  getTankTier,
+} from './game/catalog';
+import { LangCode, detectLanguage, getText } from './game/i18n';
+import {
+  addCaseFishWithAutoStorage,
+  applyFishFightDamage,
+  applyRealTimeElapsed,
+  applySharkAttack,
+  buyDecor,
+  buyFish,
+  buyFoodPack,
+  buyOrEquipTheme,
+  buyUpgrade,
+  calculateNetWorth,
+  claimDailyMission,
+  claimDailyReward,
+  claimFreeStarterPack,
+  claimPassiveIncome,
+  consumeFoodUnit,
+  createCaseOpening,
+  createInitialSaveState,
+  discardCarcass,
+  feedFishWithFood,
+  getClaimableRewardsCount,
+  getFishSellValue,
+  getPendingPassiveIncome,
+  getTreasurePearlValue,
+  getWheelSpinStatus,
+  hatchEgg,
+  isMarketOnlyFish,
+  moveFishFromStorageToTank,
+  moveFishToStorage,
+  sanitizeSaveData,
+  sellAllEggs,
+  sellDecor,
+  sellEgg,
+  sellFish,
+  sellStoredFish,
+  spinMoneyWheel,
+  toggleDecor,
+  trackMissionProgress,
+  upgradeStorage,
+  upgradeTank,
+} from './game/rules';
+import { LeaderboardEntry } from './game/onlineTypes';
+import {
+  auth,
+  getFriendlyErrorMessage,
+  signInWithGooglePopup,
+  signOutAccount,
+  testFirestoreConnection,
+} from './lib/firebase';
+import {
+  ensureAndSyncPlayer,
+  loadOnlinePlayer,
+  mergeOnlineDocIntoSave,
+  saveOnlinePlayerState,
+} from './lib/onlineService';
+import {
+  createLocalProfile,
+  loadBestStoredSave,
+  loadGameSync,
+  loadLocalProfileSync,
+  requestPersistentStorage,
+  saveGameSync,
+  saveProfilePermanent,
+} from './game/storage';
+import {
+  getTelegramLanguageCode,
+  getTelegramProfile,
+  initTelegramViewport,
+  requestLandscapeLock,
+} from './game/telegram';
+import { CaseOpeningResult, DockTab, GameSaveData, GameScreenState, PlayerProfile, UpgradeTrackId } from './game/types';
+
+function computeSyncFingerprint(s: GameSaveData): string {
+  return JSON.stringify({
+    n: s.profile?.name ?? '',
+    tid: s.profile?.telegramId ?? '',
+    tu: s.profile?.telegramUsername ?? s.profile?.username ?? '',
+    b: Math.round(s.balance),
+    tl: s.tankLevel,
+    sl: s.storageLevel ?? 1,
+    th: s.activeThemeId,
+    ot: s.ownedThemeIds,
+    od: s.ownedDecorIds,
+    ad: s.activeDecorIds,
+    dt: s.decorTransforms ?? {},
+    fi: s.foodInventory,
+    f: s.fish.map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
+    sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
+    u: s.upgrades ?? {},
+    ww: s.wheelWindowStartAt ?? 0,
+    wu: s.wheelSpinsUsedInWindow ?? 0,
+    tc: s.totalCasesOpened,
+    ts: s.totalFishSold,
+    te: s.totalEggsSold,
+    tp: s.totalPearlsCollected ?? 0,
+    bd: s.bestDropValue,
+  });
+}
+
+export default function App() {
+  const initialProfile = useMemo<PlayerProfile | null>(() => {
+    const tg = getTelegramProfile();
+    if (tg) {
+      saveProfilePermanent(tg);
+      return tg;
+    }
+    return loadLocalProfileSync();
+  }, []);
+
+  const [save, setSave] = useState<GameSaveData>(() => {
+    let loaded: GameSaveData;
+    try {
+      const raw = loadGameSync(initialProfile?.id);
+      loaded = raw ? sanitizeSaveData(JSON.parse(raw), initialProfile) : createInitialSaveState(initialProfile);
+    } catch {
+      loaded = createInitialSaveState(initialProfile);
+    }
+    // Recover any unpaid wheel win if the app closed/reloaded mid-spin!
+    if (loaded.pendingWheelWin && loaded.pendingWheelWin.winAmount > 0) {
+      loaded = {
+        ...loaded,
+        balance: loaded.balance + loaded.pendingWheelWin.winAmount,
+        pendingWheelWin: null,
+      };
+    }
+    // Catch up real elapsed hunger since last close!
+    const deltaMs = Date.now() - loaded.lastTickAt;
+    if (deltaMs > 5000) {
+      return applyRealTimeElapsed(loaded, deltaMs).state;
+    }
+    return loaded;
+  });
+
+  const [screenState, setScreenState] = useState<GameScreenState>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1' && initialProfile) return 'playing';
+    return initialProfile ? 'title' : 'login';
+  });
+
+  const [activeTab, setActiveTab] = useState<DockTab>('none');
+  const [dockHidden, setDockHidden] = useState(false);
+  const [feedMode, setFeedMode] = useState(false);
+  const [lightMode, setLightMode] = useState<AquariumLightMode>('day');
+  const [selectedFishUid, setSelectedFishUid] = useState<string | null>(null);
+  const [decorEditMode, setDecorEditMode] = useState(false);
+  const [selectedDecorId, setSelectedDecorId] = useState<string | null>(null);
+  const [activeCase, setActiveCase] = useState<CaseOpeningResult | null>(null);
+  const [wheelOpen, setWheelOpen] = useState(false);
+  const [rewardsOpen, setRewardsOpen] = useState(false);
+  const [showLoading, setShowLoading] = useState(true);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [showRotateHint, setShowRotateHint] = useState(false);
+  const [incomeClock, setIncomeClock] = useState(() => Date.now());
+
+  // Online state (Firebase Auth + Firestore)
+  const [onlineUid, setOnlineUid] = useState<string | null>(null);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [playersOpen, setPlayersOpen] = useState(false);
+  const [playersModalTab, setPlayersModalTab] = useState<'search' | 'profile' | 'inbox'>('search');
+  const [playersGiftTarget, setPlayersGiftTarget] = useState<LeaderboardEntry | null>(null);
+  const [visitingSave, setVisitingSave] = useState<GameSaveData | null>(null);
+  const [visitingMeta, setVisitingMeta] = useState<LeaderboardEntry | null>(null);
+
+  const lang: LangCode = useMemo(
+    () => save.language ?? detectLanguage(getTelegramLanguageCode()),
+    [save.language]
+  );
+  const t = getText(lang);
+
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<Aquarium3DController | null>(null);
+  const saveRef = useRef<GameSaveData>(save);
+  const screenRef = useRef<GameScreenState>(screenState);
+  const feedModeRef = useRef<boolean>(feedMode);
+  const visitingRef = useRef<boolean>(false);
+  const lastCaseFishUidRef = useRef<string | null>(null);
+  const lastSyncedFingerprintRef = useRef<string>('');
+  const cloudReadyRef = useRef<boolean>(false);
+  saveRef.current = save;
+  screenRef.current = screenState;
+  feedModeRef.current = feedMode;
+  visitingRef.current = Boolean(visitingSave);
+
+  const showToast = useCallback((text: string) => {
+    setToast({ id: Date.now() + Math.random(), text });
+  }, []);
+
+  // Telegram fullscreen landscape init + permanent storage persistence + IndexedDB/Cloud hydration
+  useEffect(() => {
+    initTelegramViewport();
+    void requestPersistentStorage();
+
+    void loadBestStoredSave(initialProfile?.id).then((bestRaw) => {
+      if (!bestRaw) return;
+      try {
+        const parsed = sanitizeSaveData(JSON.parse(bestRaw), initialProfile);
+        if (parsed.lastTickAt > saveRef.current.lastTickAt) {
+          const deltaMs = Date.now() - parsed.lastTickAt;
+          const hydrated = deltaMs > 5000 ? applyRealTimeElapsed(parsed, deltaMs).state : parsed;
+          setSave(hydrated);
+        }
+      } catch {
+        // ignore corrupt backup
+      }
+    });
+  }, [initialProfile]);
+
+  // Unlock & preload all real MP3 sound effects on first user interaction (iOS / Telegram WebView / Desktop)
+  useEffect(() => {
+    const unlock = () => {
+      soundEngine.unlock();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true, once: true });
+    window.addEventListener('touchstart', unlock, { passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+  }, []);
+
+  // Soft portrait warning only on narrow mobile phones — auto-hides after 5 seconds!
+  useEffect(() => {
+    const check = () => {
+      setIsPortraitMobile(window.innerWidth < 600 && window.innerHeight > window.innerWidth * 1.15);
+    };
+    check();
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
+
+  useEffect(() => {
+    if (!isPortraitMobile) {
+      setShowRotateHint(false);
+      return;
+    }
+    setShowRotateHint(true);
+    const timer = window.setTimeout(() => setShowRotateHint(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [isPortraitMobile]);
+
+  // Permanent local sync on every save state change
+  useEffect(() => {
+    saveGameSync(save);
+    soundEngine.setMuted(save.muted);
+  }, [save]);
+
+  // Firebase Auth listener + initial cloud hydration
+  useEffect(() => {
+    void testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setOnlineUid(null);
+        cloudReadyRef.current = false;
+        return;
+      }
+      setOnlineUid(user.uid);
+      try {
+        const docData = await ensureAndSyncPlayer(user.uid, saveRef.current);
+        if (docData) {
+          setSave((prev) => {
+            const merged = mergeOnlineDocIntoSave(prev, docData);
+            lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
+            return merged;
+          });
+        }
+        cloudReadyRef.current = true;
+      } catch (err) {
+        showToast(getFriendlyErrorMessage(err, 'Bulut kaydı bağlanamadı.'));
+      }
+    });
+    return () => unsub();
+  }, [showToast]);
+
+  // Debounced cloud save (skips no-op writes and never runs during visitor mode)
+  useEffect(() => {
+    if (!onlineUid || !cloudReadyRef.current || visitingSave) return;
+    const fp = computeSyncFingerprint(save);
+    if (fp === lastSyncedFingerprintRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (visitingRef.current) return;
+      const latest = saveRef.current;
+      const latestFp = computeSyncFingerprint(latest);
+      if (latestFp === lastSyncedFingerprintRef.current) return;
+      lastSyncedFingerprintRef.current = latestFp;
+      void saveOnlinePlayerState(onlineUid, latest).catch((err) => {
+        console.error('Cloud sync error:', err);
+      });
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [onlineUid, save, visitingSave]);
+
+  // Flush unsynced meaningful changes when leaving/backgrounding the app
+  useEffect(() => {
+    if (!onlineUid) return;
+    const flushCloud = () => {
+      if (!cloudReadyRef.current || visitingRef.current) return;
+      const latest = saveRef.current;
+      const latestFp = computeSyncFingerprint(latest);
+      if (latestFp === lastSyncedFingerprintRef.current) return;
+      lastSyncedFingerprintRef.current = latestFp;
+      void saveOnlinePlayerState(onlineUid, latest).catch(() => {});
+    };
+    const onVis = () => {
+      if (document.hidden) flushCloud();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flushCloud);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flushCloud);
+    };
+  }, [onlineUid]);
+
+  const refreshOnlineState = useCallback(async () => {
+    if (!onlineUid) return;
+    const docData = await loadOnlinePlayer(onlineUid);
+    if (!docData) return;
+    setSave((prev) => {
+      const merged = mergeOnlineDocIntoSave(prev, docData);
+      lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
+      return merged;
+    });
+  }, [onlineUid]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    try {
+      await signInWithGooglePopup();
+      showToast('Online hesaba giriş yapıldı!');
+    } catch (err) {
+      showToast(getFriendlyErrorMessage(err, 'Giriş yapılamadı.'));
+    }
+  }, [showToast]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    try {
+      await signOutAccount();
+      setVisitingSave(null);
+      setVisitingMeta(null);
+      showToast('Online hesaptan çıkış yapıldı.');
+    } catch (err) {
+      showToast(getFriendlyErrorMessage(err, 'Çıkış yapılamadı.'));
+    }
+  }, [showToast]);
+
+  const handleVisitPlayer = useCallback(
+    async (targetUid: string) => {
+      try {
+        const docData = await loadOnlinePlayer(targetUid);
+        if (!docData) {
+          showToast('Oyuncu akvaryumu bulunamadı.');
+          return;
+        }
+        const merged = mergeOnlineDocIntoSave(createInitialSaveState(null), docData);
+        const visitorState: GameSaveData = {
+          ...merged,
+          eggs: [],
+          carcasses: [],
+        };
+        const meta: LeaderboardEntry = {
+          uid: targetUid,
+          displayName: String(docData.displayName || 'Kaptan'),
+          telegramId: String(docData.telegramId || ''),
+          telegramUsername: String(docData.telegramUsername || ''),
+          balance: Number(docData.balance || 0),
+          netWorth: Number(docData.netWorth || calculateNetWorth(visitorState)),
+          fishCount: Number(docData.fishCount || visitorState.fish.length),
+          tankLevel: Number(docData.tankLevel || 1),
+          rank: 0,
+        };
+        setMarketOpen(false);
+        setLeaderboardOpen(false);
+        setPlayersOpen(false);
+        setActiveTab('none');
+        setFeedMode(false);
+        setDecorEditMode(false);
+        setSelectedFishUid(null);
+        setVisitingMeta(meta);
+        setVisitingSave(visitorState);
+        setScreenState('playing');
+        soundEngine.playBubble(1.1);
+        showToast(`${meta.displayName} akvaryumunu ziyaret ediyorsun!`);
+      } catch (err) {
+        showToast(getFriendlyErrorMessage(err, 'Akvaryum yüklenemedi.'));
+      }
+    },
+    [showToast]
+  );
+
+  const handleExitVisitor = useCallback(() => {
+    setVisitingSave(null);
+    setVisitingMeta(null);
+    setSelectedFishUid(null);
+    soundEngine.playTap();
+  }, []);
+
+  // Ensure offline hunger & egg timers ALWAYS advance even while tab/app is closed or backgrounded
+  useEffect(() => {
+    const flushTimestamp = () => {
+      saveGameSync({ ...saveRef.current, lastTickAt: Date.now() });
+    };
+    const handleVisibility = () => {
+      if (document.hidden) {
+        flushTimestamp();
+        return;
+      }
+      const now = Date.now();
+      const deltaMs = now - saveRef.current.lastTickAt;
+      if (deltaMs > 5000) {
+        const res = applyRealTimeElapsed(saveRef.current, deltaMs, now);
+        setSave(res.state);
+        if (res.starved.length > 0) {
+          soundEngine.playFishDied();
+          showToast(
+            res.starved.length === 1
+              ? `${getSpeciesById(res.starved[0].speciesId).name} sen yokken açlıktan öldü!`
+              : `${res.starved.length} balık sen yokken açlıktan öldü!`
+          );
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', flushTimestamp);
+    window.addEventListener('beforeunload', flushTimestamp);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', flushTimestamp);
+      window.removeEventListener('beforeunload', flushTimestamp);
+    };
+  }, [showToast]);
+
+  useEffect(() => {
+    document.body.dataset.state = screenState;
+    sceneRef.current?.setScreenState(screenState);
+  }, [screenState]);
+
+  const handleEggClickInWorld = useCallback(
+    (eggUid: string) => {
+      if (visitingRef.current) return;
+      const target = saveRef.current.eggs.find((e) => e.uid === eggUid);
+      if (!target) return;
+      const sp = getSpeciesById(target.speciesId);
+      soundEngine.playEggCollect();
+      setSave((prev) =>
+        trackMissionProgress(
+          {
+            ...prev,
+            eggs: prev.eggs.map((e) => (e.uid === eggUid ? { ...e, collected: true } : e)),
+          },
+          'egg',
+          1
+        )
+      );
+      showToast(`${sp.name} yumurtası toplandı (${formatCoins(target.value)})!`);
+    },
+    [showToast]
+  );
+
+  const handleCarcassClick = useCallback(
+    (carcassUid: string) => {
+      const res = discardCarcass(saveRef.current, carcassUid);
+      if (!res.ok) return;
+      const bonus = 15;
+      setSave(trackMissionProgress({ ...res.state, balance: res.state.balance + bonus }, 'clean', 1));
+      soundEngine.playCoin();
+      showToast(`Ölü balık temizlendi! (+${formatCoins(bonus)})`);
+    },
+    [showToast]
+  );
+
+  const handlePearlClick = useCallback(() => {
+    const reward = getTreasurePearlValue(saveRef.current);
+    setSave((prev) =>
+      trackMissionProgress(
+        {
+          ...prev,
+          balance: prev.balance + reward,
+          totalPearlsCollected: (prev.totalPearlsCollected ?? 0) + 1,
+        },
+        'pearl',
+        1
+      )
+    );
+    soundEngine.playCoin();
+    showToast(`Altın inci! +${formatCoins(reward)}`);
+  }, [showToast]);
+
+  const handleFishClickInWorld = useCallback((fishUid: string) => {
+    soundEngine.playBubble(1.2);
+    setSelectedFishUid((prev) => (prev === fishUid ? null : fishUid));
+  }, []);
+
+  const handleWaterTapFeed = useCallback((): string | null => {
+    if (visitingRef.current) return null;
+    // Only drop food when the user explicitly turns ON the Yem Kabı (feed bowl) toggle!
+    if (!feedModeRef.current) return null;
+    const current = saveRef.current;
+    const res = consumeFoodUnit(current, current.selectedFoodId);
+    if (!res.ok) {
+      showToast(res.error);
+      return null;
+    }
+    setSave(trackMissionProgress(res.state, 'feed', 1));
+    soundEngine.playFeedPlop();
+    return res.food.id;
+  }, [showToast]);
+
+  const handleFishFedWithFood = useCallback((fishUid: string, foodId: string) => {
+    setSave((prev) => feedFishWithFood(prev, fishUid, foodId));
+  }, []);
+
+  const handleSharkAttack = useCallback(
+    (sharkUid: string, targetUid: string) => {
+      if (visitingRef.current) return;
+      soundEngine.playBite();
+      const shark = saveRef.current.fish.find((f) => f.uid === sharkUid);
+      const tgt = saveRef.current.fish.find((f) => f.uid === targetUid);
+      if (!shark || !tgt) return;
+
+      const res = applySharkAttack(saveRef.current, sharkUid, targetUid);
+      setSave(res.state);
+
+      if (res.killed) {
+        soundEngine.playFishDied();
+        setSelectedFishUid((prev) => (prev === tgt.uid ? null : prev));
+        showToast(
+          `${getSpeciesById(shark.speciesId).name}, ${getSpeciesById(tgt.speciesId).name} balığını yedi! Kalanı çöpe at.`
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const handleFishFight = useCallback(
+    (attackerUid: string, victimUid: string) => {
+      if (visitingRef.current) return;
+      const res = applyFishFightDamage(saveRef.current, attackerUid, victimUid);
+      setSave(res.state);
+      if (res.killed) {
+        soundEngine.playFishDied();
+        setSelectedFishUid((prev) => (prev === victimUid ? null : prev));
+        showToast(`${getSpeciesById(res.killed.speciesId).name} kavgada ağır yaralanıp öldü!`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleDecorSelectInWorld = useCallback((decorId: string | null) => {
+    setSelectedDecorId(decorId);
+  }, []);
+
+  const handleDecorMoveInWorld = useCallback((decorId: string, x: number, z: number, rotY: number) => {
+    setSave((prev) => ({
+      ...prev,
+      decorTransforms: {
+        ...(prev.decorTransforms ?? {}),
+        [decorId]: { x, z, rotY },
+      },
+    }));
+  }, []);
+
+  const handleToggleDecorEditMode = useCallback((next?: boolean, decorId?: string) => {
+    soundEngine.playTap();
+    setDecorEditMode((prev) => {
+      const enabled = next ?? !prev;
+      if (enabled) {
+        setActiveTab('none');
+        setFeedMode(false);
+        setSelectedFishUid(null);
+        setSelectedDecorId(decorId ?? saveRef.current.activeDecorIds[0] ?? null);
+      } else {
+        setSelectedDecorId(null);
+      }
+      return enabled;
+    });
+  }, []);
+
+  const handleNudgeDecor = useCallback((decorId: string, dx: number, dz: number, dRotY = 0) => {
+    soundEngine.playTap();
+    setSave((prev) => {
+      const def = getDecorById(decorId);
+      const tier = getTankTier(prev.tankLevel);
+      const cur = prev.decorTransforms?.[decorId] ?? { x: def.defaultX, z: def.defaultZ, rotY: 0 };
+      const limitX = Math.max(4, tier.worldHalfWidth - 2.2);
+      const nextX = Math.max(-limitX, Math.min(limitX, Number((cur.x + dx).toFixed(2))));
+      const nextZ = Math.max(-4.6, Math.min(3.0, Number((cur.z + dz).toFixed(2))));
+      const nextRotY = cur.rotY + dRotY;
+      return {
+        ...prev,
+        decorTransforms: {
+          ...(prev.decorTransforms ?? {}),
+          [decorId]: { x: nextX, z: nextZ, rotY: nextRotY },
+        },
+      };
+    });
+  }, []);
+
+  const handleResetDecorTransform = useCallback((decorId: string) => {
+    soundEngine.playTap();
+    setSave((prev) => {
+      const next = { ...(prev.decorTransforms ?? {}) };
+      delete next[decorId];
+      return { ...prev, decorTransforms: next };
+    });
+  }, []);
+
+  // Mount flat-2D-camera 3D aquarium once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+    const ctrl = createAquarium3D(
+      container,
+      {
+        onFishClick: handleFishClickInWorld,
+        onEggClick: handleEggClickInWorld,
+        onCarcassClick: handleCarcassClick,
+        onWaterTapFeed: handleWaterTapFeed,
+        onFishFedWithFood: handleFishFedWithFood,
+        onSharkAttack: handleSharkAttack,
+        onFishFight: handleFishFight,
+        onDecorSelect: handleDecorSelectInWorld,
+        onDecorMove: handleDecorMoveInWorld,
+        onPearlClick: handlePearlClick,
+      },
+      saveRef.current.fish,
+      saveRef.current.eggs,
+      saveRef.current.carcasses,
+      saveRef.current.activeDecorIds,
+      saveRef.current.decorTransforms,
+      screenRef.current
+    );
+    sceneRef.current = ctrl;
+    return () => {
+      ctrl.dispose();
+      sceneRef.current = null;
+    };
+  }, [
+    handleEggClickInWorld,
+    handleCarcassClick,
+    handlePearlClick,
+    handleFishClickInWorld,
+    handleWaterTapFeed,
+    handleFishFedWithFood,
+    handleSharkAttack,
+    handleFishFight,
+    handleDecorSelectInWorld,
+    handleDecorMoveInWorld,
+  ]);
+
+  const activeSceneSave = visitingSave ?? save;
+
+  useEffect(() => {
+    sceneRef.current?.syncFish(activeSceneSave.fish);
+  }, [activeSceneSave.fish]);
+
+  useEffect(() => {
+    sceneRef.current?.syncEggs(activeSceneSave.eggs);
+  }, [activeSceneSave.eggs]);
+
+  useEffect(() => {
+    sceneRef.current?.syncCarcasses(activeSceneSave.carcasses);
+  }, [activeSceneSave.carcasses]);
+
+  useEffect(() => {
+    sceneRef.current?.syncDecorations(activeSceneSave.activeDecorIds, activeSceneSave.decorTransforms);
+  }, [activeSceneSave.activeDecorIds, activeSceneSave.decorTransforms]);
+
+  useEffect(() => {
+    sceneRef.current?.setDecorEditMode(visitingSave ? false : decorEditMode, visitingSave ? null : selectedDecorId);
+  }, [visitingSave, decorEditMode, selectedDecorId]);
+
+  useEffect(() => {
+    sceneRef.current?.setFeedMode(visitingSave ? false : feedMode);
+  }, [visitingSave, feedMode]);
+
+  useEffect(() => {
+    sceneRef.current?.setSelectedFish(visitingSave ? null : selectedFishUid);
+  }, [visitingSave, selectedFishUid]);
+
+  useEffect(() => {
+    sceneRef.current?.setLightMode(lightMode);
+  }, [lightMode]);
+
+  useEffect(() => {
+    const tier = getTankTier(activeSceneSave.tankLevel);
+    sceneRef.current?.setTankBounds(tier.worldHalfWidth, tier.maxY);
+  }, [activeSceneSave.tankLevel]);
+
+  useEffect(() => {
+    const theme = getTankThemeById(activeSceneSave.activeThemeId);
+    sceneRef.current?.setThemeColors(theme.sceneBg, theme.wallBg);
+  }, [activeSceneSave.activeThemeId]);
+
+  // Pause 3D WebGL loop while fullscreen modals are open so phones stay silky smooth!
+  useEffect(() => {
+    sceneRef.current?.setSuspended(
+      Boolean(activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen)
+    );
+  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen]);
+
+  useEffect(() => {
+    sceneRef.current?.setQualityMode(save.qualityMode ?? 'auto');
+  }, [save.qualityMode]);
+
+  // Real-time Wall-Clock Hunger Tick (every 10 seconds based on exact Date.now() delta!)
+  useEffect(() => {
+    if (screenState !== 'playing' || visitingSave) return;
+    const timer = window.setInterval(() => {
+      const current = saveRef.current;
+      const now = Date.now();
+      const deltaMs = now - current.lastTickAt;
+      if (deltaMs < 1000) return;
+      const res = applyRealTimeElapsed(current, deltaMs, now);
+      setSave(res.state);
+      if (res.starved.length > 0) {
+        soundEngine.playFishDied();
+        setSelectedFishUid((prev) => (res.starved.some((d) => d.uid === prev) ? null : prev));
+        showToast(
+          res.starved.length === 1
+            ? `${getSpeciesById(res.starved[0].speciesId).name} açlıktan öldü! Tıklayıp çöpe at.`
+            : `${res.starved.length} balık açlıktan öldü! Tıklayıp çöpe at.`
+        );
+      }
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [screenState, showToast]);
+
+  // Live passive income clock (updates HUD every 4s so player sees earnings grow smoothly)
+  useEffect(() => {
+    if (screenState !== 'playing') return;
+    const tId = window.setInterval(() => setIncomeClock(Date.now()), 4000);
+    return () => clearInterval(tId);
+  }, [screenState]);
+
+  const pendingIncome = useMemo(
+    () => getPendingPassiveIncome(save, incomeClock),
+    [save, incomeClock]
+  );
+
+  const claimableRewardsCount = useMemo(
+    () => getClaimableRewardsCount(save, incomeClock),
+    [save, incomeClock]
+  );
+
+  const handleClaimDailyReward = useCallback(() => {
+    const res = claimDailyReward(saveRef.current);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playCoin();
+    showToast(`${res.streak}. Gün ödülü: +${formatCoins(res.tier.cash)}${res.tier.freeSpins ? ` +${res.tier.freeSpins} SPIN` : ''}!`);
+  }, [showToast]);
+
+  const handleClaimMission = useCallback(
+    (missionId: string) => {
+      const res = claimDailyMission(saveRef.current, missionId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playCoin();
+      showToast(`Görev ödülü: +${formatCoins(res.rewardCash)}!`);
+    },
+    [showToast]
+  );
+
+  const handleLogin = useCallback(
+    (name: string) => {
+      requestLandscapeLock();
+      const prof = createLocalProfile(name);
+      saveProfilePermanent(prof);
+      setSave((prev) => ({ ...prev, profile: prof, lastTickAt: Date.now() }));
+      setScreenState('playing');
+      soundEngine.playBubble(1.1);
+      showToast(`Hoş geldin, ${prof.name}! Akvaryumun kalıcı kaydedildi.`);
+    },
+    [showToast]
+  );
+
+  const startGame = useCallback(() => {
+    requestLandscapeLock();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setScreenState('playing');
+    soundEngine.playBubble(1.1);
+  }, []);
+
+  const handleBuyFood = (foodId: string) => {
+    const res = buyFoodPack(saveRef.current, foodId);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playCoin();
+    showToast(`${res.food.name} x${res.food.packQty} alındı!`);
+  };
+
+  const handleBuyFish = (speciesId: string) => {
+    const res = buyFish(saveRef.current, speciesId);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playBubble(1.3);
+    const spName = getSpeciesById(speciesId).name;
+    if (res.placement === 'swapped' && res.swappedOut) {
+      const oldName = getSpeciesById(res.swappedOut.speciesId).name;
+      showToast(`${spName} akvaryuma eklendi! ${oldName} depoya taşındı.`);
+    } else if (res.placement === 'storage') {
+      showToast(`Akvaryum dolu: ${spName} otomatik depoya düştü!`);
+    } else {
+      showToast(`${spName} akvaryuma eklendi!`);
+    }
+  };
+
+  const handleSellFish = (fishUid: string) => {
+    const res = sellFish(saveRef.current, fishUid);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    if (selectedFishUid === fishUid) setSelectedFishUid(null);
+    soundEngine.playCoin();
+    showToast(`${res.species.name} satıldı: +${formatCoins(res.earned)}`);
+  };
+
+  const handleBuyDecor = (decorId: string) => {
+    const res = buyDecor(saveRef.current, decorId);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playCoin();
+    showToast('Eşya akvaryuma yerleştirildi!');
+  };
+
+  const handleSellDecor = (decorId: string) => {
+    const decor = getDecorById(decorId);
+    const res = sellDecor(saveRef.current, decorId);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    if (selectedDecorId === decorId) setSelectedDecorId(null);
+    soundEngine.playCoin();
+    showToast(`${decor.name} satıldı: +${formatCoins(res.earned)}`);
+  };
+
+  const handleClaimIncome = useCallback(() => {
+    const now = Date.now();
+    const res = claimPassiveIncome(saveRef.current, now);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    setIncomeClock(now);
+    soundEngine.playCoin();
+    showToast(`Akvaryum geliri toplandı: +${formatCoins(res.earned)}`);
+  }, [showToast]);
+
+  const handleOpenCase = (caseId: string) => {
+    const caseDef = getCaseById(caseId);
+    if (saveRef.current.balance < caseDef.price) {
+      showToast('Kasa açmak için yeterli bakiye yok.');
+      return;
+    }
+    const result = createCaseOpening(caseId);
+    lastCaseFishUidRef.current = null;
+    soundEngine.playClick();
+    setSave((prev) =>
+      trackMissionProgress(
+        {
+          ...prev,
+          balance: prev.balance - caseDef.price,
+          totalCasesOpened: prev.totalCasesOpened + 1,
+        },
+        'case',
+        1
+      )
+    );
+    setActiveCase(result);
+  };
+
+  const handleClaimFood = (foodId: string, qty: number) => {
+    const f = getFoodById(foodId);
+    setSave((prev) => ({
+      ...prev,
+      foodInventory: { ...prev.foodInventory, [f.id]: (prev.foodInventory[f.id] ?? 0) + qty },
+      selectedFoodId: f.id,
+    }));
+    soundEngine.playHatch();
+    showToast(`${f.name} x${qty} yem deposuna eklendi!`);
+  };
+
+  const handleAddCaseFishWinner = (speciesId: string) => {
+    const sp = getSpeciesById(speciesId);
+    const res = addCaseFishWithAutoStorage(saveRef.current, speciesId);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    lastCaseFishUidRef.current = res.fish.uid;
+    setSave(res.state);
+    soundEngine.playHatch();
+    if (res.placement === 'swapped' && res.swappedOut) {
+      const oldName = getSpeciesById(res.swappedOut.speciesId).name;
+      showToast(`${sp.name} akvaryuma yerleşti! ${oldName} depoya taşındı.`);
+    } else if (res.placement === 'storage') {
+      showToast(`Akvaryum dolu: ${sp.name} otomatik depoya eklendi!`);
+    } else {
+      showToast(`Kasadan çıkan ${sp.name} akvaryuma eklendi!`);
+    }
+  };
+
+  const handleQuickSellLastFish = (speciesId: string) => {
+    const fishUid = lastCaseFishUidRef.current;
+    if (!fishUid) {
+      showToast('Satılacak balık bulunamadı.');
+      return;
+    }
+    const inTank = saveRef.current.fish.find((f) => f.uid === fishUid);
+    const inStorage = !inTank ? (saveRef.current.storedFish ?? []).find((f) => f.uid === fishUid) : undefined;
+    const target = inTank ?? inStorage;
+    if (!target) {
+      showToast('Bu balık zaten taşındı veya satıldı.');
+      return;
+    }
+    if (isMarketOnlyFish(target)) {
+      showToast('Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!');
+      return;
+    }
+    const res = inTank ? sellFish(saveRef.current, fishUid) : sellStoredFish(saveRef.current, fishUid);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    lastCaseFishUidRef.current = null;
+    setSave(res.state);
+    soundEngine.playCoin();
+    const sp = getSpeciesById(speciesId);
+    showToast(`${sp.name} satıldı: +${formatCoins(res.earned)}`);
+  };
+
+  const handleSellEgg = (eggUid: string) => {
+    const res = sellEgg(saveRef.current, eggUid);
+    if (!res.ok) return;
+    setSave(trackMissionProgress(res.state, 'egg', 1));
+    soundEngine.playCoin();
+    showToast(`${res.species.name} yumurtası satıldı: +${formatCoins(res.earned)}`);
+  };
+
+  const handleSellAllEggs = () => {
+    const res = sellAllEggs(saveRef.current);
+    if (res.count === 0) return;
+    setSave(trackMissionProgress(res.state, 'egg', res.count));
+    soundEngine.playCoin();
+    showToast(`${res.count} yumurta satıldı: +${formatCoins(res.earned)}`);
+  };
+
+  const handleHatchEgg = (eggUid: string) => {
+    const res = hatchEgg(saveRef.current, eggUid);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playHatch();
+    const spName = getSpeciesById(res.fish.speciesId).name;
+    if (res.placement === 'swapped' && res.swappedOut) {
+      const oldName = getSpeciesById(res.swappedOut.speciesId).name;
+      showToast(`${spName} yumurtadan çıktı! ${oldName} depoya taşındı.`);
+    } else if (res.placement === 'storage') {
+      showToast(`Akvaryum dolu: ${spName} depoya gönderildi!`);
+    } else {
+      showToast(`${spName} yumurtadan çıktı!`);
+    }
+  };
+
+  const handleSetLang = useCallback((nextLang: LangCode) => {
+    soundEngine.playTap();
+    setSave((prev) => ({ ...prev, language: nextLang }));
+  }, []);
+
+  const handleRescueStarterFish = useCallback(() => {
+    const res = claimFreeStarterPack(saveRef.current);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playHatch();
+    showToast('+5 ücretsiz sade balık akvaryuma eklendi!');
+  }, [showToast]);
+
+  const handleUpgradeTank = useCallback(() => {
+    const res = upgradeTank(saveRef.current);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playCaseReveal('rare');
+    showToast(`${getTankTier(res.newLevel).name[lang]} · ${res.maxFish} ${t.fish}!`);
+  }, [lang, showToast, t.fish]);
+
+  const handleUpgradeStorage = useCallback(() => {
+    const res = upgradeStorage(saveRef.current);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setSave(res.state);
+    soundEngine.playCaseReveal('rare');
+    showToast(`${getStorageTier(res.newLevel).name[lang]} · ${res.capacity} slot!`);
+  }, [lang, showToast]);
+
+  const handleMoveToStorage = useCallback(
+    (fishUid: string) => {
+      const res = moveFishToStorage(saveRef.current, fishUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      if (selectedFishUid === fishUid) setSelectedFishUid(null);
+      soundEngine.playBubble(0.95);
+      showToast(`${res.species.name} depoya taşındı.`);
+    },
+    [selectedFishUid, showToast]
+  );
+
+  const handleMoveFromStorage = useCallback(
+    (fishUid: string) => {
+      const res = moveFishFromStorageToTank(saveRef.current, fishUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playBubble(1.2);
+      if (res.swappedOut) {
+        showToast(`${res.species.name} akvaryuma alındı! ${getSpeciesById(res.swappedOut.speciesId).name} depoya düştü.`);
+      } else {
+        showToast(`${res.species.name} akvaryuma alındı!`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleSellStoredFish = useCallback(
+    (fishUid: string) => {
+      const res = sellStoredFish(saveRef.current, fishUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playCoin();
+      showToast(`${res.species.name} satıldı: +${formatCoins(res.earned)}`);
+    },
+    [showToast]
+  );
+
+  const handleBuyUpgrade = useCallback(
+    (id: UpgradeTrackId) => {
+      const res = buyUpgrade(saveRef.current, id);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playCaseReveal('epic');
+      showToast(`Yükseltme Lv.${res.newLevel} aktif!`);
+    },
+    [showToast]
+  );
+
+  const handleSelectTheme = useCallback(
+    (themeId: string) => {
+      const res = buyOrEquipTheme(saveRef.current, themeId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      const theme = getTankThemeById(themeId);
+      if (res.purchased) {
+        soundEngine.playCoin();
+        showToast(`${theme.name[lang]} satın alındı ve uygulandı!`);
+      } else {
+        soundEngine.playTap();
+        showToast(`${theme.name[lang]} uygulandı!`);
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleWheelRevealWin = useCallback((ticket: WheelSpinTicket) => {
+    setSave((prev) => {
+      if (prev.pendingWheelWin && prev.pendingWheelWin.ticketId === ticket.ticketId) {
+        return {
+          ...prev,
+          balance: prev.balance + prev.pendingWheelWin.winAmount,
+          pendingWheelWin: null,
+        };
+      }
+      // If pendingWheelWin was already cleared, do NOT double-pay!
+      return prev;
+    });
+  }, []);
+
+  const handleWheelRequestSpin = useCallback(
+    (bet: number): WheelSpinTicket | null => {
+      const now = Date.now();
+      const res = spinMoneyWheel(saveRef.current, bet, Math.random, now);
+      if (!res.ok) {
+        showToast(res.error);
+        return null;
+      }
+      const ticketId = `wh_${now}_${Math.floor(Math.random() * 1_000_000)}`;
+      const pending =
+        res.winAmount > 0
+          ? {
+              ticketId,
+              winAmount: res.winAmount,
+              bet: res.effectiveBet,
+              multiplier: res.multiplier,
+            }
+          : null;
+      // Deduct bet immediately and store 12h/10-spin window + crash-safe pendingWheelWin!
+      setSave((prev) =>
+        trackMissionProgress(
+          {
+            ...prev,
+            balance: Math.max(0, prev.balance - res.effectiveBet),
+            lastWheelMultiplier: res.multiplier,
+            lastWheelSpinAt: res.state.lastWheelSpinAt,
+            wheelWindowStartAt: res.state.wheelWindowStartAt,
+            wheelSpinsUsedInWindow: res.state.wheelSpinsUsedInWindow,
+            wheelFreeSpins: 0,
+            wheelFreeSpinBet: 0,
+            pendingWheelWin: pending,
+            totalWheelSpins: (prev.totalWheelSpins ?? 0) + 1,
+          },
+          'wheel',
+          1
+        )
+      );
+      const ticket: WheelSpinTicket = {
+        ticketId,
+        segmentIndex: res.segmentIndex,
+        multiplier: res.multiplier,
+        winAmount: res.winAmount,
+        bet: res.effectiveBet,
+        bonusSpins: res.bonusSpins,
+        usedFreeSpin: res.usedFreeSpin,
+      };
+      // Absolute failsafe: even if modal unmounts/hangs, credit payout after 4.4s!
+      if (pending) {
+        window.setTimeout(() => {
+          handleWheelRevealWin(ticket);
+        }, 4400);
+      }
+      return ticket;
+    },
+    [showToast, handleWheelRevealWin]
+  );
+
+  const handleCycleLightMode = useCallback(() => {
+    setLightMode((prev) => {
+      const next: AquariumLightMode = prev === 'day' ? 'reef' : prev === 'reef' ? 'night' : 'day';
+      showToast(
+        next === 'day'
+          ? 'Akvaryum Işığı: Günışığı'
+          : next === 'reef'
+          ? 'Akvaryum Işığı: Resif Mavisi LED'
+          : 'Akvaryum Işığı: Gece LED'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const selectedFish = useMemo(
+    () => save.fish.find((f) => f.uid === selectedFishUid) ?? null,
+    [save.fish, selectedFishUid]
+  );
+
+  const tankPortfolioValue = useMemo(
+    () => save.fish.reduce((sum, f) => sum + getFishSellValue(f), 0),
+    [save.fish]
+  );
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#062133]">
+      <div
+        ref={mountRef}
+        data-testid="aquarium-canvas-mount"
+        className="fixed inset-0 w-full h-full"
+      />
+
+      {showLoading && <LoadingScreen durationMs={3000} onDone={() => setShowLoading(false)} />}
+
+      {!showLoading && showRotateHint && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full text-[11px] font-bold text-[#fde047] border border-[#f5b727]/50 flex items-center gap-1.5 pointer-events-none whitespace-nowrap"
+          style={{
+            top: 'max(10px, calc(env(safe-area-inset-top) + 4px))',
+            backgroundColor: 'rgba(6, 26, 40, 0.94)',
+            boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
+          }}
+        >
+          <RotateCw className="w-3.5 h-3.5" />
+          {t.rotateHint}
+        </div>
+      )}
+
+      {(screenState === 'login' || screenState === 'title') && (
+        <TitleScreen
+          profile={save.profile}
+          needsLogin={screenState === 'login'}
+          lang={lang}
+          onSetLang={handleSetLang}
+          onLogin={handleLogin}
+          onStart={startGame}
+        />
+      )}
+
+      {screenState === 'playing' && visitingSave && visitingMeta && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-4 py-2.5 rounded-2xl border border-sky-300/45 max-w-[96vw]"
+          style={{
+            top: 'max(12px, calc(env(safe-area-inset-top) + 8px))',
+            backgroundColor: 'rgba(5, 22, 36, 0.96)',
+            boxShadow: '0 14px 32px rgba(0,0,0,0.55)',
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Eye className="w-4 h-4 text-sky-300 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-display font-bold text-xs sm:text-sm text-white truncate">
+                {visitingMeta.displayName} {visitingMeta.telegramUsername ? `(@${visitingMeta.telegramUsername})` : ''}
+              </div>
+              <div className="text-[11px] text-sky-200/80 font-mono-num truncate">
+                Ziyaret Modu · {visitingMeta.fishCount} balık · {formatCoins(visitingMeta.netWorth)}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPlayersGiftTarget(visitingMeta);
+                setPlayersModalTab('search');
+                setPlayersOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              Para
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPlayersGiftTarget(visitingMeta);
+                setPlayersModalTab('search');
+                setPlayersOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#041824] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Gift className="w-3.5 h-3.5" />
+              Hediye
+            </button>
+            <button
+              type="button"
+              onClick={handleExitVisitor}
+              className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              Akvaryumuma Dön
+            </button>
+          </div>
+        </div>
+      )}
+
+      {screenState === 'playing' && !visitingSave && (
+        <HudAndDock
+          save={save}
+          lang={lang}
+          activeTab={activeTab}
+          dockHidden={dockHidden}
+          feedMode={feedMode}
+          lightMode={lightMode}
+          selectedFish={selectedFish}
+          pendingIncome={pendingIncome}
+          claimableRewardsCount={claimableRewardsCount}
+          onClaimIncome={handleClaimIncome}
+          onOpenRewards={() => setRewardsOpen(true)}
+          onSelectTab={(tab) => {
+            if (tab !== 'none') {
+              setDecorEditMode(false);
+              setFeedMode(false);
+            }
+            setActiveTab(tab);
+          }}
+          onToggleFeedMode={() => {
+            setFeedMode((prev) => {
+              const next = !prev;
+              if (next) {
+                setActiveTab('none');
+                setDecorEditMode(false);
+              }
+              return next;
+            });
+          }}
+          onCycleLightMode={handleCycleLightMode}
+          onOpenWheel={() => setWheelOpen(true)}
+          onRescueStarterFish={handleRescueStarterFish}
+          onUpgradeTank={handleUpgradeTank}
+          onUpgradeStorage={handleUpgradeStorage}
+          onBuyUpgrade={handleBuyUpgrade}
+          onSelectTheme={handleSelectTheme}
+          onMoveToStorage={handleMoveToStorage}
+          onMoveFromStorage={handleMoveFromStorage}
+          onSellStoredFish={handleSellStoredFish}
+          onToggleDockHidden={() => setDockHidden((p) => !p)}
+          onToggleMute={() => setSave((p) => ({ ...p, muted: !p.muted }))}
+          onPause={() => setScreenState('paused')}
+          onZoomIn={() => sceneRef.current?.zoomIn()}
+          onZoomOut={() => sceneRef.current?.zoomOut()}
+          onResetZoom={() => sceneRef.current?.resetCamera()}
+          onSelectFood={(id) => {
+            soundEngine.playTap();
+            setSave((p) => ({ ...p, selectedFoodId: id }));
+            showToast(`${getFoodById(id).name} ✓`);
+          }}
+          onBuyFood={handleBuyFood}
+          onBuyFish={handleBuyFish}
+          onSellFish={handleSellFish}
+          onBuyDecor={handleBuyDecor}
+          onSellDecor={handleSellDecor}
+          onToggleDecor={(id) => setSave((p) => toggleDecor(p, id))}
+          onMoveDecor={(decorId) => handleToggleDecorEditMode(true, decorId)}
+          onOpenCase={handleOpenCase}
+          onSellEgg={handleSellEgg}
+          onSellAllEggs={handleSellAllEggs}
+          onHatchEgg={handleHatchEgg}
+          onDiscardCarcass={handleCarcassClick}
+          onCloseSelectedFish={() => setSelectedFishUid(null)}
+          onOpenMarket={() => setMarketOpen(true)}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenPlayers={() => {
+            setPlayersGiftTarget(null);
+            setPlayersModalTab('search');
+            setPlayersOpen(true);
+          }}
+        />
+      )}
+
+      {screenState === 'playing' && !visitingSave && decorEditMode && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 px-3 py-2.5 rounded-2xl border border-[#38bdf8]/55 max-w-[96vw]"
+          style={{
+            bottom: 'max(92px, calc(env(safe-area-inset-bottom) + 84px))',
+            backgroundColor: 'rgba(5, 22, 36, 0.96)',
+            boxShadow: '0 14px 36px rgba(0,0,0,0.6)',
+          }}
+        >
+          <div className="flex items-center justify-between gap-3 w-full text-xs">
+            <span className="font-display font-bold text-[#7dd3fc] truncate max-w-[180px]">
+              {selectedDecorId ? getDecorById(selectedDecorId).name : 'Sürüklemek için eşyaya dokun'}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleToggleDecorEditMode(false)}
+              className="px-3 py-1 rounded-xl text-[11px] font-extrabold bg-[#4ade80] text-[#041824] inline-flex items-center gap-1 cursor-pointer shrink-0 active:scale-[0.95]"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Tamam
+            </button>
+          </div>
+          {selectedDecorId && (
+            <div className="flex items-center gap-1.5 flex-wrap justify-center">
+              <button
+                type="button"
+                aria-label="Sola taşı"
+                onClick={() => handleNudgeDecor(selectedDecorId, -1.2, 0)}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-[0.94]"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="İleri taşı"
+                onClick={() => handleNudgeDecor(selectedDecorId, 0, -0.8)}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-[0.94]"
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Geri taşı"
+                onClick={() => handleNudgeDecor(selectedDecorId, 0, 0.8)}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-[0.94]"
+              >
+                <ArrowDown className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Sağa taşı"
+                onClick={() => handleNudgeDecor(selectedDecorId, 1.2, 0)}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-[0.94]"
+              >
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Döndür"
+                onClick={() => handleNudgeDecor(selectedDecorId, 0, 0, Math.PI / 4)}
+                className="h-9 px-2.5 rounded-xl bg-[#0ea5e9]/25 hover:bg-[#0ea5e9]/40 border border-[#38bdf8]/40 text-[#7dd3fc] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer active:scale-[0.94]"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                Döndür
+              </button>
+              <button
+                type="button"
+                aria-label="Sıfırla"
+                onClick={() => handleResetDecorTransform(selectedDecorId)}
+                className="h-9 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-sky-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer active:scale-[0.94]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Sıfırla
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {wheelOpen && (
+        <MoneyWheelModal
+          balance={save.balance}
+          lang={lang}
+          spinStatus={getWheelSpinStatus(save)}
+          onRequestSpin={handleWheelRequestSpin}
+          onRevealWin={handleWheelRevealWin}
+          onClose={() => setWheelOpen(false)}
+        />
+      )}
+
+      {activeCase && (
+        <CaseOpeningModal
+          opening={activeCase}
+          balance={save.balance}
+          lang={lang}
+          onAddFishToTank={handleAddCaseFishWinner}
+          onQuickSellLastFish={handleQuickSellLastFish}
+          onClaimFood={handleClaimFood}
+          onOpenMarket={() => {
+            setActiveCase(null);
+            setMarketOpen(true);
+          }}
+          onOpenAnother={handleOpenCase}
+          onClose={() => setActiveCase(null)}
+        />
+      )}
+
+      {rewardsOpen && (
+        <RewardsModal
+          save={save}
+          lang={lang}
+          onClaimDaily={handleClaimDailyReward}
+          onClaimMission={handleClaimMission}
+          onClose={() => setRewardsOpen(false)}
+        />
+      )}
+
+      {marketOpen && (
+        <MarketplaceModal
+          uid={onlineUid}
+          save={save}
+          onRequireSignIn={() => void handleGoogleSignIn()}
+          onRefreshOnlineState={refreshOnlineState}
+          onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
+          onToast={showToast}
+          onClose={() => setMarketOpen(false)}
+        />
+      )}
+
+      {leaderboardOpen && (
+        <LeaderboardModal
+          uid={onlineUid}
+          save={save}
+          onRequireSignIn={() => void handleGoogleSignIn()}
+          onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
+          onClose={() => setLeaderboardOpen(false)}
+        />
+      )}
+
+      {playersOpen && (
+        <PlayersModal
+          uid={onlineUid}
+          save={save}
+          initialTargetPlayer={playersGiftTarget}
+          initialTab={playersModalTab}
+          onRequireSignIn={() => void handleGoogleSignIn()}
+          onSignOut={() => void handleGoogleSignOut()}
+          onRefreshOnlineState={refreshOnlineState}
+          onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
+          onToast={showToast}
+          onClose={() => setPlayersOpen(false)}
+        />
+      )}
+
+      {screenState === 'paused' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center px-4 overflow-y-auto"
+          style={{
+            backgroundColor: 'rgba(2, 12, 22, 0.84)',
+            paddingTop: 'max(20px, calc(env(safe-area-inset-top) + 12px))',
+            paddingBottom: 'max(28px, calc(env(safe-area-inset-bottom) + 18px))',
+          }}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl overflow-hidden border border-sky-200/26 text-center"
+            style={{
+              background: 'linear-gradient(180deg, rgba(10, 38, 60, 0.98) 0%, rgba(4, 18, 30, 0.99) 100%)',
+              boxShadow: '0 26px 70px rgba(0,0,0,0.7), inset 0 1px 0 rgba(186,230,253,0.2)',
+            }}
+          >
+            <div
+              className="px-6 pt-6 pb-4 border-b border-sky-200/12"
+              style={{ background: 'linear-gradient(90deg, rgba(56,189,248,0.12) 0%, rgba(245,183,39,0.1) 100%)' }}
+            >
+              <h2 className="font-display font-extrabold text-2xl text-white tracking-tight">{t.menuTitle}</h2>
+              {save.profile && (
+                <p className="text-xs font-medium text-sky-200/80 mt-1">
+                  {save.profile.name} · {t.permanentActive}
+                </p>
+              )}
+            </div>
+
+            <div className="p-5 space-y-3.5">
+              {/* Language Selector */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl p-2 bg-white/5 border border-sky-200/12">
+                <span className="text-xs font-semibold text-sky-200/80 pl-2">{t.languageLabel}</span>
+                <div className="flex items-center gap-1">
+                  {(['tr', 'az', 'en'] as LangCode[]).map((code) => {
+                    const active = lang === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => handleSetLang(code)}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all active:scale-[0.95]"
+                        style={{
+                          background: active ? 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)' : 'rgba(255,255,255,0.06)',
+                          color: active ? '#041824' : '#e2f4ff',
+                        }}
+                      >
+                        {code.toUpperCase()}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Graphics Quality Selector (Mobile Lag Relief!) */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl p-2 bg-white/5 border border-sky-200/12">
+                <span className="text-xs font-semibold text-sky-200/80 pl-2">Grafik</span>
+                <div className="flex items-center gap-1">
+                  {([
+                    { id: 'low', label: 'Akıcı' },
+                    { id: 'auto', label: 'Oto' },
+                    { id: 'high', label: 'Yüksek' },
+                  ] as const).map((opt) => {
+                    const active = (save.qualityMode ?? 'auto') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playTap();
+                          setSave((prev) => ({ ...prev, qualityMode: opt.id }));
+                        }}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all active:scale-[0.95]"
+                        style={{
+                          background: active ? 'linear-gradient(180deg, #7dd3fc 0%, #0284c7 100%)' : 'rgba(255,255,255,0.06)',
+                          color: active ? '#041824' : '#e2f4ff',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="rounded-2xl px-4 py-3 border border-emerald-400/35 flex items-center justify-between text-xs sm:text-sm"
+                style={{ background: 'linear-gradient(90deg, rgba(6,78,59,0.5) 0%, rgba(16,185,129,0.16) 100%)' }}
+              >
+                <span className="font-semibold text-emerald-100/90">Akvaryum Değeri</span>
+                <span className="font-mono-num font-extrabold text-emerald-300">{formatCoins(tankPortfolioValue)}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="rounded-2xl p-2.5 bg-white/6 border border-white/10">
+                  <div className="text-[11px] text-sky-200/75">{t.soldStat}</div>
+                  <div className="font-mono-num font-extrabold text-lg text-white mt-0.5">{save.totalFishSold}</div>
+                </div>
+                <div className="rounded-2xl p-2.5 bg-[#f5b727]/10 border border-[#f5b727]/25">
+                  <div className="text-[11px] text-amber-200/85">{t.casesStat}</div>
+                  <div className="font-mono-num font-extrabold text-lg text-[#fde047] mt-0.5">{save.totalCasesOpened}</div>
+                </div>
+                <div className="rounded-2xl p-2.5 bg-emerald-500/10 border border-emerald-400/25">
+                  <div className="text-[11px] text-emerald-200/85">{t.cleanedStat}</div>
+                  <div className="font-mono-num font-extrabold text-lg text-[#4ade80] mt-0.5">{save.totalCarcassesCleaned}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setScreenState('playing');
+                  }}
+                  className="w-full min-h-[48px] py-3 rounded-2xl font-display font-extrabold text-base text-[#041824] border border-[#fef08a]/75 active:scale-[0.97] transition-transform cursor-pointer"
+                  style={{
+                    background: 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)',
+                    boxShadow: '0 8px 22px rgba(245,183,39,0.32)',
+                  }}
+                >
+                  {t.resume}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setScreenState('title');
+                  }}
+                  className="w-full min-h-[42px] py-2.5 rounded-2xl font-bold text-sm text-sky-100/85 hover:text-white bg-white/6 hover:bg-white/12 border border-white/10 active:scale-[0.97] transition-all cursor-pointer"
+                >
+                  {t.home}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          key={toast.id}
+          className="toast-anim fixed left-1/2 z-50 pointer-events-none px-4 py-2 rounded-2xl text-xs sm:text-sm font-bold text-white border border-sky-200/32 whitespace-nowrap"
+          style={{
+            top: 'max(78px, calc(env(safe-area-inset-top) + 68px))',
+            backgroundColor: 'rgba(6, 26, 40, 0.96)',
+            boxShadow: '0 10px 26px rgba(0,0,0,0.5)',
+          }}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}

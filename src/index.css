@@ -1,0 +1,186 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #062133;
+    color: #eef7fc;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-display {
+  font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 10px rgba(2, 12, 22, 0.72), 0 1px 2px rgba(2, 12, 22, 0.9);
+}
+
+.drawer-scroll {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(125, 211, 252, 0.55) rgba(6, 26, 40, 0.45);
+}
+
+.drawer-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.drawer-scroll::-webkit-scrollbar-track {
+  background: rgba(6, 26, 40, 0.45);
+  border-radius: 999px;
+}
+
+.drawer-scroll::-webkit-scrollbar-thumb {
+  background: rgba(125, 211, 252, 0.48);
+  border-radius: 999px;
+  border: 2px solid rgba(6, 26, 40, 0.45);
+}
+
+.drawer-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 183, 39, 0.78);
+}
+
+@keyframes floatToast {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  85% {
+    opacity: 1;
+    transform: translate(-50%, -6px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -14px);
+  }
+}
+
+.toast-anim {
+  animation: floatToast 2.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes revealPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.reveal-pop {
+  animation: revealPop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.hud-safe-shell {
+  padding-top: max(36px, calc(env(safe-area-inset-top) + 28px), calc(var(--tg-top-inset, 0px) + 12px));
+  padding-bottom: max(10px, calc(env(safe-area-inset-bottom) + 6px), calc(var(--tg-bottom-inset, 0px) + 4px));
+  padding-left: max(8px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
+}
+
+.zoom-controls-dock {
+  bottom: max(152px, calc(env(safe-area-inset-bottom) + 144px), calc(var(--tg-bottom-inset, 0px) + 136px));
+}
+
+.zoom-controls-dock-hidden {
+  bottom: max(54px, calc(env(safe-area-inset-bottom) + 48px), calc(var(--tg-bottom-inset, 0px) + 42px));
+}
+
+.dock-nav-bar {
+  width: 100%;
+  max-width: 480px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.dock-wheel-span {
+  grid-column: span 1 / span 1;
+}
+
+@media (min-width: 640px) {
+  .dock-nav-bar {
+    width: auto;
+    max-width: none;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .dock-wheel-span {
+    grid-column: auto;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .hud-safe-shell {
+    padding-top: max(26px, calc(env(safe-area-inset-top) + 20px), calc(var(--tg-top-inset, 0px) + 8px));
+    padding-bottom: max(6px, calc(env(safe-area-inset-bottom) + 4px), calc(var(--tg-bottom-inset, 0px) + 4px));
+  }
+
+  .zoom-controls-dock {
+    bottom: max(58px, calc(env(safe-area-inset-bottom) + 52px), calc(var(--tg-bottom-inset, 0px) + 50px));
+  }
+
+  .zoom-controls-dock-hidden {
+    bottom: max(40px, calc(env(safe-area-inset-bottom) + 34px), calc(var(--tg-bottom-inset, 0px) + 32px));
+  }
+
+  .dock-nav-bar {
+    width: auto;
+    max-width: 98vw;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.28rem;
+  }
+
+  .dock-nav-bar > button {
+    min-height: 36px;
+    padding: 0.32rem 0.58rem;
+    flex-direction: row;
+    font-size: 0.7rem;
+    border-radius: 0.85rem;
+  }
+
+  .dock-wheel-span {
+    grid-column: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-anim,
+  .reveal-pop {
+    animation: none;
+  }
+}

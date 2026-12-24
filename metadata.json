@@ -1,0 +1,6 @@
+{
+  "name": "Derin Resif Online — 3D Akvaryum",
+  "description": "Online 3D akvaryum oyunu: CS:GO tarzı balık kasaları, oyunculardan oyuncuya pazar ve teklif sistemi, Telegram ID ile akvaryum ziyareti, hediyeleşme ve liderlik tablosu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

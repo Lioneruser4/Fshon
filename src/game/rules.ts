@@ -1,0 +1,1906 @@
+import {
+  CASE_CATALOG,
+  DAILY_MISSION_DEFS,
+  DAILY_REWARDS,
+  DECOR_CATALOG,
+  FISH_CATALOG,
+  FOOD_CATALOG,
+  RARITIES,
+  RARITY_ORDER,
+  STORAGE_UPGRADES,
+  TANK_THEMES,
+  TANK_UPGRADES,
+  UPGRADE_TRACKS,
+  WHEEL_SEGMENTS,
+  getCaseById,
+  getDecorById,
+  getFoodById,
+  getSpeciesById,
+  getStorageTier,
+  getTankThemeById,
+  getTankTier,
+  resolveSpeciesId,
+} from './catalog';
+import {
+  CaseDefinition,
+  CaseOdds,
+  CaseOpeningResult,
+  DailyMissionMetric,
+  FishSpecies,
+  FoodDefinition,
+  GameSaveData,
+  OwnedFish,
+  PlayerProfile,
+  RarityId,
+  RouletteItem,
+  TankCarcass,
+  TankEgg,
+  UpgradeTrackId,
+} from './types';
+
+export const SAVE_VERSION = 5;
+export const MAX_TANK_FISH = 100; // Hard upper cap (level 14 eternal ocean aquarium)
+export const MAX_STORED_FISH = 1000; // Hard upper cap (storage level 10)
+export const MAX_TANK_EGGS = 24;
+export const MAX_TANK_CARCASSES = 18;
+export const MAX_FISH_GROWTH = 2.15;
+export const ROULETTE_LENGTH = 56;
+export const ROULETTE_WINNER_INDEX = 42;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const WHEEL_MAX_SPINS = 10;
+export const WHEEL_MAX_BET = 5000;
+export const WHEEL_RESET_WINDOW_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const WHEEL_COOLDOWN_MS = 0;
+
+export interface WheelSpinStatus {
+  used: number;
+  remaining: number;
+  max: number;
+  resetInMs: number;
+  windowStartAt: number;
+}
+
+export function getWheelSpinStatus(state: GameSaveData, nowMs = Date.now()): WheelSpinStatus {
+  const winStart = typeof state.wheelWindowStartAt === 'number' ? state.wheelWindowStartAt : 0;
+  const rawUsed = typeof state.wheelSpinsUsedInWindow === 'number' ? Math.max(0, Math.floor(state.wheelSpinsUsedInWindow)) : 0;
+  if (!winStart || nowMs - winStart >= WHEEL_RESET_WINDOW_MS) {
+    return {
+      used: 0,
+      remaining: WHEEL_MAX_SPINS,
+      max: WHEEL_MAX_SPINS,
+      resetInMs: 0,
+      windowStartAt: 0,
+    };
+  }
+  const remaining = Math.max(0, WHEEL_MAX_SPINS - rawUsed);
+  return {
+    used: rawUsed,
+    remaining,
+    max: WHEEL_MAX_SPINS,
+    resetInMs: Math.max(0, winStart + WHEEL_RESET_WINDOW_MS - nowMs),
+    windowStartAt: winStart,
+  };
+}
+
+export function getWheelCooldownLeftMs(state: GameSaveData, nowMs = Date.now()): number {
+  const status = getWheelSpinStatus(state, nowMs);
+  return status.remaining > 0 ? 0 : status.resetInMs;
+}
+
+export function isMarketOnlyFish(fish: OwnedFish): boolean {
+  const sp = getSpeciesById(fish.speciesId);
+  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary' || sp.rarity === 'gold';
+  return isHighRarity && (fish.source === 'case' || Boolean(sp.caseOnly));
+}
+
+export function isMarketOnlySpecies(speciesId: string, source?: OwnedFish['source']): boolean {
+  const sp = getSpeciesById(speciesId);
+  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary' || sp.rarity === 'gold';
+  return isHighRarity && (source === 'case' || Boolean(sp.caseOnly));
+}
+
+export function calculateNetWorth(state: GameSaveData): number {
+  const allFish = [...state.fish, ...(state.storedFish ?? [])];
+  const fishVal = allFish.reduce((sum, f) => sum + getFishSellValue(f), 0);
+  const decorVal = state.ownedDecorIds.reduce((sum, id) => sum + Math.round(getDecorById(id).price * 0.5), 0);
+  return Math.max(0, Math.round(state.balance + fishVal + decorVal));
+}
+
+let uidCounter = 0;
+
+export function makeUid(prefix: string, rand = Math.random): string {
+  uidCounter = (uidCounter + 1) % 1_000_000;
+  return `${prefix}_${Date.now().toString(36)}_${uidCounter.toString(36)}_${Math.floor(rand() * 1_000_000).toString(36)}`;
+}
+
+/**
+ * Dynamic sell value grows as the player feeds rarer foods!
+ */
+export function getFishSellValue(fish: OwnedFish): number {
+  const sp = getSpeciesById(fish.speciesId);
+  const mult = Math.pow(Math.max(0.85, fish.growth), 1.3);
+  return Math.max(5, Math.round(sp.sellPrice * mult));
+}
+
+export function normalizeOdds(odds: CaseOdds): Record<RarityId, number> {
+  const total = RARITY_ORDER.reduce((sum, key) => sum + Math.max(0, odds[key]), 0);
+  if (total <= 0) {
+    return { common: 1, rare: 0, epic: 0, legendary: 0, gold: 0 };
+  }
+  return {
+    common: Math.max(0, odds.common) / total,
+    rare: Math.max(0, odds.rare) / total,
+    epic: Math.max(0, odds.epic) / total,
+    legendary: Math.max(0, odds.legendary) / total,
+    gold: Math.max(0, odds.gold) / total,
+  };
+}
+
+export function rollRarity(odds: CaseOdds, rng: () => number = Math.random): RarityId {
+  const norm = normalizeOdds(odds);
+  const roll = Math.min(0.999999, Math.max(0, rng()));
+  let acc = 0;
+  for (const rarity of RARITY_ORDER) {
+    acc += norm[rarity];
+    if (roll < acc) return rarity;
+  }
+  return 'common';
+}
+
+export function getEligibleFishForCase(caseDef: CaseDefinition): FishSpecies[] {
+  const pool = caseDef.dropPool
+    .map((id) => getSpeciesById(id))
+    .filter((species, idx, arr) => arr.findIndex((x) => x.id === species.id) === idx);
+  if (pool.length > 0) return pool;
+  return FISH_CATALOG;
+}
+
+export function getEligibleFoodForCase(caseDef: CaseDefinition): FoodDefinition[] {
+  const pool = caseDef.dropPool
+    .map((id) => getFoodById(id))
+    .filter((food, idx, arr) => arr.findIndex((x) => x.id === food.id) === idx);
+  if (pool.length > 0) return pool;
+  return FOOD_CATALOG;
+}
+
+export function computeFoodCaseGrantQty(caseDef: CaseDefinition, food: FoodDefinition): number {
+  const minRatio = Math.max(0.5, caseDef.minValueRatio ?? 0.5);
+  const minTarget = Math.ceil(caseDef.price * minRatio);
+  if (food.packPrice >= minTarget) return food.packQty;
+  const unitPrice = Math.max(1, food.packPrice / Math.max(1, food.packQty));
+  return Math.max(food.packQty, Math.ceil(minTarget / unitPrice));
+}
+
+export function getFoodCaseDropValue(food: FoodDefinition, qty: number): number {
+  const unitPrice = food.packPrice / Math.max(1, food.packQty);
+  return Math.round(unitPrice * qty);
+}
+
+export function getCaseMinReturnValue(caseDef: CaseDefinition): number {
+  if (caseDef.kind === 'food') {
+    const list = getEligibleFoodForCase(caseDef);
+    return Math.min(...list.map((f) => getFoodCaseDropValue(f, computeFoodCaseGrantQty(caseDef, f))));
+  }
+  const list = getEligibleFishForCase(caseDef);
+  return Math.min(...list.map((s) => s.sellPrice));
+}
+
+function pickRarityWeightedFish(
+  list: FishSpecies[],
+  rarity: RarityId,
+  rng: () => number
+): FishSpecies {
+  const weights = list.map((sp) => {
+    const price = Math.max(100, sp.sellPrice);
+    if (rarity === 'gold' || rarity === 'legendary') {
+      // More expensive fish are rarer, and sharks/predators are rarer than peaceful whales/fish of similar price!
+      const priceFactor = 1 / Math.pow(price, 1.9);
+      const sharkFactor = sp.isShark ? 0.42 : 1.0;
+      return priceFactor * sharkFactor;
+    }
+    return 1 / Math.pow(price, 0.85);
+  });
+  const total = weights.reduce((s, w) => s + w, 0);
+  const roll = Math.min(0.999999, Math.max(0, rng())) * total;
+  let acc = 0;
+  for (let i = 0; i < list.length; i++) {
+    acc += weights[i];
+    if (roll < acc) return list[i];
+  }
+  return list[0];
+}
+
+function pickValueBalancedWeighted<T>(
+  list: T[],
+  getPrice: (item: T) => number,
+  casePrice: number,
+  rng: () => number
+): T {
+  const weights = list.map((item) => {
+    const val = Math.max(10, getPrice(item));
+    const ratio = val / Math.max(1, casePrice);
+    if (ratio <= 1.0) {
+      return 1 / Math.pow(Math.max(0.25, ratio), 1.15);
+    }
+    return 1 / (Math.pow(ratio, 2.5) * 2.2);
+  });
+  const total = weights.reduce((s, w) => s + w, 0);
+  const roll = Math.min(0.999999, Math.max(0, rng())) * total;
+  let acc = 0;
+  for (let i = 0; i < list.length; i++) {
+    acc += weights[i];
+    if (roll < acc) return list[i];
+  }
+  return list[0];
+}
+
+export const TOP_1_FISH_DROP_CHANCE = 0.0003; // En pahalı balık: 0.03%
+export const TOP_2_FISH_DROP_CHANCE = 0.0005; // Pahalı sarı balıklar: 0.05%
+export const TOP_3_FISH_DROP_CHANCE = 0.0005; // Pahalı sarı balıklar: 0.05%
+
+export function getCaseGoldBreakdown(caseDef: CaseDefinition): { species: FishSpecies; chance: number }[] {
+  if (caseDef.kind !== 'fish') return [];
+  if (caseDef.goldDropWeights) {
+    return Object.entries(caseDef.goldDropWeights)
+      .map(([id, chance]) => ({ species: getSpeciesById(id), chance }))
+      .sort((a, b) => a.chance - b.chance || b.species.sellPrice - a.species.sellPrice);
+  }
+  const golds = getEligibleFishForCase(caseDef)
+    .filter((s) => s.rarity === 'gold')
+    .sort((a, b) => b.sellPrice - a.sellPrice);
+  if (golds.length === 0) return [];
+  const totalGold = Math.max(0, caseDef.odds.gold) / 100;
+  return golds.map((species) => ({ species, chance: totalGold / golds.length }));
+}
+
+export function getCaseTopTierDrops(caseDef: CaseDefinition): { species: FishSpecies; chance: number }[] {
+  return getCaseGoldBreakdown(caseDef).slice(0, 4);
+}
+
+export function pickSpeciesForRarity(
+  caseDef: CaseDefinition,
+  rarity: RarityId,
+  rng: () => number = Math.random,
+  excludeIds?: string | Set<string>
+): FishSpecies {
+  const excluded =
+    typeof excludeIds === 'string'
+      ? new Set([excludeIds])
+      : excludeIds ?? new Set<string>();
+  const eligible = getEligibleFishForCase(caseDef).filter((s) => !excluded.has(s.id));
+  const pool = eligible.filter((species) => species.rarity === rarity);
+  if (pool.length > 0) {
+    return pickRarityWeightedFish(pool, rarity, rng);
+  }
+  const fallbackPool = eligible.length > 0 ? eligible : getEligibleFishForCase(caseDef);
+  return pickRarityWeightedFish(fallbackPool, rarity, rng);
+}
+
+export function pickFoodForRarity(
+  caseDef: CaseDefinition,
+  rarity: RarityId,
+  rng: () => number = Math.random
+): FoodDefinition {
+  const eligible = getEligibleFoodForCase(caseDef);
+  const pool = eligible.filter((food) => food.rarity === rarity);
+  if (pool.length > 0) {
+    return pickValueBalancedWeighted(pool, (f) => f.packPrice, caseDef.price, rng);
+  }
+  return pickValueBalancedWeighted(eligible, (f) => f.packPrice, caseDef.price, rng);
+}
+
+function rollFishOutcome(
+  caseDef: CaseDefinition,
+  rng: () => number,
+  isTeaserStrip = false
+): FishSpecies {
+  const goldEntries = getCaseGoldBreakdown(caseDef);
+  if (goldEntries.length > 0) {
+    const mult = isTeaserStrip ? 3.0 : 1.0;
+    const r0 = Math.min(0.999999, Math.max(0, rng()));
+    let acc = 0;
+    for (const entry of goldEntries) {
+      acc += entry.chance * mult;
+      if (r0 < acc) {
+        return entry.species;
+      }
+    }
+    const nonGoldOdds: CaseOdds = {
+      ...caseDef.odds,
+      gold: 0,
+    };
+    const r = rollRarity(nonGoldOdds, rng);
+    const excludeIds = new Set(goldEntries.map((entry) => entry.species.id));
+    return pickSpeciesForRarity(caseDef, r, rng, excludeIds);
+  }
+
+  const r = rollRarity(caseDef.odds, rng);
+  return pickSpeciesForRarity(caseDef, r, rng);
+}
+
+export function createCaseOpening(
+  caseId: string,
+  rng: () => number = Math.random
+): CaseOpeningResult {
+  const caseDef = getCaseById(caseId);
+
+  if (caseDef.kind === 'food') {
+    const winnerRarity = rollRarity(caseDef.odds, rng);
+    const winnerFood = pickFoodForRarity(caseDef, winnerRarity, rng);
+    const winnerQty = computeFoodCaseGrantQty(caseDef, winnerFood);
+    const strip: RouletteItem[] = [];
+    for (let i = 0; i < ROULETTE_LENGTH; i++) {
+      if (i === ROULETTE_WINNER_INDEX) {
+        strip.push({
+          key: `slot_${i}_${winnerFood.id}`,
+          itemId: winnerFood.id,
+          kind: 'food',
+          rarity: winnerFood.rarity,
+          grantQty: winnerQty,
+        });
+      } else {
+        const r = rollRarity(caseDef.odds, rng);
+        const f = pickFoodForRarity(caseDef, r, rng);
+        strip.push({
+          key: `slot_${i}_${f.id}`,
+          itemId: f.id,
+          kind: 'food',
+          rarity: f.rarity,
+          grantQty: computeFoodCaseGrantQty(caseDef, f),
+        });
+      }
+    }
+    return {
+      caseId: caseDef.id,
+      kind: 'food',
+      winnerItemId: winnerFood.id,
+      winnerQty,
+      strip,
+      winnerIndex: ROULETTE_WINNER_INDEX,
+    };
+  }
+
+  const winnerSpecies = rollFishOutcome(caseDef, rng, false);
+  const strip: RouletteItem[] = [];
+  for (let i = 0; i < ROULETTE_LENGTH; i++) {
+    if (i === ROULETTE_WINNER_INDEX) {
+      strip.push({
+        key: `slot_${i}_${winnerSpecies.id}`,
+        itemId: winnerSpecies.id,
+        kind: 'fish',
+        rarity: winnerSpecies.rarity,
+      });
+    } else {
+      const sp = rollFishOutcome(caseDef, rng, true);
+      strip.push({
+        key: `slot_${i}_${sp.id}`,
+        itemId: sp.id,
+        kind: 'fish',
+        rarity: sp.rarity,
+      });
+    }
+  }
+
+  return {
+    caseId: caseDef.id,
+    kind: 'fish',
+    winnerItemId: winnerSpecies.id,
+    winnerQty: 1,
+    strip,
+    winnerIndex: ROULETTE_WINNER_INDEX,
+  };
+}
+
+export const EGG_INTERVAL_MS = 30 * 60 * 1000; // Balıklar yumurtaları daha yavaş bırakır
+
+/**
+ * Fast, rewarding egg cycle: cheaper fish lay eggs every few minutes; rare trophy fish take longer.
+ * Still pauses automatically until the player collects the pending egg!
+ */
+export function getEggIntervalMsForSpecies(sp: FishSpecies): number {
+  const min = 60 * 1000;
+  const price = sp.sellPrice;
+  if (price <= 32) return 20 * min;
+  if (price <= 45) return 35 * min;
+  if (price <= 150) return 60 * min;
+  if (price <= 500) return 90 * min;
+  if (price <= 1500) return 150 * min;
+  if (price <= 5000) return 240 * min;
+  if (price <= 15000) return 360 * min;
+  if (price <= 60000) return 480 * min;
+  return 720 * min;
+}
+
+export function createFishInstance(
+  speciesId: string,
+  source: OwnedFish['source'],
+  rng: () => number = Math.random,
+  initialHunger = 100
+): OwnedFish {
+  const species = getSpeciesById(speciesId);
+  const now = Date.now();
+  return {
+    uid: makeUid('fish', rng),
+    speciesId: species.id,
+    nickname: species.name,
+    acquiredAt: now,
+    source,
+    growth: Number((0.92 + rng() * 0.1).toFixed(2)),
+    hueShift: Number(((rng() - 0.5) * 0.03).toFixed(3)),
+    hunger: Math.max(0, Math.min(100, initialHunger)),
+    hp: species.maxHp,
+    lastEggAt: now,
+  };
+}
+
+export function createEggInstance(
+  parentFish: OwnedFish,
+  rng: () => number = Math.random
+): TankEgg {
+  const species = getSpeciesById(parentFish.speciesId);
+  const growthBonus = Math.pow(Math.max(1, parentFish.growth), 0.7);
+  return {
+    uid: makeUid('egg', rng),
+    speciesId: species.id,
+    parentFishUid: parentFish.uid,
+    value: Math.max(10, Math.round(species.eggValue * growthBonus * 2.0)),
+    createdAt: Date.now(),
+    x: Number((0.14 + rng() * 0.72).toFixed(3)),
+    y: Number((0.28 + rng() * 0.44).toFixed(3)),
+    z: Number(((rng() - 0.5) * 0.4).toFixed(3)),
+    collected: false,
+  };
+}
+
+export function createCarcassInstance(
+  fish: OwnedFish,
+  cause: 'shark' | 'starvation' | 'fight',
+  rng: () => number = Math.random
+): TankCarcass {
+  return {
+    uid: makeUid('carcass', rng),
+    speciesId: fish.speciesId,
+    cause,
+    growth: fish.growth,
+    x: Number((0.15 + rng() * 0.7).toFixed(3)),
+    y: Number((0.08 + rng() * 0.18).toFixed(3)),
+    createdAt: Date.now(),
+  };
+}
+
+/**
+ * Clean, realistic starter tank: EXACTLY 5 starter fish + starter coins + starter basic food + starter chest!
+ */
+export function createInitialSaveState(profile: PlayerProfile | null = null): GameSaveData {
+  const now = Date.now();
+  return {
+    version: SAVE_VERSION,
+    profile,
+    language: null,
+    tankLevel: 1,
+    storageLevel: 1,
+    balance: 400,
+    dayCount: 1,
+    totalElapsedMs: 0,
+    lastTickAt: now,
+    selectedFoodId: 'food_basic',
+    foodInventory: {
+      food_basic: 12,
+      food_spirulina: 4,
+    },
+    ownedDecorIds: ['decor_chest'],
+    activeDecorIds: ['decor_chest'],
+    fish: [
+      createFishInstance('clownfish', 'starter', Math.random, 94),
+      createFishInstance('neon_tetra', 'starter', Math.random, 88),
+      createFishInstance('guppy', 'starter', Math.random, 90),
+      createFishInstance('goldfish', 'starter', Math.random, 92),
+      createFishInstance('cardinalfish', 'starter', Math.random, 86),
+    ],
+    storedFish: [],
+    eggs: [],
+    carcasses: [],
+    totalEggsSold: 0,
+    totalFishSold: 0,
+    totalCasesOpened: 0,
+    totalFishDied: 0,
+    totalPredatorKills: 0,
+    totalCarcassesCleaned: 0,
+    bestDropValue: 0,
+    muted: false,
+    qualityMode: 'auto',
+    lastIncomeClaimAt: now,
+    ownedThemeIds: ['ocean_blue'],
+    activeThemeId: 'ocean_blue',
+    upgrades: {},
+  };
+}
+
+/**
+ * ONLY sharks hunt, and they ALWAYS start from the lowest rarity / cheapest non-shark fish!
+ */
+export function pickSharkTarget(
+  shark: OwnedFish,
+  allFish: OwnedFish[]
+): OwnedFish | null {
+  const sharkSp = getSpeciesById(shark.speciesId);
+  if (!sharkSp.isShark) return null;
+
+  const preyCandidates = allFish.filter((f) => {
+    if (f.uid === shark.uid) return false;
+    const sp = getSpeciesById(f.speciesId);
+    return !sp.isShark;
+  });
+
+  if (preyCandidates.length === 0) return null;
+
+  preyCandidates.sort((a, b) => {
+    const spA = getSpeciesById(a.speciesId);
+    const spB = getSpeciesById(b.speciesId);
+    const tierDiff = RARITIES[spA.rarity].order - RARITIES[spB.rarity].order;
+    if (tierDiff !== 0) return tierDiff;
+    return getFishSellValue(a) - getFishSellValue(b);
+  });
+
+  return preyCandidates[0];
+}
+
+/**
+ * Real-time elapsed hunger drain based on rarity lifespan:
+ * common = 12h, rare = 24h, epic = 48h, legendary = 60h, gold = 72h.
+ * Starved fish become persistent carcasses floating in water until tapped to discard.
+ */
+export function applyRealTimeElapsed(
+  state: GameSaveData,
+  elapsedMs: number,
+  nowMs = Date.now()
+): { state: GameSaveData; starved: OwnedFish[]; newCarcasses: TankCarcass[]; newEggs: TankEgg[] } {
+  const safeMs = Math.max(0, Math.min(elapsedMs, 14 * DAY_MS));
+  if (safeMs <= 0) {
+    return { state: { ...state, lastTickAt: nowMs }, starved: [], newCarcasses: [], newEggs: [] };
+  }
+
+  const elapsedHours = safeMs / (60 * 60 * 1000);
+  const nextTotalMs = state.totalElapsedMs + safeMs;
+  const nextDayCount = Math.floor(nextTotalMs / DAY_MS) + 1;
+
+  // Track which fish already have an uncollected egg waiting in the tank
+  const uncollectedParents = new Set<string>();
+  for (const egg of state.eggs) {
+    if (!egg.collected) uncollectedParents.add(egg.parentFishUid);
+  }
+
+  const survivors: OwnedFish[] = [];
+  const starved: OwnedFish[] = [];
+  const newCarcasses: TankCarcass[] = [];
+  const newEggs: TankEgg[] = [];
+  let totalEggCount = state.eggs.length;
+
+  const autoFeedLvl = getUpgradeLevel(state, 'autoFeed');
+  const hasStockedFood = Object.values(state.foodInventory ?? {}).some((q) => q > 0);
+  const hungerDrainMult = hasStockedFood && autoFeedLvl > 0 ? Math.max(0.25, 1 - autoFeedLvl * 0.15) : 1;
+  const eggBoostLvl = getUpgradeLevel(state, 'eggBoost');
+  const eggIntervalMult = Math.max(0.75, 1 - eggBoostLvl * 0.04);
+  const growthBoostLvl = getUpgradeLevel(state, 'growthBoost');
+  const eggValueMult = 1 + growthBoostLvl * 0.25;
+
+  for (const fish of state.fish) {
+    const sp = getSpeciesById(fish.speciesId);
+    const drain = (100 / Math.max(1, sp.starvationHours)) * elapsedHours * hungerDrainMult;
+    const nextHunger = Math.max(0, fish.hunger - drain);
+    if (nextHunger <= 0) {
+      starved.push({ ...fish, hunger: 0 });
+      newCarcasses.push(createCarcassInstance(fish, 'starvation'));
+      continue;
+    }
+
+    let nextLastEggAt = typeof fish.lastEggAt === 'number' && Number.isFinite(fish.lastEggAt)
+      ? fish.lastEggAt
+      : nowMs;
+
+    // Price-scaled real-time egg cycle (cheaper fish faster, expensive slower). Pauses while fish has an uncollected egg!
+    const fishEggIntervalMs = Math.round(getEggIntervalMsForSpecies(sp) * eggIntervalMult);
+    if (uncollectedParents.has(fish.uid)) {
+      nextLastEggAt = nowMs;
+    } else if (
+      nextHunger >= 35 &&
+      totalEggCount < MAX_TANK_EGGS &&
+      nowMs - nextLastEggAt >= fishEggIntervalMs
+    ) {
+      const laid = createEggInstance(fish);
+      laid.value = Math.round(laid.value * eggValueMult);
+      laid.createdAt = nowMs;
+      newEggs.push(laid);
+      uncollectedParents.add(fish.uid);
+      totalEggCount += 1;
+      nextLastEggAt = nowMs;
+    }
+
+    const nextHp =
+      nextHunger >= 40 && fish.hp < sp.maxHp
+        ? Math.min(sp.maxHp, Number((fish.hp + elapsedHours * 18).toFixed(1)))
+        : fish.hp;
+
+    survivors.push({
+      ...fish,
+      hunger: Number(nextHunger.toFixed(3)),
+      hp: nextHp,
+      lastEggAt: nextLastEggAt,
+    });
+  }
+
+  const combinedCarcasses = [...state.carcasses, ...newCarcasses].slice(-MAX_TANK_CARCASSES);
+  const combinedEggs = newEggs.length > 0 ? [...state.eggs, ...newEggs].slice(0, MAX_TANK_EGGS) : state.eggs;
+
+  return {
+    starved,
+    newCarcasses,
+    newEggs,
+    state: {
+      ...state,
+      dayCount: nextDayCount,
+      totalElapsedMs: nextTotalMs,
+      lastTickAt: nowMs,
+      fish: survivors,
+      eggs: combinedEggs,
+      carcasses: combinedCarcasses,
+      totalFishDied: state.totalFishDied + starved.length,
+    },
+  };
+}
+
+/**
+ * Feed a single fish with a specific food rarity, restoring hunger/HP and physically growing the fish!
+ */
+export function feedFishWithFood(
+  state: GameSaveData,
+  fishUid: string,
+  foodId: string
+): GameSaveData {
+  const food = getFoodById(foodId);
+  const growthMult = 1 + getUpgradeLevel(state, 'growthBoost') * 0.25;
+  return {
+    ...state,
+    fish: state.fish.map((f) => {
+      if (f.uid !== fishUid) return f;
+      const sp = getSpeciesById(f.speciesId);
+      const nextGrowth = Math.min(MAX_FISH_GROWTH, Number((f.growth + food.growthGain * growthMult).toFixed(3)));
+      return {
+        ...f,
+        hunger: Math.min(100, Number((f.hunger + food.hungerRestore).toFixed(2))),
+        hp: Math.min(sp.maxHp, f.hp + food.hpRestore),
+        growth: nextGrowth,
+      };
+    }),
+  };
+}
+
+export function consumeFoodUnit(
+  state: GameSaveData,
+  foodId: string
+): { ok: true; state: GameSaveData; food: FoodDefinition } | { ok: false; error: string } {
+  const food = getFoodById(foodId);
+  const owned = state.foodInventory[food.id] ?? 0;
+  if (owned <= 0) {
+    return { ok: false, error: `${food.name} kalmadı! Yem mağazasından satın al veya kasa aç.` };
+  }
+  return {
+    ok: true,
+    food,
+    state: {
+      ...state,
+      foodInventory: {
+        ...state.foodInventory,
+        [food.id]: owned - 1,
+      },
+    },
+  };
+}
+
+export function buyFoodPack(
+  state: GameSaveData,
+  foodId: string
+): { ok: true; state: GameSaveData; food: FoodDefinition } | { ok: false; error: string } {
+  const food = getFoodById(foodId);
+  if (state.balance < food.packPrice) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  return {
+    ok: true,
+    food,
+    state: {
+      ...state,
+      balance: state.balance - food.packPrice,
+      foodInventory: {
+        ...state.foodInventory,
+        [food.id]: (state.foodInventory[food.id] ?? 0) + food.packQty,
+      },
+      selectedFoodId: food.id,
+    },
+  };
+}
+
+export function applySharkAttack(
+  state: GameSaveData,
+  sharkUid: string,
+  targetUid: string
+): { state: GameSaveData; killed: OwnedFish | null; carcass: TankCarcass | null; damage: number } {
+  const shark = state.fish.find((f) => f.uid === sharkUid);
+  const target = state.fish.find((f) => f.uid === targetUid);
+  if (!shark || !target) return { state, killed: null, carcass: null, damage: 0 };
+
+  const sharkSp = getSpeciesById(shark.speciesId);
+  const targetSp = getSpeciesById(target.speciesId);
+  if (!sharkSp.isShark || targetSp.isShark) {
+    return { state, killed: null, carcass: null, damage: 0 };
+  }
+
+  const dmg = Math.max(18, sharkSp.attackDamage);
+  const nextHp = target.hp - dmg <= targetSp.maxHp * 0.28 ? 0 : Math.max(0, target.hp - dmg);
+
+  if (nextHp <= 0) {
+    const hungerGain = Math.max(35, Math.min(72, Math.round(RARITIES[targetSp.rarity].order * 18 + 20)));
+    const carcass = createCarcassInstance(target, 'shark');
+    return {
+      killed: target,
+      carcass,
+      damage: dmg,
+      state: {
+        ...state,
+        fish: state.fish
+          .filter((f) => f.uid !== targetUid)
+          .map((f) =>
+            f.uid === sharkUid
+              ? { ...f, hunger: Math.min(100, Number((f.hunger + hungerGain).toFixed(1))) }
+              : f
+          ),
+        carcasses: [...state.carcasses, carcass].slice(-MAX_TANK_CARCASSES),
+        totalFishDied: state.totalFishDied + 1,
+        totalPredatorKills: state.totalPredatorKills + 1,
+      },
+    };
+  }
+
+  return {
+    killed: null,
+    carcass: null,
+    damage: dmg,
+    state: {
+      ...state,
+      fish: state.fish.map((f) => (f.uid === targetUid ? { ...f, hp: nextHp } : f)),
+    },
+  };
+}
+
+/**
+ * Skirmish/group-fight damage between fish.
+ * Gentle damage keeps fights fun to watch; low-HP fish only have a SMALL chance of dying!
+ */
+export function applyFishFightDamage(
+  state: GameSaveData,
+  attackerUid: string,
+  victimUid: string,
+  rng: () => number = Math.random
+): { state: GameSaveData; killed: OwnedFish | null; damage: number } {
+  const attacker = state.fish.find((f) => f.uid === attackerUid);
+  const victim = state.fish.find((f) => f.uid === victimUid);
+  if (!attacker || !victim || attackerUid === victimUid) {
+    return { state, killed: null, damage: 0 };
+  }
+  const victimSp = getSpeciesById(victim.speciesId);
+  const baseDmg = Math.max(2, Math.round(victimSp.maxHp * (0.035 + rng() * 0.03)));
+  const rawHp = victim.hp - baseDmg;
+
+  // Low-HP death check: only triggers when critically low AND with a small probability (14%)
+  const fatalThreshold = Math.max(8, victimSp.maxHp * 0.14);
+  const dies = rawHp <= 0 || (rawHp <= fatalThreshold && rng() < 0.14);
+  if (dies && victim.hp <= fatalThreshold) {
+    const carcass = createCarcassInstance(victim, 'fight', rng);
+    return {
+      killed: victim,
+      damage: baseDmg,
+      state: {
+        ...state,
+        fish: state.fish.filter((f) => f.uid !== victimUid),
+        carcasses: [...state.carcasses, carcass].slice(-MAX_TANK_CARCASSES),
+        totalFishDied: state.totalFishDied + 1,
+      },
+    };
+  }
+
+  // Cling to life (minimum 3 HP on non-fatal blow so deaths are genuinely rare/slow)
+  const nextHp = Math.max(3, rawHp);
+  return {
+    killed: null,
+    damage: baseDmg,
+    state: {
+      ...state,
+      fish: state.fish.map((f) => (f.uid === victimUid ? { ...f, hp: nextHp } : f)),
+    },
+  };
+}
+
+export function discardCarcass(
+  state: GameSaveData,
+  carcassUid: string
+): { ok: true; state: GameSaveData } | { ok: false } {
+  if (!state.carcasses.some((c) => c.uid === carcassUid)) return { ok: false };
+  return {
+    ok: true,
+    state: {
+      ...state,
+      carcasses: state.carcasses.filter((c) => c.uid !== carcassUid),
+      totalCarcassesCleaned: state.totalCarcassesCleaned + 1,
+    },
+  };
+}
+
+export type FishPlacement = 'tank' | 'swapped' | 'storage';
+
+function findCheapestFishInList(list: OwnedFish[]): OwnedFish | null {
+  if (list.length === 0) return null;
+  let cheapest = list[0];
+  let minVal = getFishSellValue(cheapest);
+  for (let i = 1; i < list.length; i++) {
+    const val = getFishSellValue(list[i]);
+    if (val < minVal) {
+      minVal = val;
+      cheapest = list[i];
+    }
+  }
+  return cheapest;
+}
+
+/**
+ * Places a newly acquired fish into the aquarium.
+ * When the aquarium is full:
+ * - If the new fish is strictly more valuable than the cheapest fish in the tank,
+ *   it replaces that cheapest fish and the cheapest fish automatically moves to storage (Depo).
+ * - Otherwise the new fish automatically goes into storage (Depo).
+ */
+export function placeFishWithAutoStorage(
+  state: GameSaveData,
+  newFish: OwnedFish
+):
+  | { ok: true; state: GameSaveData; placement: FishPlacement; swappedOut?: OwnedFish }
+  | { ok: false; error: string } {
+  const maxFish = getTankTier(state.tankLevel).maxFish;
+  const stored = state.storedFish ?? [];
+  const maxStorage = getStorageTier(state.storageLevel ?? 1).capacity;
+
+  if (state.fish.length < maxFish) {
+    return {
+      ok: true,
+      placement: 'tank',
+      state: {
+        ...state,
+        fish: [...state.fish, newFish],
+      },
+    };
+  }
+
+  if (stored.length >= maxStorage) {
+    return {
+      ok: false,
+      error: `Akvaryum (${maxFish}) ve Depo (${maxStorage}) dolu! Depoyu büyüt veya balık sat.`,
+    };
+  }
+
+  const cheapest = findCheapestFishInList(state.fish);
+  const newVal = getFishSellValue(newFish);
+  if (cheapest && newVal > getFishSellValue(cheapest)) {
+    return {
+      ok: true,
+      placement: 'swapped',
+      swappedOut: cheapest,
+      state: {
+        ...state,
+        fish: [...state.fish.filter((f) => f.uid !== cheapest.uid), newFish],
+        storedFish: [...stored, cheapest],
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    placement: 'storage',
+    state: {
+      ...state,
+      storedFish: [...stored, newFish],
+    },
+  };
+}
+
+export function addCaseFishWithAutoStorage(
+  state: GameSaveData,
+  speciesId: string,
+  rng: () => number = Math.random
+):
+  | { ok: true; state: GameSaveData; fish: OwnedFish; placement: FishPlacement; swappedOut?: OwnedFish }
+  | { ok: false; error: string } {
+  const sp = getSpeciesById(speciesId);
+  const newFish = createFishInstance(speciesId, 'case', rng);
+  const placed = placeFishWithAutoStorage(state, newFish);
+  if (!placed.ok) return placed;
+  return {
+    ok: true,
+    fish: newFish,
+    placement: placed.placement,
+    swappedOut: placed.swappedOut,
+    state: {
+      ...placed.state,
+      bestDropValue: Math.max(placed.state.bestDropValue, sp.sellPrice),
+    },
+  };
+}
+
+export function upgradeStorage(
+  state: GameSaveData
+): { ok: true; state: GameSaveData; newLevel: number; capacity: number } | { ok: false; error: string } {
+  const current = getStorageTier(state.storageLevel ?? 1);
+  const next = STORAGE_UPGRADES.find((t) => t.level === current.level + 1);
+  if (!next) {
+    return { ok: false, error: 'Depo zaten maksimum kapasitede.' };
+  }
+  if (state.balance < next.price) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  return {
+    ok: true,
+    newLevel: next.level,
+    capacity: next.capacity,
+    state: {
+      ...state,
+      storageLevel: next.level,
+      balance: state.balance - next.price,
+    },
+  };
+}
+
+export function moveFishToStorage(
+  state: GameSaveData,
+  fishUid: string
+): { ok: true; state: GameSaveData; species: FishSpecies } | { ok: false; error: string } {
+  const target = state.fish.find((f) => f.uid === fishUid);
+  if (!target) return { ok: false, error: 'Balık bulunamadı.' };
+  const stored = state.storedFish ?? [];
+  const maxStorage = getStorageTier(state.storageLevel ?? 1).capacity;
+  if (stored.length >= maxStorage) {
+    return { ok: false, error: `Depo dolu (${maxStorage})! Depoyu büyüt veya balık sat.` };
+  }
+  return {
+    ok: true,
+    species: getSpeciesById(target.speciesId),
+    state: {
+      ...state,
+      fish: state.fish.filter((f) => f.uid !== fishUid),
+      storedFish: [...stored, target],
+    },
+  };
+}
+
+export function moveFishFromStorageToTank(
+  state: GameSaveData,
+  fishUid: string
+): { ok: true; state: GameSaveData; species: FishSpecies; swappedOut?: OwnedFish } | { ok: false; error: string } {
+  const stored = state.storedFish ?? [];
+  const target = stored.find((f) => f.uid === fishUid);
+  if (!target) return { ok: false, error: 'Balık depoda bulunamadı.' };
+  const remainingStored = stored.filter((f) => f.uid !== fishUid);
+  const maxFish = getTankTier(state.tankLevel).maxFish;
+
+  if (state.fish.length < maxFish) {
+    return {
+      ok: true,
+      species: getSpeciesById(target.speciesId),
+      state: {
+        ...state,
+        fish: [...state.fish, target],
+        storedFish: remainingStored,
+      },
+    };
+  }
+
+  // Tank is full: swap target with cheapest fish currently in the tank!
+  const cheapest = findCheapestFishInList(state.fish);
+  if (!cheapest) {
+    return { ok: false, error: 'Akvaryum dolu.' };
+  }
+  return {
+    ok: true,
+    species: getSpeciesById(target.speciesId),
+    swappedOut: cheapest,
+    state: {
+      ...state,
+      fish: [...state.fish.filter((f) => f.uid !== cheapest.uid), target],
+      storedFish: [...remainingStored, cheapest],
+    },
+  };
+}
+
+export function sellStoredFish(
+  state: GameSaveData,
+  fishUid: string
+): { ok: true; state: GameSaveData; earned: number; species: FishSpecies } | { ok: false; error: string } {
+  const stored = state.storedFish ?? [];
+  const target = stored.find((f) => f.uid === fishUid);
+  if (!target) {
+    return { ok: false, error: 'Balık depoda bulunamadı.' };
+  }
+  const species = getSpeciesById(target.speciesId);
+  if (isMarketOnlyFish(target)) {
+    return { ok: false, error: 'Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!' };
+  }
+  const earned = getFishSellValue(target);
+  return {
+    ok: true,
+    earned,
+    species,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      storedFish: stored.filter((f) => f.uid !== fishUid),
+      totalFishSold: state.totalFishSold + 1,
+    },
+  };
+}
+
+export function buyFish(
+  state: GameSaveData,
+  speciesId: string,
+  rng: () => number = Math.random
+):
+  | { ok: true; state: GameSaveData; fish: OwnedFish; placement: FishPlacement; swappedOut?: OwnedFish }
+  | { ok: false; error: string } {
+  const species = getSpeciesById(speciesId);
+  if (species.caseOnly) {
+    return { ok: false, error: 'Bu özel balık sadece kasalardan çıkar!' };
+  }
+  if (state.balance < species.buyPrice) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  const fish = createFishInstance(species.id, 'shop', rng);
+  const placed = placeFishWithAutoStorage(state, fish);
+  if (!placed.ok) return placed;
+  return {
+    ok: true,
+    fish,
+    placement: placed.placement,
+    swappedOut: placed.swappedOut,
+    state: {
+      ...placed.state,
+      balance: state.balance - species.buyPrice,
+    },
+  };
+}
+
+export function claimFreeStarterPack(
+  state: GameSaveData,
+  rng: () => number = Math.random
+): { ok: true; state: GameSaveData } | { ok: false; error: string } {
+  if (state.fish.length > 0) {
+    return { ok: false, error: 'Akvaryumda zaten balık var.' };
+  }
+  const starterIds = ['clownfish', 'neon_tetra', 'guppy', 'goldfish', 'cardinalfish'];
+  const newFish = starterIds.map((id) => createFishInstance(id, 'starter', rng, 92));
+  return {
+    ok: true,
+    state: {
+      ...state,
+      fish: newFish,
+    },
+  };
+}
+
+export function upgradeTank(
+  state: GameSaveData
+): { ok: true; state: GameSaveData; newLevel: number; maxFish: number } | { ok: false; error: string } {
+  const current = getTankTier(state.tankLevel);
+  const next = TANK_UPGRADES.find((t) => t.level === current.level + 1);
+  if (!next) {
+    return { ok: false, error: 'Akvaryum zaten maksimum boyutta.' };
+  }
+  if (state.balance < next.price) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  return {
+    ok: true,
+    newLevel: next.level,
+    maxFish: next.maxFish,
+    state: {
+      ...state,
+      tankLevel: next.level,
+      balance: state.balance - next.price,
+    },
+  };
+}
+
+export function spinMoneyWheel(
+  state: GameSaveData,
+  bet: number,
+  rng: () => number = Math.random,
+  nowMs = Date.now()
+):
+  | {
+      ok: true;
+      state: GameSaveData;
+      segmentIndex: number;
+      multiplier: number;
+      winAmount: number;
+      bonusSpins: number;
+      usedFreeSpin: boolean;
+      effectiveBet: number;
+    }
+  | { ok: false; error: string } {
+  const spinStatus = getWheelSpinStatus(state, nowMs);
+  if (spinStatus.remaining <= 0) {
+    return { ok: false, error: '12 saatte en fazla 10 kez çark çevirebilirsin!' };
+  }
+
+  const effectiveBet = Math.min(WHEEL_MAX_BET, Math.round(bet));
+  if (!Number.isFinite(effectiveBet) || effectiveBet <= 0) {
+    return { ok: false, error: 'Geçerli bir bahis seç.' };
+  }
+  if (state.balance < effectiveBet) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+
+  const totalWeight = WHEEL_SEGMENTS.reduce((sum, seg) => sum + seg.weight, 0);
+  const roll = Math.min(0.999999, Math.max(0, rng())) * totalWeight;
+  let acc = 0;
+  let segmentIndex = 0;
+  for (let i = 0; i < WHEEL_SEGMENTS.length; i++) {
+    acc += WHEEL_SEGMENTS[i].weight;
+    if (roll < acc) {
+      segmentIndex = i;
+      break;
+    }
+  }
+
+  const segment = WHEEL_SEGMENTS[segmentIndex];
+  const winAmount = Math.round(effectiveBet * segment.multiplier);
+  const nextBalance = state.balance - effectiveBet + winAmount;
+  const nextWindowStart = spinStatus.windowStartAt > 0 ? spinStatus.windowStartAt : nowMs;
+  const nextUsed = spinStatus.used + 1;
+
+  return {
+    ok: true,
+    segmentIndex,
+    multiplier: segment.multiplier,
+    winAmount,
+    bonusSpins: 0,
+    usedFreeSpin: false,
+    effectiveBet,
+    state: {
+      ...state,
+      balance: Math.max(0, nextBalance),
+      lastWheelMultiplier: segment.multiplier,
+      lastWheelSpinAt: nowMs,
+      wheelWindowStartAt: nextWindowStart,
+      wheelSpinsUsedInWindow: nextUsed,
+      wheelFreeSpins: 0,
+      wheelFreeSpinBet: 0,
+      totalWheelSpins: (state.totalWheelSpins ?? 0) + 1,
+    },
+  };
+}
+
+export function sellFish(
+  state: GameSaveData,
+  fishUid: string
+): { ok: true; state: GameSaveData; earned: number; species: FishSpecies } | { ok: false; error: string } {
+  const target = state.fish.find((f) => f.uid === fishUid);
+  if (!target) {
+    return { ok: false, error: 'Balık bulunamadı.' };
+  }
+  const species = getSpeciesById(target.speciesId);
+  if (isMarketOnlyFish(target)) {
+    return { ok: false, error: 'Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!' };
+  }
+  const earned = getFishSellValue(target);
+  return {
+    ok: true,
+    earned,
+    species,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      fish: state.fish.filter((f) => f.uid !== fishUid),
+      totalFishSold: state.totalFishSold + 1,
+    },
+  };
+}
+
+export function sellEgg(
+  state: GameSaveData,
+  eggUid: string
+): { ok: true; state: GameSaveData; earned: number; species: FishSpecies } | { ok: false; error: string } {
+  const target = state.eggs.find((e) => e.uid === eggUid);
+  if (!target) return { ok: false, error: 'Yumurta bulunamadı.' };
+  const species = getSpeciesById(target.speciesId);
+  return {
+    ok: true,
+    earned: target.value,
+    species,
+    state: {
+      ...state,
+      balance: state.balance + target.value,
+      eggs: state.eggs.filter((e) => e.uid !== eggUid),
+      totalEggsSold: state.totalEggsSold + 1,
+    },
+  };
+}
+
+export function sellAllEggs(
+  state: GameSaveData
+): { state: GameSaveData; count: number; earned: number } {
+  if (state.eggs.length === 0) return { state, count: 0, earned: 0 };
+  const earned = state.eggs.reduce((sum, e) => sum + e.value, 0);
+  const count = state.eggs.length;
+  return {
+    count,
+    earned,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      eggs: [],
+      totalEggsSold: state.totalEggsSold + count,
+    },
+  };
+}
+
+export function hatchEgg(
+  state: GameSaveData,
+  eggUid: string,
+  rng: () => number = Math.random
+):
+  | { ok: true; state: GameSaveData; fish: OwnedFish; placement: FishPlacement; swappedOut?: OwnedFish }
+  | { ok: false; error: string } {
+  const target = state.eggs.find((e) => e.uid === eggUid);
+  if (!target) return { ok: false, error: 'Yumurta bulunamadı.' };
+  const fish = createFishInstance(target.speciesId, 'egg', rng);
+  const placed = placeFishWithAutoStorage(state, fish);
+  if (!placed.ok) return placed;
+  return {
+    ok: true,
+    fish,
+    placement: placed.placement,
+    swappedOut: placed.swappedOut,
+    state: {
+      ...placed.state,
+      eggs: state.eggs.filter((e) => e.uid !== eggUid),
+    },
+  };
+}
+
+export function buyDecor(
+  state: GameSaveData,
+  decorId: string
+): { ok: true; state: GameSaveData } | { ok: false; error: string } {
+  const decor = getDecorById(decorId);
+  if (state.ownedDecorIds.includes(decor.id)) {
+    return { ok: false, error: 'Bu eşya zaten sende var.' };
+  }
+  if (state.balance < decor.price) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      balance: state.balance - decor.price,
+      ownedDecorIds: [...state.ownedDecorIds, decor.id],
+      activeDecorIds: [...state.activeDecorIds, decor.id],
+    },
+  };
+}
+
+export function sellDecor(
+  state: GameSaveData,
+  decorId: string
+): { ok: true; state: GameSaveData; earned: number } | { ok: false; error: string } {
+  if (!state.ownedDecorIds.includes(decorId)) {
+    return { ok: false, error: 'Bu eşya sende yok.' };
+  }
+  const decor = getDecorById(decorId);
+  const earned = Math.max(10, Math.round(decor.price * 0.5));
+  const nextTransforms = state.decorTransforms ? { ...state.decorTransforms } : undefined;
+  if (nextTransforms) {
+    delete nextTransforms[decorId];
+  }
+  return {
+    ok: true,
+    earned,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      ownedDecorIds: state.ownedDecorIds.filter((id) => id !== decorId),
+      activeDecorIds: state.activeDecorIds.filter((id) => id !== decorId),
+      decorTransforms: nextTransforms,
+    },
+  };
+}
+
+export function getUpgradeLevel(state: GameSaveData, id: UpgradeTrackId): number {
+  const def = UPGRADE_TRACKS.find((u) => u.id === id);
+  const maxLvl = def?.maxLevel ?? 5;
+  const raw = state.upgrades?.[id];
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(maxLvl, Math.floor(raw)));
+}
+
+export function getUpgradeNextPrice(state: GameSaveData, id: UpgradeTrackId): number | null {
+  const def = UPGRADE_TRACKS.find((u) => u.id === id);
+  if (!def) return null;
+  const lvl = getUpgradeLevel(state, id);
+  if (lvl >= def.maxLevel) return null;
+  return def.levelPrices[lvl] ?? null;
+}
+
+export function buyUpgrade(
+  state: GameSaveData,
+  id: UpgradeTrackId
+): { ok: true; state: GameSaveData; newLevel: number; price: number } | { ok: false; error: string } {
+  const price = getUpgradeNextPrice(state, id);
+  if (price === null) {
+    return { ok: false, error: 'Bu yükseltme zaten maksimum seviyede!' };
+  }
+  if (state.balance < price) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  const newLevel = getUpgradeLevel(state, id) + 1;
+  return {
+    ok: true,
+    newLevel,
+    price,
+    state: {
+      ...state,
+      balance: state.balance - price,
+      upgrades: {
+        ...(state.upgrades ?? {}),
+        [id]: newLevel,
+      },
+    },
+  };
+}
+
+export function buyOrEquipTheme(
+  state: GameSaveData,
+  themeId: string
+): { ok: true; state: GameSaveData; purchased: boolean } | { ok: false; error: string } {
+  const theme = getTankThemeById(themeId);
+  const owned = new Set(state.ownedThemeIds ?? ['ocean_blue']);
+  if (owned.has(theme.id) || theme.price === 0) {
+    owned.add(theme.id);
+    return {
+      ok: true,
+      purchased: false,
+      state: {
+        ...state,
+        ownedThemeIds: Array.from(owned),
+        activeThemeId: theme.id,
+      },
+    };
+  }
+  if (state.balance < theme.price) {
+    return { ok: false, error: 'Yetersiz bakiye.' };
+  }
+  owned.add(theme.id);
+  return {
+    ok: true,
+    purchased: true,
+    state: {
+      ...state,
+      balance: state.balance - theme.price,
+      ownedThemeIds: Array.from(owned),
+      activeThemeId: theme.id,
+    },
+  };
+}
+
+export function getAquariumIncomePerMinute(state: GameSaveData): number {
+  if (state.fish.length === 0) return 0;
+  const fishValue = state.fish.reduce((sum, f) => sum + getFishSellValue(f), 0);
+  const filterMult = 1 + getUpgradeLevel(state, 'filter') * 0.35;
+  // Sınırlı pasif gelir: filtre yükseltmesi yine kazancı artırır ancak eski düzeyin altında tutulur.
+  return Math.max(8, Math.round(fishValue * 0.006 * filterMult));
+}
+
+export function getPendingPassiveIncome(state: GameSaveData, nowMs = Date.now()): number {
+  const ratePerMin = getAquariumIncomePerMinute(state);
+  if (ratePerMin <= 0) return 0;
+  const lastClaim = typeof state.lastIncomeClaimAt === 'number' && Number.isFinite(state.lastIncomeClaimAt)
+    ? state.lastIncomeClaimAt
+    : nowMs;
+  const elapsedMin = Math.max(0, Math.min(24 * 60, (nowMs - lastClaim) / 60000));
+  return Math.floor(elapsedMin * ratePerMin);
+}
+
+export function claimPassiveIncome(
+  state: GameSaveData,
+  nowMs = Date.now()
+): { ok: true; state: GameSaveData; earned: number } | { ok: false; error: string } {
+  const earned = getPendingPassiveIncome(state, nowMs);
+  if (earned < 1) {
+    return { ok: false, error: 'Henüz toplanacak gelir yok.' };
+  }
+  return {
+    ok: true,
+    earned,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      lastIncomeClaimAt: nowMs,
+    },
+  };
+}
+
+export function toggleDecor(state: GameSaveData, decorId: string): GameSaveData {
+  if (!state.ownedDecorIds.includes(decorId)) return state;
+  const isActive = state.activeDecorIds.includes(decorId);
+  return {
+    ...state,
+    activeDecorIds: isActive
+      ? state.activeDecorIds.filter((id) => id !== decorId)
+      : [...state.activeDecorIds, decorId],
+  };
+}
+
+export function getDayKey(nowMs = Date.now()): string {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function canClaimDailyReward(state: GameSaveData, nowMs = Date.now()): boolean {
+  return state.lastDailyRewardDay !== getDayKey(nowMs);
+}
+
+export function getNextDailyRewardTier(state: GameSaveData, nowMs = Date.now()) {
+  const today = getDayKey(nowMs);
+  const prevStreak = Math.max(0, state.dailyRewardStreak ?? 0);
+  if (state.lastDailyRewardDay === today) {
+    const idx = Math.max(0, (prevStreak - 1) % DAILY_REWARDS.length);
+    return DAILY_REWARDS[idx];
+  }
+  const yesterday = getDayKey(nowMs - DAY_MS);
+  const nextStreak = state.lastDailyRewardDay === yesterday ? (prevStreak % DAILY_REWARDS.length) + 1 : 1;
+  return DAILY_REWARDS[nextStreak - 1];
+}
+
+export function claimDailyReward(
+  state: GameSaveData,
+  nowMs = Date.now()
+): {
+  ok: true;
+  state: GameSaveData;
+  tier: (typeof DAILY_REWARDS)[number];
+  streak: number;
+} | { ok: false; error: string } {
+  const today = getDayKey(nowMs);
+  if (state.lastDailyRewardDay === today) {
+    return { ok: false, error: 'Bugünkü ödülünü zaten aldın!' };
+  }
+  const yesterday = getDayKey(nowMs - DAY_MS);
+  const prevStreak = Math.max(0, state.dailyRewardStreak ?? 0);
+  const nextStreak = state.lastDailyRewardDay === yesterday ? (prevStreak % DAILY_REWARDS.length) + 1 : 1;
+  const tier = DAILY_REWARDS[nextStreak - 1];
+
+  const nextFoods = { ...state.foodInventory };
+  if (tier.foodId && tier.foodQty) {
+    nextFoods[tier.foodId] = (nextFoods[tier.foodId] ?? 0) + tier.foodQty;
+  }
+
+  return {
+    ok: true,
+    tier,
+    streak: nextStreak,
+    state: {
+      ...state,
+      balance: state.balance + tier.cash,
+      foodInventory: nextFoods,
+      wheelFreeSpins: (state.wheelFreeSpins ?? 0) + (tier.freeSpins ?? 0),
+      wheelFreeSpinBet:
+        tier.freeSpins && !(state.wheelFreeSpinBet && state.wheelFreeSpinBet > 0)
+          ? Math.max(100, Math.min(1000, Math.round(state.balance * 0.1) || 100))
+          : state.wheelFreeSpinBet,
+      lastDailyRewardDay: today,
+      dailyRewardStreak: nextStreak,
+    },
+  };
+}
+
+export function ensureMissionDay(state: GameSaveData, nowMs = Date.now()): GameSaveData {
+  const today = getDayKey(nowMs);
+  if (state.missionDay === today) return state;
+  return {
+    ...state,
+    missionDay: today,
+    missionProgress: {},
+    missionClaimed: [],
+  };
+}
+
+export function trackMissionProgress(
+  state: GameSaveData,
+  metric: DailyMissionMetric,
+  delta = 1,
+  nowMs = Date.now()
+): GameSaveData {
+  const synced = ensureMissionDay(state, nowMs);
+  const prev = synced.missionProgress ?? {};
+  const nextVal = Math.max(0, (prev[metric] ?? 0) + delta);
+  return {
+    ...synced,
+    missionProgress: {
+      ...prev,
+      [metric]: nextVal,
+    },
+  };
+}
+
+export function getMissionStatuses(state: GameSaveData, nowMs = Date.now()) {
+  const today = getDayKey(nowMs);
+  const sameDay = state.missionDay === today;
+  const progressMap = sameDay ? state.missionProgress ?? {} : {};
+  const claimedSet = new Set(sameDay ? state.missionClaimed ?? [] : []);
+  return DAILY_MISSION_DEFS.map((def) => {
+    const progress = Math.min(def.target, progressMap[def.metric] ?? 0);
+    const claimed = claimedSet.has(def.id);
+    const ready = !claimed && progress >= def.target;
+    return { def, progress, claimed, ready };
+  });
+}
+
+export function claimDailyMission(
+  state: GameSaveData,
+  missionId: string,
+  nowMs = Date.now()
+): { ok: true; state: GameSaveData; rewardCash: number; rewardFoodQty?: number; rewardFoodId?: string } | { ok: false; error: string } {
+  const synced = ensureMissionDay(state, nowMs);
+  const def = DAILY_MISSION_DEFS.find((m) => m.id === missionId);
+  if (!def) return { ok: false, error: 'Görev bulunamadı.' };
+  const claimed = synced.missionClaimed ?? [];
+  if (claimed.includes(def.id)) {
+    return { ok: false, error: 'Bu ödül zaten alındı.' };
+  }
+  const progress = synced.missionProgress?.[def.metric] ?? 0;
+  if (progress < def.target) {
+    return { ok: false, error: 'Görev henüz tamamlanmadı.' };
+  }
+  const nextFoods = { ...synced.foodInventory };
+  if (def.rewardFoodId && def.rewardFoodQty) {
+    nextFoods[def.rewardFoodId] = (nextFoods[def.rewardFoodId] ?? 0) + def.rewardFoodQty;
+  }
+  return {
+    ok: true,
+    rewardCash: def.rewardCash,
+    rewardFoodId: def.rewardFoodId,
+    rewardFoodQty: def.rewardFoodQty,
+    state: {
+      ...synced,
+      balance: synced.balance + def.rewardCash,
+      foodInventory: nextFoods,
+      missionClaimed: [...claimed, def.id],
+    },
+  };
+}
+
+export function getTreasurePearlValue(state: GameSaveData, rng: () => number = Math.random): number {
+  const fishValue = state.fish.reduce((sum, f) => sum + getFishSellValue(f), 0);
+  const pearlMult = 1 + getUpgradeLevel(state, 'pearlBoost') * 0.5;
+  const base = Math.max(85, Math.min(2_500_000, Math.round((fishValue * 0.025 + state.tankLevel * 60) * pearlMult)));
+  const roll = 0.75 + rng() * 0.85;
+  return Math.max(60, Math.round(base * roll));
+}
+
+export function getClaimableRewardsCount(state: GameSaveData, nowMs = Date.now()): number {
+  const daily = canClaimDailyReward(state, nowMs) ? 1 : 0;
+  const missions = getMissionStatuses(state, nowMs).filter((m) => m.ready).length;
+  return daily + missions;
+}
+
+export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | null = null): GameSaveData {
+  if (!raw || typeof raw !== 'object') return createInitialSaveState(fallbackProfile);
+  const obj = raw as Record<string, unknown>;
+
+  // Compact Telegram CloudStorage recovery support
+  if (typeof obj.v === 'number' && !Array.isArray(obj.fish)) {
+    const base = createInitialSaveState((obj.p as PlayerProfile) ?? fallbackProfile);
+    return {
+      ...base,
+      balance: typeof obj.b === 'number' ? Math.max(0, Math.round(obj.b)) : base.balance,
+      dayCount: typeof obj.d === 'number' ? Math.max(1, Math.floor(obj.d)) : base.dayCount,
+      totalElapsedMs: typeof obj.e === 'number' ? Math.max(0, obj.e) : 0,
+      lastTickAt: typeof obj.t === 'number' ? obj.t : Date.now(),
+      selectedFoodId: typeof obj.sf === 'string' ? obj.sf : 'food_basic',
+      foodInventory: (obj.fi as Record<string, number>) ?? base.foodInventory,
+      ownedDecorIds: Array.isArray(obj.od) ? (obj.od as string[]) : base.ownedDecorIds,
+      activeDecorIds: Array.isArray(obj.ad) ? (obj.ad as string[]) : base.activeDecorIds,
+      decorTransforms:
+        obj.dt && typeof obj.dt === 'object'
+          ? (obj.dt as Record<string, { x: number; z: number; rotY: number }>)
+          : base.decorTransforms,
+      muted: Boolean(obj.m),
+    };
+  }
+
+  const validSpecies = new Set(FISH_CATALOG.map((s) => s.id));
+  const validFoods = new Set(FOOD_CATALOG.map((f) => f.id));
+  const validDecors = new Set(DECOR_CATALOG.map((d) => d.id));
+
+  const fish = Array.isArray(obj.fish)
+    ? (obj.fish as OwnedFish[])
+        .filter((f) => Boolean(f && typeof f.uid === 'string' && typeof f.speciesId === 'string'))
+        .map((f) => {
+          const speciesId = resolveSpeciesId(f.speciesId);
+          return { ...f, speciesId };
+        })
+        .filter((f) => validSpecies.has(f.speciesId))
+        .map((f) => {
+          const sp = getSpeciesById(f.speciesId);
+          return {
+            ...f,
+            growth:
+              typeof f.growth === 'number' && Number.isFinite(f.growth)
+                ? Math.max(0.85, Math.min(MAX_FISH_GROWTH, f.growth))
+                : 1.0,
+            hunger:
+              typeof f.hunger === 'number' && Number.isFinite(f.hunger)
+                ? Math.max(0, Math.min(100, f.hunger))
+                : 90,
+            hp:
+              typeof f.hp === 'number' && Number.isFinite(f.hp)
+                ? Math.max(1, Math.min(sp.maxHp, f.hp))
+                : sp.maxHp,
+            lastEggAt:
+              typeof f.lastEggAt === 'number' && Number.isFinite(f.lastEggAt)
+                ? f.lastEggAt
+                : Date.now(),
+          };
+        })
+        .slice(0, MAX_TANK_FISH)
+    : [];
+
+  const eggs = Array.isArray(obj.eggs)
+    ? (obj.eggs as TankEgg[])
+        .filter((e) => Boolean(e && typeof e.uid === 'string' && typeof e.speciesId === 'string'))
+        .map((e) => ({ ...e, speciesId: resolveSpeciesId(e.speciesId) }))
+        .filter((e) => validSpecies.has(e.speciesId))
+        .slice(0, MAX_TANK_EGGS)
+    : [];
+
+  const carcasses = Array.isArray(obj.carcasses)
+    ? (obj.carcasses as TankCarcass[])
+        .filter((c) => Boolean(c && typeof c.uid === 'string' && typeof c.speciesId === 'string'))
+        .map((c) => ({ ...c, speciesId: resolveSpeciesId(c.speciesId) }))
+        .filter((c) => validSpecies.has(c.speciesId))
+        .slice(0, MAX_TANK_CARCASSES)
+    : [];
+
+  const foodInventory: Record<string, number> = { food_basic: 6 };
+  if (obj.foodInventory && typeof obj.foodInventory === 'object') {
+    for (const [k, v] of Object.entries(obj.foodInventory as Record<string, unknown>)) {
+      if (validFoods.has(k) && typeof v === 'number' && Number.isFinite(v)) {
+        foodInventory[k] = Math.max(0, Math.round(v));
+      }
+    }
+  }
+
+  const ownedDecorIds = Array.isArray(obj.ownedDecorIds)
+    ? Array.from(new Set((obj.ownedDecorIds as string[]).filter((id) => validDecors.has(id))))
+    : ['decor_chest'];
+  const activeDecorIds = Array.isArray(obj.activeDecorIds)
+    ? (obj.activeDecorIds as string[]).filter((id) => ownedDecorIds.includes(id))
+    : ownedDecorIds.includes('decor_chest')
+    ? ['decor_chest']
+    : [];
+
+  const rawProfile = obj.profile as PlayerProfile | null | undefined;
+  const profile =
+    rawProfile && typeof rawProfile.id === 'string' && typeof rawProfile.name === 'string'
+      ? rawProfile
+      : fallbackProfile;
+
+  const selectedFoodId =
+    typeof obj.selectedFoodId === 'string' && validFoods.has(obj.selectedFoodId)
+      ? obj.selectedFoodId
+      : 'food_basic';
+
+  const fresh = createInitialSaveState(profile);
+  const now = Date.now();
+
+  const rawLang = obj.language;
+  const language: 'tr' | 'az' | 'en' | null =
+    rawLang === 'tr' || rawLang === 'az' || rawLang === 'en' ? rawLang : null;
+
+  const rawLevel = typeof obj.tankLevel === 'number' && Number.isFinite(obj.tankLevel)
+    ? Math.max(1, Math.min(TANK_UPGRADES.length, Math.floor(obj.tankLevel)))
+    : 1;
+
+  const rawStorageLevel = typeof obj.storageLevel === 'number' && Number.isFinite(obj.storageLevel)
+    ? Math.max(1, Math.min(STORAGE_UPGRADES.length, Math.floor(obj.storageLevel)))
+    : 1;
+
+  const storedFish = Array.isArray(obj.storedFish)
+    ? (obj.storedFish as OwnedFish[])
+        .filter((f) => Boolean(f && typeof f.uid === 'string' && typeof f.speciesId === 'string'))
+        .map((f) => ({ ...f, speciesId: resolveSpeciesId(f.speciesId) }))
+        .filter((f) => validSpecies.has(f.speciesId))
+        .map((f) => {
+          const sp = getSpeciesById(f.speciesId);
+          return {
+            ...f,
+            growth:
+              typeof f.growth === 'number' && Number.isFinite(f.growth)
+                ? Math.max(0.85, Math.min(MAX_FISH_GROWTH, f.growth))
+                : 1.0,
+            hunger:
+              typeof f.hunger === 'number' && Number.isFinite(f.hunger)
+                ? Math.max(0, Math.min(100, f.hunger))
+                : 90,
+            hp:
+              typeof f.hp === 'number' && Number.isFinite(f.hp)
+                ? Math.max(1, Math.min(sp.maxHp, f.hp))
+                : sp.maxHp,
+            lastEggAt:
+              typeof f.lastEggAt === 'number' && Number.isFinite(f.lastEggAt)
+                ? f.lastEggAt
+                : Date.now(),
+          };
+        })
+        .slice(0, MAX_STORED_FISH)
+    : [];
+
+  const decorTransforms: Record<string, { x: number; z: number; rotY: number }> = {};
+  if (obj.decorTransforms && typeof obj.decorTransforms === 'object') {
+    for (const [id, raw] of Object.entries(obj.decorTransforms as Record<string, unknown>)) {
+      if (!validDecors.has(id) || !raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      if (typeof r.x === 'number' && typeof r.z === 'number' && Number.isFinite(r.x) && Number.isFinite(r.z)) {
+        decorTransforms[id] = {
+          x: Math.max(-74, Math.min(74, r.x)),
+          z: Math.max(-12, Math.min(10, r.z)),
+          rotY: typeof r.rotY === 'number' && Number.isFinite(r.rotY) ? r.rotY : 0,
+        };
+      }
+    }
+  }
+
+  return {
+    version: SAVE_VERSION,
+    profile,
+    language,
+    tankLevel: rawLevel,
+    storageLevel: rawStorageLevel,
+    balance: typeof obj.balance === 'number' && Number.isFinite(obj.balance) ? Math.max(0, Math.round(obj.balance)) : fresh.balance,
+    dayCount: typeof obj.dayCount === 'number' && Number.isFinite(obj.dayCount) ? Math.max(1, Math.floor(obj.dayCount)) : 1,
+    totalElapsedMs: typeof obj.totalElapsedMs === 'number' && Number.isFinite(obj.totalElapsedMs) ? Math.max(0, obj.totalElapsedMs) : 0,
+    lastTickAt: typeof obj.lastTickAt === 'number' && Number.isFinite(obj.lastTickAt) ? obj.lastTickAt : now,
+    selectedFoodId,
+    foodInventory,
+    ownedDecorIds,
+    activeDecorIds,
+    decorTransforms,
+    fish: Array.isArray(obj.fish) ? fish : fresh.fish,
+    storedFish,
+    eggs,
+    carcasses,
+    totalEggsSold: typeof obj.totalEggsSold === 'number' ? Math.max(0, Math.round(obj.totalEggsSold)) : 0,
+    totalFishSold: typeof obj.totalFishSold === 'number' ? Math.max(0, Math.round(obj.totalFishSold)) : 0,
+    totalCasesOpened: typeof obj.totalCasesOpened === 'number' ? Math.max(0, Math.round(obj.totalCasesOpened)) : 0,
+    totalFishDied: typeof obj.totalFishDied === 'number' ? Math.max(0, Math.round(obj.totalFishDied)) : 0,
+    totalPredatorKills: typeof obj.totalPredatorKills === 'number' ? Math.max(0, Math.round(obj.totalPredatorKills)) : 0,
+    totalCarcassesCleaned: typeof obj.totalCarcassesCleaned === 'number' ? Math.max(0, Math.round(obj.totalCarcassesCleaned)) : 0,
+    bestDropValue: typeof obj.bestDropValue === 'number' ? Math.max(0, Math.round(obj.bestDropValue)) : 0,
+    muted: Boolean(obj.muted),
+    lastWheelMultiplier:
+      typeof obj.lastWheelMultiplier === 'number' && Number.isFinite(obj.lastWheelMultiplier)
+        ? obj.lastWheelMultiplier
+        : null,
+    lastWheelSpinAt:
+      typeof obj.lastWheelSpinAt === 'number' && Number.isFinite(obj.lastWheelSpinAt)
+        ? Math.max(0, obj.lastWheelSpinAt)
+        : 0,
+    wheelWindowStartAt:
+      typeof obj.wheelWindowStartAt === 'number' && Number.isFinite(obj.wheelWindowStartAt)
+        ? Math.max(0, obj.wheelWindowStartAt)
+        : 0,
+    wheelSpinsUsedInWindow:
+      typeof obj.wheelSpinsUsedInWindow === 'number' && Number.isFinite(obj.wheelSpinsUsedInWindow)
+        ? Math.max(0, Math.min(WHEEL_MAX_SPINS, Math.floor(obj.wheelSpinsUsedInWindow)))
+        : 0,
+    wheelFreeSpins: 0,
+    wheelFreeSpinBet: 0,
+    qualityMode:
+      obj.qualityMode === 'low' || obj.qualityMode === 'high' || obj.qualityMode === 'auto'
+        ? obj.qualityMode
+        : 'auto',
+    lastIncomeClaimAt:
+      typeof obj.lastIncomeClaimAt === 'number' && Number.isFinite(obj.lastIncomeClaimAt)
+        ? obj.lastIncomeClaimAt
+        : now,
+    pendingWheelWin:
+      obj.pendingWheelWin &&
+      typeof obj.pendingWheelWin === 'object' &&
+      typeof (obj.pendingWheelWin as Record<string, unknown>).ticketId === 'string' &&
+      typeof (obj.pendingWheelWin as Record<string, unknown>).winAmount === 'number' &&
+      (obj.pendingWheelWin as Record<string, unknown>).winAmount as number > 0
+        ? {
+            ticketId: String((obj.pendingWheelWin as Record<string, unknown>).ticketId),
+            winAmount: Math.round(Number((obj.pendingWheelWin as Record<string, unknown>).winAmount)),
+            bet: Math.max(0, Math.round(Number((obj.pendingWheelWin as Record<string, unknown>).bet ?? 0))),
+            multiplier: Number((obj.pendingWheelWin as Record<string, unknown>).multiplier ?? 0),
+          }
+        : null,
+    lastDailyRewardDay: typeof obj.lastDailyRewardDay === 'string' ? obj.lastDailyRewardDay : null,
+    dailyRewardStreak:
+      typeof obj.dailyRewardStreak === 'number' && Number.isFinite(obj.dailyRewardStreak)
+        ? Math.max(0, Math.floor(obj.dailyRewardStreak))
+        : 0,
+    missionDay: typeof obj.missionDay === 'string' ? obj.missionDay : null,
+    missionProgress:
+      obj.missionProgress && typeof obj.missionProgress === 'object'
+        ? (Object.fromEntries(
+            Object.entries(obj.missionProgress as Record<string, unknown>)
+              .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
+              .map(([k, v]) => [k, Math.max(0, Math.floor(v as number))])
+          ) as Record<string, number>)
+        : {},
+    missionClaimed: Array.isArray(obj.missionClaimed)
+      ? (obj.missionClaimed as unknown[]).filter((x): x is string => typeof x === 'string')
+      : [],
+    totalPearlsCollected:
+      typeof obj.totalPearlsCollected === 'number' && Number.isFinite(obj.totalPearlsCollected)
+        ? Math.max(0, Math.floor(obj.totalPearlsCollected))
+        : 0,
+    totalWheelSpins:
+      typeof obj.totalWheelSpins === 'number' && Number.isFinite(obj.totalWheelSpins)
+        ? Math.max(0, Math.floor(obj.totalWheelSpins))
+        : 0,
+    ownedThemeIds: (() => {
+      const validThemes = new Set(TANK_THEMES.map((t) => t.id));
+      const baseSet = new Set<string>(['ocean_blue']);
+      if (Array.isArray(obj.ownedThemeIds)) {
+        for (const id of obj.ownedThemeIds) {
+          if (typeof id === 'string' && validThemes.has(id)) baseSet.add(id);
+        }
+      }
+      return Array.from(baseSet);
+    })(),
+    activeThemeId: (() => {
+      const validThemes = new Set(TANK_THEMES.map((t) => t.id));
+      return typeof obj.activeThemeId === 'string' && validThemes.has(obj.activeThemeId)
+        ? obj.activeThemeId
+        : 'ocean_blue';
+    })(),
+    upgrades: (() => {
+      const validIds = new Set(UPGRADE_TRACKS.map((u) => u.id));
+      const clean: Partial<Record<UpgradeTrackId, number>> = {};
+      if (obj.upgrades && typeof obj.upgrades === 'object') {
+        for (const [k, v] of Object.entries(obj.upgrades as Record<string, unknown>)) {
+          if (validIds.has(k as UpgradeTrackId) && typeof v === 'number' && Number.isFinite(v)) {
+            const def = UPGRADE_TRACKS.find((u) => u.id === k);
+            clean[k as UpgradeTrackId] = Math.max(0, Math.min(def?.maxLevel ?? 5, Math.floor(v)));
+          }
+        }
+      }
+      return clean;
+    })(),
+  };
+}
+
+export function getCaseDropStats(caseId: string): { rarity: RarityId; percent: number }[] {
+  const caseDef = getCaseById(caseId);
+  const norm = normalizeOdds(caseDef.odds);
+  return RARITY_ORDER.map((rarity) => ({
+    rarity,
+    percent: Number((norm[rarity] * 100).toFixed(1)),
+  })).filter((row) => row.percent > 0);
+}
+
+export function getDefaultCase(): CaseDefinition {
+  return CASE_CATALOG[0];
+}

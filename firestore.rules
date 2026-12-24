@@ -1,0 +1,285 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidPlayer(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'balance', 'netWorth', 'fishCount', 'tankLevel', 'fish', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'telegramId', 'telegramUsername', 'telegramUsernameLower',
+          'balance', 'netWorth', 'fishCount', 'tankLevel', 'storageLevel',
+          'activeThemeId', 'ownedThemeIds', 'ownedDecorIds', 'activeDecorIds',
+          'decorTransforms', 'foodInventory', 'fish', 'storedFish', 'upgrades',
+          'wheelWindowStartAt', 'wheelSpinsUsedInWindow',
+          'totalCasesOpened', 'totalFishSold', 'totalEggsSold', 'totalPearlsCollected',
+          'bestDropValue', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && isValidOptionalString(data, 'telegramId', 32)
+        && isValidOptionalString(data, 'telegramUsername', 40)
+        && isValidOptionalString(data, 'telegramUsernameLower', 40)
+        && isValidOptionalString(data, 'activeThemeId', 64)
+        && data.balance is number && data.balance >= 0 && data.balance <= 1000000000
+        && data.netWorth is number && data.netWorth >= 0 && data.netWorth <= 5000000000
+        && data.fishCount is number && data.fishCount >= 0 && data.fishCount <= 1200
+        && data.tankLevel is number && data.tankLevel >= 1 && data.tankLevel <= 20
+        && data.fish is list && data.fish.size() <= 120
+        && (!('storedFish' in data) || (data.storedFish is list && data.storedFish.size() <= 1000))
+        && (!('ownedDecorIds' in data) || (data.ownedDecorIds is list && data.ownedDecorIds.size() <= 100))
+        && (!('activeDecorIds' in data) || (data.activeDecorIds is list && data.activeDecorIds.size() <= 100))
+        && (!('ownedThemeIds' in data) || (data.ownedThemeIds is list && data.ownedThemeIds.size() <= 30))
+        && (!('wheelSpinsUsedInWindow' in data) || (data.wheelSpinsUsedInWindow is number && data.wheelSpinsUsedInWindow >= 0 && data.wheelSpinsUsedInWindow <= 10));
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll([
+          'sellerUid', 'sellerName', 'sellerUsername', 'sellerTelegramId',
+          'fish', 'speciesId', 'speciesName', 'speciesNameLower',
+          'rarity', 'fromCase', 'askPrice', 'status', 'buyerUid', 'soldPrice',
+          'offerCount', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sellerUid', 'sellerName', 'sellerUsername', 'sellerTelegramId',
+          'fish', 'speciesId', 'speciesName', 'speciesNameLower',
+          'rarity', 'fromCase', 'askPrice', 'status', 'buyerUid', 'soldPrice',
+          'offerCount', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.sellerUid is string && data.sellerUid.size() > 0 && data.sellerUid.size() <= 128
+        && data.sellerName is string && data.sellerName.size() <= 40
+        && data.sellerUsername is string && data.sellerUsername.size() <= 40
+        && data.sellerTelegramId is string && data.sellerTelegramId.size() <= 32
+        && data.fish is map
+        && data.speciesId is string && data.speciesId.size() > 0 && data.speciesId.size() <= 64
+        && data.speciesName is string && data.speciesName.size() > 0 && data.speciesName.size() <= 80
+        && data.speciesNameLower is string && data.speciesNameLower.size() <= 80
+        && data.rarity in ['common', 'rare', 'epic', 'legendary', 'gold']
+        && data.fromCase is bool
+        && data.askPrice is number && data.askPrice >= 1 && data.askPrice <= 100000000
+        && data.status in ['open', 'sold', 'cancelled']
+        && data.buyerUid is string && data.buyerUid.size() <= 128
+        && data.soldPrice is number && data.soldPrice >= 0 && data.soldPrice <= 100000000
+        && data.offerCount is number && data.offerCount >= 0 && data.offerCount <= 10000
+        && data.createdAtMs is number;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll([
+          'listingId', 'listingSpeciesName', 'listingRarity',
+          'sellerUid', 'buyerUid', 'buyerName', 'buyerUsername',
+          'amount', 'message', 'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId', 'listingSpeciesName', 'listingRarity',
+          'sellerUid', 'buyerUid', 'buyerName', 'buyerUsername',
+          'amount', 'message', 'status', 'createdAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.listingId)
+        && data.listingSpeciesName is string && data.listingSpeciesName.size() <= 80
+        && data.listingRarity in ['common', 'rare', 'epic', 'legendary', 'gold']
+        && data.sellerUid is string && data.sellerUid.size() > 0 && data.sellerUid.size() <= 128
+        && data.buyerUid is string && data.buyerUid.size() > 0 && data.buyerUid.size() <= 128
+        && data.buyerName is string && data.buyerName.size() <= 40
+        && data.buyerUsername is string && data.buyerUsername.size() <= 40
+        && data.amount is number && data.amount >= 1 && data.amount <= 100000000
+        && data.message is string && data.message.size() <= 160
+        && data.status in ['pending', 'accepted', 'rejected', 'cancelled', 'refunded']
+        && data.createdAtMs is number;
+    }
+
+    function isValidInboxEvent(data) {
+      return data.keys().hasAll([
+          'type', 'fromUid', 'fromName', 'fromUsername', 'title', 'detail', 'amount', 'read', 'createdAtMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'type', 'fromUid', 'fromName', 'fromUsername', 'title', 'detail', 'amount', 'read', 'createdAtMs', 'createdAt'
+        ])
+        && data.type in ['money_received', 'fish_gift', 'food_gift', 'market_sold', 'market_offer', 'offer_accepted', 'offer_rejected']
+        && data.fromUid is string && data.fromUid.size() > 0 && data.fromUid.size() <= 128
+        && data.fromName is string && data.fromName.size() <= 40
+        && data.fromUsername is string && data.fromUsername.size() <= 40
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 80
+        && data.detail is string && data.detail.size() <= 200
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && data.read is bool
+        && data.createdAtMs is number;
+    }
+
+    // /players/{uid}: public aquarium & leaderboard profile (NO email/phone PII!)
+    match /players/{uid} {
+      allow get: if isValidId(uid);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidPlayer(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().balance <= 1000
+        && incoming().updatedAt == request.time
+        && (!('createdAt' in incoming()) || incoming().createdAt == request.time);
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidPlayer(incoming())
+        && incoming().uid == existing().uid
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: owner saves their own aquarium state
+          request.auth.uid == uid
+          // Tier 2: peer credit during atomic gift / money transfer / marketplace trade
+          // Peer can ONLY increase balance / netWorth or deliver gifted/bought fish/food — never drain!
+          || (
+            request.auth.uid != uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'netWorth', 'fish', 'storedFish', 'fishCount', 'foodInventory', 'updatedAt'])
+            && incoming().balance >= existing().balance
+          )
+        );
+      allow delete: if false;
+    }
+
+    // /marketListings/{listingId}
+    match /marketListings/{listingId} {
+      allow get: if isValidId(listingId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().sellerUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().buyerUid == ''
+        && incoming().soldPrice == 0
+        && incoming().offerCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidListing(incoming())
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'open'
+        && (
+          // Action: Seller cancels open listing
+          (
+            request.auth.uid == existing().sellerUid
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Action: Seller accepts an offer (marks sold)
+          || (
+            request.auth.uid == existing().sellerUid
+            && incoming().status == 'sold'
+            && incoming().buyerUid != ''
+            && incoming().soldPrice > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerUid', 'soldPrice', 'updatedAt'])
+          )
+          // Action: Buyer buys now at exact asking price
+          || (
+            request.auth.uid != existing().sellerUid
+            && incoming().status == 'sold'
+            && incoming().buyerUid == request.auth.uid
+            && incoming().soldPrice == existing().askPrice
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerUid', 'soldPrice', 'updatedAt'])
+          )
+          // Action: Buyer increments offerCount when creating an offer
+          || (
+            request.auth.uid != existing().sellerUid
+            && incoming().status == 'open'
+            && incoming().offerCount == existing().offerCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['offerCount', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // /marketOffers/{offerId}
+    match /marketOffers/{offerId} {
+      allow get: if isSignedIn() && isValidId(offerId) && (existing().buyerUid == request.auth.uid || existing().sellerUid == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.buyerUid == request.auth.uid || resource.data.sellerUid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(offerId)
+        && isValidOffer(incoming())
+        && incoming().buyerUid == request.auth.uid
+        && incoming().buyerUid != incoming().sellerUid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/marketListings/$(incoming().listingId));
+
+      allow update: if isVerifiedUser()
+        && isValidId(offerId)
+        && isValidOffer(incoming())
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().listingId == existing().listingId
+        && incoming().amount == existing().amount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && (
+          // Seller accepts or rejects
+          (
+            request.auth.uid == existing().sellerUid
+            && incoming().status in ['accepted', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Buyer cancels or claims refund after listing closes
+          || (
+            request.auth.uid == existing().buyerUid
+            && incoming().status in ['cancelled', 'refunded']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // /inbox/{uid}/events/{eventId}
+    match /inbox/{uid}/events/{eventId} {
+      allow get: if isSignedIn() && isValidId(uid) && isValidId(eventId) && request.auth.uid == uid;
+      allow list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidId(eventId)
+        && isValidInboxEvent(incoming())
+        && incoming().fromUid == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidId(eventId)
+        && request.auth.uid == uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+      allow delete: if isSignedIn() && isValidId(uid) && isValidId(eventId) && request.auth.uid == uid;
+    }
+  }
+}

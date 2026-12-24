@@ -1,0 +1,123 @@
+{
+  "entities": {
+    "Player": {
+      "title": "Player",
+      "description": "Public aquarium state, balance, inventory, Telegram identity, and stats for one player.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "telegramId": { "type": "string", "maxLength": 32 },
+        "telegramUsername": { "type": "string", "maxLength": 40 },
+        "telegramUsernameLower": { "type": "string", "maxLength": 40 },
+        "balance": { "type": "number" },
+        "netWorth": { "type": "number" },
+        "fishCount": { "type": "number" },
+        "tankLevel": { "type": "number" },
+        "storageLevel": { "type": "number" },
+        "activeThemeId": { "type": "string", "maxLength": 64 },
+        "ownedThemeIds": { "type": "array" },
+        "ownedDecorIds": { "type": "array" },
+        "activeDecorIds": { "type": "array" },
+        "decorTransforms": { "type": "object" },
+        "foodInventory": { "type": "object" },
+        "fish": { "type": "array" },
+        "storedFish": { "type": "array" },
+        "upgrades": { "type": "object" },
+        "wheelWindowStartAt": { "type": "number" },
+        "wheelSpinsUsedInWindow": { "type": "number" },
+        "totalCasesOpened": { "type": "number" },
+        "totalFishSold": { "type": "number" },
+        "totalEggsSold": { "type": "number" },
+        "totalPearlsCollected": { "type": "number" },
+        "bestDropValue": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "balance", "netWorth", "fishCount", "tankLevel", "fish", "updatedAt"]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Player-to-player fish marketplace listing with escrow fish payload.",
+      "type": "object",
+      "properties": {
+        "sellerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "maxLength": 40 },
+        "sellerUsername": { "type": "string", "maxLength": 40 },
+        "sellerTelegramId": { "type": "string", "maxLength": 32 },
+        "fish": { "type": "object" },
+        "speciesId": { "type": "string", "maxLength": 64 },
+        "speciesName": { "type": "string", "maxLength": 80 },
+        "speciesNameLower": { "type": "string", "maxLength": 80 },
+        "rarity": { "type": "string", "enum": ["common", "rare", "epic", "legendary", "gold"] },
+        "fromCase": { "type": "boolean" },
+        "askPrice": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "sold", "cancelled"] },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "soldPrice": { "type": "number" },
+        "offerCount": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerUid", "fish", "speciesId", "speciesName", "rarity", "askPrice", "status", "createdAtMs", "updatedAt"]
+    },
+    "MarketOffer": {
+      "title": "MarketOffer",
+      "description": "Escrowed buyer price offer on a marketplace listing.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingSpeciesName": { "type": "string", "maxLength": 80 },
+        "listingRarity": { "type": "string", "enum": ["common", "rare", "epic", "legendary", "gold"] },
+        "sellerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "maxLength": 40 },
+        "buyerUsername": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "message": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "cancelled", "refunded"] },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "sellerUid", "buyerUid", "amount", "status", "createdAtMs", "updatedAt"]
+    },
+    "InboxEvent": {
+      "title": "InboxEvent",
+      "description": "Notification event for received money, gifts, and marketplace trade updates.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["money_received", "fish_gift", "food_gift", "market_sold", "market_offer", "offer_accepted", "offer_rejected"] },
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "fromName": { "type": "string", "maxLength": 40 },
+        "fromUsername": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 80 },
+        "detail": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "read": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "fromUid", "title", "detail", "read", "createdAtMs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "Public game aquarium state, Telegram identity, balance, and leaderboard stats (zero email/phone PII)."
+    },
+    "/marketListings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketListing" },
+      "description": "Online player-to-player marketplace listings."
+    },
+    "/marketOffers/{offerId}": {
+      "schema": { "$ref": "#/entities/MarketOffer" },
+      "description": "Price offers placed by buyers on marketplace listings (top-level for fast seller & buyer queries)."
+    },
+    "/inbox/{uid}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/InboxEvent" },
+      "description": "Per-player inbox notifications for gifts, transfers, and trade results."
+    }
+  }
+}
