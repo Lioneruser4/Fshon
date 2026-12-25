@@ -236,7 +236,7 @@ export interface CaseDefinition {
   minValueRatio?: number; // Minimum item value guaranteed as fraction of case price (e.g. 0.5 = 50%)
   ultraDropId?: string; // Optional ultra-rare apex fish ID
   ultraDropChance?: number; // Exact probability 0..1 of winning ultraDropId
-  goldDropWeights?: Record<string, number>; // Exact probability (0..1) per gold fish ID summing to 0.01 (1%)
+  goldDropWeights?: Record<string, number>; // Exact probability (0..1) per gold fish ID
   dropPool: string[];
 }
 
