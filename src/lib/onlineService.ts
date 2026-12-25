@@ -78,6 +78,9 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
     hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100))),
     hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
   };
+  if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {
+    compact.rolledSellPrice = Math.round(f.rolledSellPrice);
+  }
   return compact;
 }
 
@@ -94,6 +97,10 @@ function expandFishFromCloud(raw: OwnedFish): OwnedFish {
     hunger: typeof raw.hunger === 'number' ? raw.hunger : 100,
     hp: typeof raw.hp === 'number' ? raw.hp : sp.maxHp,
     lastEggAt: typeof raw.lastEggAt === 'number' ? raw.lastEggAt : undefined,
+    rolledSellPrice:
+      typeof raw.rolledSellPrice === 'number' && raw.rolledSellPrice > 0
+        ? Math.round(raw.rolledSellPrice)
+        : undefined,
   };
 }
 
@@ -164,6 +171,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     telegramId,
     telegramUsername,
     telegramUsernameLower: telegramUsername.toLowerCase(),
+    hideTelegram: Boolean(state.profile?.hideTelegram),
     balance,
     netWorth,
     fishCount: fish.length + storedFish.length,
@@ -245,6 +253,7 @@ export async function loadOnlinePlayersBatch(uids: string[]): Promise<Leaderboar
           displayName: String(data.displayName || 'Kaptan'),
           telegramId: String(data.telegramId || ''),
           telegramUsername: String(data.telegramUsername || ''),
+          hideTelegram: Boolean(data.hideTelegram),
           balance: Number(data.balance || 0),
           netWorth: Number(data.netWorth || 0),
           fishCount: Number(data.fishCount || 0),
@@ -330,6 +339,10 @@ export function mergeOnlineDocIntoSave(
       username: telegramUsername || base.profile?.username,
       telegramId,
       telegramUsername,
+      hideTelegram:
+        typeof onlineData.hideTelegram === 'boolean'
+          ? onlineData.hideTelegram
+          : Boolean(base.profile?.hideTelegram),
       source: telegramId ? 'telegram' : base.profile?.source || 'local',
       createdAt: base.profile?.createdAt || Date.now(),
     },
@@ -425,25 +438,22 @@ export function mergeOnlineDocIntoSave(
   };
 }
 
-export async function updateTelegramIdentity(
+export async function updateTelegramVisibility(
   uid: string,
-  displayName: string,
-  telegramIdRaw: string,
-  telegramUsernameRaw: string
-): Promise<{ displayName: string; telegramId: string; telegramUsername: string }> {
-  const cleanName = displayName.trim().slice(0, 40) || 'Kaptan';
-  const telegramId = cleanTelegramId(telegramIdRaw);
-  const telegramUsername = cleanUsername(telegramUsernameRaw);
+  hideTelegram: boolean
+): Promise<boolean> {
+  const clean = Boolean(hideTelegram);
   const path = `players/${uid}`;
   try {
     await updateDoc(doc(db, 'players', uid), {
-      displayName: cleanName,
-      telegramId,
-      telegramUsername,
-      telegramUsernameLower: telegramUsername.toLowerCase(),
+      hideTelegram: clean,
       updatedAt: serverTimestamp(),
     });
-    return { displayName: cleanName, telegramId, telegramUsername };
+    const cached = playerDocCache.get(uid);
+    if (cached) {
+      cacheOnlinePlayer(uid, { ...cached.data, hideTelegram: clean });
+    }
+    return clean;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -455,6 +465,7 @@ export async function loadLeaderboard(
     displayName: string;
     telegramId?: string;
     telegramUsername?: string;
+    hideTelegram?: boolean;
     balance: number;
     netWorth: number;
     fishCount: number;
@@ -475,6 +486,7 @@ export async function loadLeaderboard(
         displayName: String(data.displayName || 'Kaptan'),
         telegramId: String(data.telegramId || ''),
         telegramUsername: String(data.telegramUsername || ''),
+        hideTelegram: Boolean(data.hideTelegram),
         balance: Number(data.balance || 0),
         netWorth: Number(data.netWorth || 0),
         fishCount: Number(data.fishCount || 0),
@@ -494,6 +506,7 @@ export async function loadLeaderboard(
           displayName: localFallback.displayName || 'Kaptan',
           telegramId: localFallback.telegramId || '',
           telegramUsername: localFallback.telegramUsername || '',
+          hideTelegram: Boolean(localFallback.hideTelegram),
           balance: localFallback.balance,
           netWorth: localFallback.netWorth,
           fishCount: localFallback.fishCount,
@@ -523,6 +536,7 @@ export async function loadLeaderboard(
         displayName: String(myData.displayName || 'Kaptan'),
         telegramId: String(myData.telegramId || ''),
         telegramUsername: String(myData.telegramUsername || ''),
+        hideTelegram: Boolean(myData.hideTelegram),
         balance: Number(myData.balance || 0),
         netWorth: myNetWorth,
         fishCount: Number(myData.fishCount || 0),
@@ -570,11 +584,13 @@ export async function searchPlayersByTelegram(
         const snapId = await getDocs(qId);
         for (const d of snapId.docs) {
           const data = d.data();
+          if (data.hideTelegram) continue;
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
             displayName: String(data.displayName || 'Kaptan'),
             telegramId: String(data.telegramId || ''),
             telegramUsername: String(data.telegramUsername || ''),
+            hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
             netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),
@@ -595,11 +611,13 @@ export async function searchPlayersByTelegram(
         for (const d of snapUser.docs) {
           if (resultsMap.has(d.id)) continue;
           const data = d.data();
+          if (data.hideTelegram) continue;
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
             displayName: String(data.displayName || 'Kaptan'),
             telegramId: String(data.telegramId || ''),
             telegramUsername: String(data.telegramUsername || ''),
+            hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
             netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),
@@ -620,6 +638,7 @@ export async function searchPlayersByTelegram(
             displayName: String(data.displayName || 'Kaptan'),
             telegramId: String(data.telegramId || ''),
             telegramUsername: String(data.telegramUsername || ''),
+            hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
             netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),

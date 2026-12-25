@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Gamepad2, Heart, Play, RotateCcw, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Gamepad2, Heart, Play, RotateCcw, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { formatCoins } from '../game/catalog';
 import { LangCode } from '../game/i18n';
@@ -7,6 +7,7 @@ import { LangCode } from '../game/i18n';
 interface StarCatchModalProps {
   lang?: LangCode;
   onComplete: (rewardCash: number, bonusFoodQty: number, score: number) => void;
+  onBack?: () => void;
   onClose: () => void;
 }
 
@@ -46,7 +47,7 @@ interface FloatText {
 
 const GAME_DURATION_SEC = 35;
 
-export function StarCatchModal({ lang = 'tr', onComplete, onClose }: StarCatchModalProps) {
+export function StarCatchModal({ lang = 'tr', onComplete, onBack, onClose }: StarCatchModalProps) {
   const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
   const [phase, setPhase] = useState<'ready' | 'playing' | 'done'>('ready');
   const [hudScore, setHudScore] = useState(0);
@@ -590,6 +591,16 @@ export function StarCatchModal({ lang = 'tr', onComplete, onClose }: StarCatchMo
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-sky-200/15 bg-[#051828]">
           <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label={L('Oyunlar', 'Oyunlar', 'Games')}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
             <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/50 flex items-center justify-center shrink-0">
               <Gamepad2 className="w-5 h-5 text-amber-300" />
             </div>

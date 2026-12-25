@@ -223,14 +223,56 @@ export function makeUid(prefix: string, rand = Math.random): string {
   return `${prefix}_${Date.now().toString(36)}_${uidCounter.toString(36)}_${Math.floor(rand() * 1_000_000).toString(36)}`;
 }
 
+export function hasVariableCasePrice(species: FishSpecies): boolean {
+  if (MARKET_ONLY_GOLD_SPECIES_IDS.has(species.id)) return false;
+  return species.rarity !== 'common';
+}
+
+export function getSpeciesPriceRange(species: FishSpecies): { min: number; max: number } {
+  const base = species.sellPrice;
+  if (!hasVariableCasePrice(species)) {
+    return { min: base, max: base };
+  }
+  const step = base >= 30000 ? 1000 : 500;
+  const min = Math.max(step, Math.floor((base * 0.82) / step) * step);
+  const max = Math.max(min + step, Math.ceil((base * 1.18) / step) * step);
+  return { min, max };
+}
+
+export function formatShortPrice(n: number): string {
+  if (n >= 1000) {
+    const k = n / 1000;
+    const str = Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, '');
+    return `${str}k`;
+  }
+  return String(n);
+}
+
+export function formatSpeciesPriceRange(species: FishSpecies, lang: 'tr' | 'az' | 'en' = 'tr'): string {
+  const { min, max } = getSpeciesPriceRange(species);
+  const prefix = lang === 'en' ? 'Avg' : lang === 'az' ? 'Orta' : 'Ortalama';
+  return `${prefix}: ${formatShortPrice(min)}-${formatShortPrice(max)}$`;
+}
+
+export function rollSpeciesCasePrice(species: FishSpecies, rng: () => number = Math.random): number | undefined {
+  if (!hasVariableCasePrice(species)) return undefined;
+  const { min, max } = getSpeciesPriceRange(species);
+  const step = species.sellPrice >= 30000 ? 1000 : 500;
+  const steps = Math.max(0, Math.round((max - min) / step));
+  return min + Math.floor(rng() * (steps + 1)) * step;
+}
+
 /**
  * Dynamic sell value grows as the player feeds rarer foods!
  */
 export function getFishSellValue(fish: OwnedFish): number {
   if (fish.source === 'starter') return 0;
   const sp = getSpeciesById(fish.speciesId);
+  const basePrice = typeof fish.rolledSellPrice === 'number' && fish.rolledSellPrice > 0
+    ? fish.rolledSellPrice
+    : sp.sellPrice;
   const mult = Math.pow(Math.max(0.85, fish.growth), 1.3);
-  return Math.max(5, Math.round(sp.sellPrice * mult));
+  return Math.max(5, Math.round(basePrice * mult));
 }
 
 export function recordDiscoveredSpecies(state: GameSaveData, speciesId: string): GameSaveData {
@@ -502,6 +544,7 @@ export function createCaseOpening(
   }
 
   const winnerSpecies = rollFishOutcome(caseDef, rng, false);
+  const rolledSellPrice = rollSpeciesCasePrice(winnerSpecies, rng);
   const strip: RouletteItem[] = [];
   for (let i = 0; i < ROULETTE_LENGTH; i++) {
     if (i === ROULETTE_WINNER_INDEX) {
@@ -529,6 +572,7 @@ export function createCaseOpening(
     winnerQty: 1,
     strip,
     winnerIndex: ROULETTE_WINNER_INDEX,
+    rolledSellPrice,
   };
 }
 
@@ -1077,12 +1121,17 @@ export function placeFishWithAutoStorage(
 export function addCaseFishWithAutoStorage(
   state: GameSaveData,
   speciesId: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  rolledSellPrice?: number
 ):
   | { ok: true; state: GameSaveData; fish: OwnedFish; placement: FishPlacement; swappedOut?: OwnedFish }
   | { ok: false; error: string } {
   const sp = getSpeciesById(speciesId);
-  const newFish = createFishInstance(speciesId, 'case', rng);
+  const baseFish = createFishInstance(speciesId, 'case', rng);
+  const finalRolled = typeof rolledSellPrice === 'number' && rolledSellPrice > 0
+    ? rolledSellPrice
+    : rollSpeciesCasePrice(sp, rng);
+  const newFish: OwnedFish = finalRolled ? { ...baseFish, rolledSellPrice: finalRolled } : baseFish;
   const placed = placeFishWithAutoStorage(state, newFish);
   if (!placed.ok) return placed;
   return {
@@ -1093,7 +1142,7 @@ export function addCaseFishWithAutoStorage(
     state: recordDiscoveredSpecies(
       {
         ...placed.state,
-        bestDropValue: Math.max(placed.state.bestDropValue, sp.sellPrice),
+        bestDropValue: Math.max(placed.state.bestDropValue, finalRolled ?? sp.sellPrice),
       },
       speciesId
     ),

@@ -59,6 +59,7 @@ import {
 import { LangCode, formatHoursLoc, getText, rarityLabel, temperamentLabel } from '../game/i18n';
 import {
   formatDropChance,
+  formatSpeciesPriceRange,
   getCaseGoldBreakdown,
   getCaseMinReturnValue,
   getEggIntervalMsForSpecies,
@@ -66,6 +67,7 @@ import {
   getSpeciesDropChanceInCase,
   getUpgradeLevel,
   getUpgradeNextPrice,
+  hasVariableCasePrice,
   isMarketOnlyFish,
   isMarketOnlySpecies,
 } from '../game/rules';
@@ -314,21 +316,19 @@ export function HudAndDock({
             )}
           </button>
 
-          {onOpenMiniGame && (
-            <button
-              type="button"
-              data-testid="hud-minigame-btn"
-              onClick={() => {
-                soundEngine.playTap();
-                onOpenMiniGame();
-              }}
-              className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-cyan-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-cyan-200 active:scale-[0.96] transition-transform"
-              title={lang === 'en' ? 'Feed & Star Mini Game' : lang === 'az' ? 'Yem & Ulduz Mini Oyunu' : 'Yem & Yıldız Mini Oyunu'}
-            >
-              <Gamepad2 className="w-4 h-4 shrink-0 text-cyan-300" />
-              <span className="hidden lg:inline">{lang === 'en' ? 'Game' : 'Oyun'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="hud-leaderboard-btn"
+            onClick={() => {
+              soundEngine.playTap();
+              onOpenLeaderboard();
+            }}
+            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-sky-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-sky-100 active:scale-[0.96] transition-transform"
+            title={lang === 'en' ? 'Leaderboard' : lang === 'az' ? 'Liderlik Cədvəli' : 'Liderlik Tablosu'}
+          >
+            <Trophy className="w-4 h-4 shrink-0 text-amber-300" />
+            <span className="hidden lg:inline">{lang === 'en' ? 'Ranks' : lang === 'az' ? 'Cədvəl' : 'Liderlik'}</span>
+          </button>
 
           {isAdmin && onOpenAdmin && (
             <button
@@ -360,19 +360,21 @@ export function HudAndDock({
             <span className="hidden sm:inline">{lang === 'en' ? 'Market' : lang === 'az' ? 'Bazar' : 'Pazar'}</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="hud-leaderboard-btn"
-            onClick={() => {
-              soundEngine.playTap();
-              onOpenLeaderboard();
-            }}
-            className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-sky-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-sky-100 active:scale-[0.96] transition-transform"
-            title={lang === 'en' ? 'Leaderboard' : lang === 'az' ? 'Liderlik Cədvəli' : 'Liderlik Tablosu'}
-          >
-            <Trophy className="w-4 h-4 shrink-0 text-amber-300" />
-            <span className="hidden lg:inline">{lang === 'en' ? 'Ranks' : 'Liderlik'}</span>
-          </button>
+          {onOpenMiniGame && (
+            <button
+              type="button"
+              data-testid="hud-minigame-btn"
+              onClick={() => {
+                soundEngine.playTap();
+                onOpenMiniGame();
+              }}
+              className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-cyan-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-cyan-200 active:scale-[0.96] transition-transform"
+              title={lang === 'en' ? 'Feed & Star Mini Game' : lang === 'az' ? 'Yem & Ulduz Mini Oyunu' : 'Yem & Yıldız Mini Oyunu'}
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0 text-cyan-300" />
+              <span className="hidden lg:inline">{lang === 'en' ? 'Game' : 'Oyun'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -875,7 +877,11 @@ export function HudAndDock({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-sky-100/80 font-mono-num">
-                            <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
+                            {hasVariableCasePrice(species) ? (
+                              <strong className="text-[#4ade80]">{formatSpeciesPriceRange(species, lang)}</strong>
+                            ) : (
+                              <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
+                            )}
                             <span className="text-white/30">·</span>
                             <span>{t.eggValue}: <strong className="text-sky-200">{formatCoins(species.eggValue)}</strong></span>
                           </div>
@@ -973,7 +979,11 @@ export function HudAndDock({
                                 })()
                               ) : (
                                 <>
-                                  <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
+                                  {hasVariableCasePrice(species) ? (
+                                    <strong className="text-[#4ade80]">{formatSpeciesPriceRange(species, lang)}</strong>
+                                  ) : (
+                                    <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
+                                  )}
                                   <span className="text-white/30">·</span>
                                   <span>{t.eggValue}: <strong className="text-sky-200">{formatCoins(species.eggValue)}</strong></span>
                                 </>
@@ -1365,10 +1375,10 @@ export function HudAndDock({
                 </div>
               )}
 
-              {/* CASES TAB (Fish + Food Cases) */}
+              {/* CASES TAB (Fish Cases Only) */}
               {activeTab === 'cases' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {[...CASE_CATALOG].sort((a, b) => a.price - b.price).map((caseDef) => {
+                  {[...CASE_CATALOG].filter((c) => c.kind === 'fish').sort((a, b) => a.price - b.price).map((caseDef) => {
                     const canAfford = save.balance >= caseDef.price;
                     return (
                       <div

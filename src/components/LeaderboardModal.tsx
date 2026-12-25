@@ -47,6 +47,7 @@ export function LeaderboardModal({
         displayName: save.profile?.name || 'Kaptan',
         telegramId: save.profile?.telegramId || '',
         telegramUsername: save.profile?.telegramUsername || save.profile?.username || '',
+        hideTelegram: Boolean(save.profile?.hideTelegram),
         balance: save.balance,
         netWorth: calculateNetWorth(save),
         fishCount: save.fish.length + (save.storedFish?.length ?? 0),
@@ -155,11 +156,20 @@ export function LeaderboardModal({
                         {entry.rank}.
                       </span>
                       <div className="min-w-0">
-                        <div className="font-display font-bold text-sm text-white truncate">
-                          {entry.displayName} {isMe ? L('(Sen)', '(Sən)', '(You)') : ''}
+                        <div className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+                          <span className="truncate">
+                            {entry.displayName} {isMe ? L('(Sen)', '(Sən)', '(You)') : ''}
+                          </span>
+                          {entry.hideTelegram && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-700/80 border border-slate-400/35 text-[9px] font-semibold text-slate-200 shrink-0">
+                              {L('Gizli', 'Gizli', 'Hidden')}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-sky-200/70 truncate">
-                          {entry.telegramUsername ? `@${entry.telegramUsername}` : entry.telegramId ? `TG ${entry.telegramId}` : L('Oyuncu', 'Oyunçu', 'Player')} · {entry.fishCount} {L('balık', 'balıq', 'fish')}
+                          {entry.hideTelegram
+                            ? `${entry.fishCount} ${L('balık', 'balıq', 'fish')}`
+                            : `${entry.telegramUsername ? `@${entry.telegramUsername}` : entry.telegramId ? `TG ${entry.telegramId}` : L('Oyuncu', 'Oyunçu', 'Player')} · ${entry.fishCount} ${L('balık', 'balıq', 'fish')}`}
                         </div>
                       </div>
                     </div>
@@ -181,7 +191,7 @@ export function LeaderboardModal({
                             onSendFriendRequest({
                               uid: entry.uid,
                               displayName: entry.displayName,
-                              telegramUsername: entry.telegramUsername,
+                              telegramUsername: entry.hideTelegram ? '' : entry.telegramUsername,
                             })
                           }
                           className="p-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-400 hover:text-[#041824] text-emerald-200 cursor-pointer transition-colors"
@@ -215,9 +225,18 @@ export function LeaderboardModal({
                   {me.rank} {L('sıra', 'yer', 'rank')}
                 </span>
                 <div className="min-w-0">
-                  <div className="font-display font-bold text-sm text-white truncate">{me.displayName}</div>
+                  <div className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+                    <span className="truncate">{me.displayName}</span>
+                    {me.hideTelegram && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-700/80 border border-slate-400/35 text-[9px] font-semibold text-slate-200 shrink-0">
+                        {L('Gizli', 'Gizli', 'Hidden')}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-sky-200/70 truncate">
-                    {me.telegramUsername
+                    {me.hideTelegram
+                      ? L('Telegram bilgilerin gizli', 'Telegram məlumatların gizlidir', 'Telegram details hidden')
+                      : me.telegramUsername
                       ? `@${me.telegramUsername}`
                       : me.telegramId
                       ? `TG ${me.telegramId}`

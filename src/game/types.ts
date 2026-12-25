@@ -24,6 +24,7 @@ export interface PlayerProfile {
   username?: string;
   telegramId?: string;
   telegramUsername?: string;
+  hideTelegram?: boolean;
   source: 'telegram' | 'local';
   createdAt: number;
 }
@@ -190,6 +191,7 @@ export interface OwnedFish {
   hunger: number; // 0..100
   hp: number; // 0..maxHp
   lastEggAt?: number; // timestamp of last laid egg (1 egg every 6 real hours = 2 per 12h)
+  rolledSellPrice?: number; // random base value rolled inside species average range when dropped from a case
 }
 
 export interface TankEgg {
@@ -253,6 +255,7 @@ export interface CaseOpeningResult {
   winnerQty: number;
   strip: RouletteItem[];
   winnerIndex: number;
+  rolledSellPrice?: number;
 }
 
 export interface TankUpgradeTier {

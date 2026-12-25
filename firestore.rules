@@ -25,7 +25,7 @@ service cloud.firestore {
     function isValidPlayer(data) {
       return data.keys().hasAll(['uid', 'displayName', 'balance', 'netWorth', 'fishCount', 'tankLevel', 'fish', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'telegramId', 'telegramUsername', 'telegramUsernameLower',
+          'uid', 'displayName', 'telegramId', 'telegramUsername', 'telegramUsernameLower', 'hideTelegram',
           'balance', 'netWorth', 'fishCount', 'tankLevel', 'storageLevel',
           'activeThemeId', 'ownedThemeIds', 'ownedDecorIds', 'activeDecorIds',
           'decorTransforms', 'foodInventory', 'fish', 'storedFish', 'upgrades',
@@ -41,6 +41,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'telegramId', 32)
         && isValidOptionalString(data, 'telegramUsername', 40)
         && isValidOptionalString(data, 'telegramUsernameLower', 40)
+        && (!('hideTelegram' in data) || data.hideTelegram is bool)
         && isValidOptionalString(data, 'activeThemeId', 64)
         && data.balance is number && data.balance >= 0 && data.balance <= 1000000000
         && data.netWorth is number && data.netWorth >= 0 && data.netWorth <= 5000000000

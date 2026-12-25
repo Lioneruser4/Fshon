@@ -5,8 +5,10 @@ import {
   CheckCheck,
   Clock,
   Eye,
+  EyeOff,
   Gift,
   Loader2,
+  Lock,
   Search,
   Send,
   User,
@@ -38,7 +40,7 @@ import {
   sendFishGiftToPlayer,
   sendFoodGiftToPlayer,
   sendMoneyToPlayer,
-  updateTelegramIdentity,
+  updateTelegramVisibility,
 } from '../lib/onlineService';
 
 export type LocalTransferPatch =
@@ -69,6 +71,7 @@ interface PlayersModalProps {
   onFriendRequestsChanged?: () => void;
   onInboxUnreadChange?: (count: number) => void;
   onVisitPlayer: (targetUid: string) => void;
+  onToggleHideTelegram?: (hidden: boolean) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
 }
@@ -92,6 +95,7 @@ export function PlayersModal({
   onFriendRequestsChanged,
   onInboxUnreadChange,
   onVisitPlayer,
+  onToggleHideTelegram,
   onToast,
   onClose,
 }: PlayersModalProps) {
@@ -112,6 +116,7 @@ export function PlayersModal({
         displayName: String(data.displayName || 'Kaptan'),
         telegramId: String(data.telegramId || ''),
         telegramUsername: String(data.telegramUsername || ''),
+        hideTelegram: Boolean(data.hideTelegram),
         balance: Number(data.balance || 0),
         netWorth: Number(data.netWorth || 0),
         fishCount: Number(data.fishCount || 0),
@@ -144,14 +149,16 @@ export function PlayersModal({
   const [selectedFoodId, setSelectedFoodId] = useState('');
   const [foodQty, setFoodQty] = useState('1');
 
-  // Profile fields
-  const [nameInput, setNameInput] = useState(save.profile?.name || 'Kaptan');
-  const [tgIdInput, setTgIdInput] = useState(
-    save.profile?.telegramId || (save.profile?.id?.startsWith('tg_') ? save.profile.id.replace('tg_', '') : '')
-  );
-  const [tgUserInput, setTgUserInput] = useState(
-    save.profile?.telegramUsername || save.profile?.username || ''
-  );
+  // Read-only Telegram identity (cannot be edited or deleted, only hidden!)
+  const myDisplayName = save.profile?.name || 'Kaptan';
+  const myTgId =
+    save.profile?.telegramId || (save.profile?.id?.startsWith('tg_') ? save.profile.id.replace('tg_', '') : '');
+  const myTgUsername = save.profile?.telegramUsername || save.profile?.username || '';
+  const [hideTg, setHideTg] = useState<boolean>(Boolean(save.profile?.hideTelegram));
+
+  useEffect(() => {
+    setHideTg(Boolean(save.profile?.hideTelegram));
+  }, [save.profile?.hideTelegram]);
 
   const friendUids = save.friendUids ?? [];
   const friendSet = new Set(friendUids);
@@ -226,18 +233,28 @@ export function PlayersModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid, tab, friendUids.length]);
 
-  const handleSaveProfile = async () => {
+  const handleTogglePrivacy = async () => {
+    const nextHide = !hideTg;
     setBusy(true);
     setErrorMsg('');
     try {
+      setHideTg(nextHide);
+      onToggleHideTelegram?.(nextHide);
       const actorUid = uid || (await onEnsurePlayerReady());
-      if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
-      await updateTelegramIdentity(actorUid, nameInput, tgIdInput, tgUserInput);
-      setBusy(false);
-      onSentConfirm('Kaydedildi!', 'Profil ve Telegram bilgilerin güncellendi.');
+      if (actorUid) {
+        await updateTelegramVisibility(actorUid, nextHide);
+      }
+      onToast(
+        nextHide
+          ? L('Telegram ID ve @username gizlendi.', 'Telegram ID və @username gizlədildi.', 'Telegram ID & @username hidden.')
+          : L('Telegram bilgilerin artık görünür.', 'Telegram məlumatların artıq görünür.', 'Telegram details are visible.')
+      );
       void onRefreshOnlineState().catch(() => {});
     } catch (err) {
+      setHideTg(!nextHide);
+      onToggleHideTelegram?.(!nextHide);
       setErrorMsg(getFriendlyErrorMessage(err));
+    } finally {
       setBusy(false);
     }
   };
@@ -651,14 +668,18 @@ export function PlayersModal({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#092438] px-3.5 py-2.5"
                     >
                       <div className="min-w-0">
-                        <div className="font-display font-bold text-sm text-white truncate">{p.displayName}</div>
+                        <div className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+                          <span className="truncate">{p.displayName}</span>
+                          {p.hideTelegram && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-700/80 border border-slate-400/35 text-[9px] font-semibold text-slate-200 shrink-0">
+                              {L('Gizli', 'Gizli', 'Hidden')}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-sky-200/70 truncate font-mono-num">
-                          {p.telegramUsername
-                            ? `@${p.telegramUsername}`
-                            : p.telegramId
-                            ? `TG: ${p.telegramId}`
-                            : 'Oyuncu'}{' '}
-                          · {p.fishCount} balık · {formatCoins(p.netWorth)}
+                          {p.hideTelegram
+                            ? `${p.fishCount} ${L('balık', 'balıq', 'fish')} · ${formatCoins(p.netWorth)}`
+                            : `${p.telegramUsername ? `@${p.telegramUsername}` : p.telegramId ? `TG: ${p.telegramId}` : L('Oyuncu', 'Oyunçu', 'Player')} · ${p.fishCount} ${L('balık', 'balıq', 'fish')} · ${formatCoins(p.netWorth)}`}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -741,7 +762,7 @@ export function PlayersModal({
                     type="text"
                     value={queryText}
                     onChange={(e) => setQueryText(e.target.value)}
-                    placeholder="Telegram ID (ör. 123456789) veya @username..."
+                    placeholder={L('Telegram ID veya @username ara...', 'Telegram ID və ya @username axtar...', 'Search Telegram ID or @username...')}
                     className="w-full pl-9 pr-3 py-2.5 rounded-lg bg-[#092438] border border-white/15 text-xs text-white placeholder-sky-200/40 focus:outline-none focus:border-sky-400"
                   />
                 </div>
@@ -749,7 +770,25 @@ export function PlayersModal({
                   type="submit"
                   className="px-4 py-2.5 rounded-lg bg-sky-400 text-[#041824] text-xs font-bold cursor-pointer shrink-0"
                 >
-                  Ara
+                  {L('Ara', 'Axtar', 'Search')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleTogglePrivacy()}
+                  title={
+                    hideTg
+                      ? L('Gizli — göstermek için dokun', 'Gizlidir — göstərmək üçün toxun', 'Hidden — tap to show')
+                      : L('ID ve @username gizle', 'ID və @username gizlət', 'Hide ID & @username')
+                  }
+                  aria-label={L('Telegram gizle/göster', 'Telegram gizlət/göstər', 'Toggle Telegram privacy')}
+                  className={`px-3 py-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 inline-flex items-center gap-1 ${
+                    hideTg
+                      ? 'bg-slate-700/80 border-slate-400/50 text-slate-100'
+                      : 'bg-[#092438] border-sky-300/35 text-sky-200 hover:bg-white/10'
+                  }`}
+                >
+                  {hideTg ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </form>
 
@@ -772,12 +811,20 @@ export function PlayersModal({
                         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#092438] px-3.5 py-2.5"
                       >
                         <div className="min-w-0">
-                          <div className="font-display font-bold text-sm text-white truncate">
-                            {p.displayName} {isMe ? '(Sen)' : ''}
+                          <div className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+                            <span className="truncate">
+                              {p.displayName} {isMe ? L('(Sen)', '(Sən)', '(You)') : ''}
+                            </span>
+                            {p.hideTelegram && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-700/80 border border-slate-400/35 text-[9px] font-semibold text-slate-200 shrink-0">
+                                {L('Gizli', 'Gizli', 'Hidden')}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-sky-200/70 truncate font-mono-num">
-                            {p.telegramUsername ? `@${p.telegramUsername}` : 'Username yok'} · TG:{' '}
-                            {p.telegramId || '—'} · {formatCoins(p.netWorth)}
+                            {p.hideTelegram
+                              ? formatCoins(p.netWorth)
+                              : `${p.telegramUsername ? `@${p.telegramUsername}` : L('Username yok', 'Username yoxdur', 'No username')} · TG: ${p.telegramId || '—'} · ${formatCoins(p.netWorth)}`}
                           </div>
                         </div>
                         {!isMe && (
@@ -805,7 +852,7 @@ export function PlayersModal({
                                   const ok = await onSendFriendRequest({
                                     uid: p.uid,
                                     displayName: p.displayName,
-                                    telegramUsername: p.telegramUsername,
+                                    telegramUsername: p.hideTelegram ? '' : p.telegramUsername,
                                   });
                                   setBusy(false);
                                   if (ok) void fetchFriendsAndRequests();
@@ -845,52 +892,58 @@ export function PlayersModal({
             </div>
           )}
 
-          {/* PROFILE TAB */}
+          {/* PROFILE TAB (Read-only Telegram identity + Hide/Show toggle ONLY) */}
           {tab === 'profile' && (
             <div className="max-w-md space-y-3">
-              <div>
-                <label className="text-xs text-sky-200/80 block mb-1">Görünür İsim</label>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#092438] border border-white/15 text-sm text-white"
-                />
+              <div className="rounded-xl border border-sky-300/25 bg-[#051828] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-sky-200/85">
+                <Lock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <span>
+                  {L(
+                    'Telegram isim, ID ve kullanıcı adı sabittir; silinemez veya değiştirilemez. İstersen aşağıdan sadece gizleyebilirsin.',
+                    'Telegram ad, ID və istifadəçi adı sabitdir; silinə və ya dəyişdirilə bilməz. İstəsən aşağıdan yalnız gizlədə bilərsən.',
+                    'Telegram name, ID, and username are locked and cannot be edited or deleted. You can only hide them below.'
+                  )}
+                </span>
               </div>
               <div>
-                <label className="text-xs text-sky-200/80 block mb-1">Telegram ID (rakam)</label>
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={tgIdInput}
-                  onChange={(e) => setTgIdInput(e.target.value)}
-                  placeholder="Ör: 123456789"
-                  className="w-full px-3 py-2 rounded-lg bg-[#092438] border border-white/15 text-sm text-white font-mono-num"
-                />
-              </div>
-              <div>
-                <label className="text-xs text-sky-200/80 block mb-1">Telegram Kullanıcı Adı (@ olmadan)</label>
-                <input
-                  type="text"
-                  maxLength={32}
-                  value={tgUserInput}
-                  onChange={(e) => setTgUserInput(e.target.value)}
-                  placeholder="Ör: xaliq_fish"
-                  className="w-full px-3 py-2 rounded-lg bg-[#092438] border border-white/15 text-sm text-white"
-                />
-              </div>
-              <div className="pt-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleSaveProfile()}
-                    className="w-full py-2.5 rounded-lg bg-emerald-400 text-[#041824] font-bold text-xs cursor-pointer"
-                  >
-                    {busy ? L('Kaydediliyor...', 'Saxlanılır...', 'Saving...') : L('Kaydet', 'Saxla', 'Save')}
-                  </button>
+                <div className="text-xs text-sky-200/75 mb-1">{L('Görünür İsim', 'Görünən Ad', 'Display Name')}</div>
+                <div className="w-full px-3 py-2.5 rounded-lg bg-[#092438]/75 border border-white/10 text-sm text-white font-semibold flex items-center justify-between gap-2">
+                  <span className="truncate">{myDisplayName}</span>
+                  <Lock className="w-3.5 h-3.5 text-sky-200/50 shrink-0" />
                 </div>
               </div>
+              <div>
+                <div className="text-xs text-sky-200/75 mb-1">Telegram ID</div>
+                <div className="w-full px-3 py-2.5 rounded-lg bg-[#092438]/75 border border-white/10 text-sm text-white font-mono-num flex items-center justify-between gap-2">
+                  <span className="truncate">{myTgId || '—'}</span>
+                  <Lock className="w-3.5 h-3.5 text-sky-200/50 shrink-0" />
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-sky-200/75 mb-1">Telegram @username</div>
+                <div className="w-full px-3 py-2.5 rounded-lg bg-[#092438]/75 border border-white/10 text-sm text-white flex items-center justify-between gap-2">
+                  <span className="truncate">{myTgUsername ? `@${myTgUsername}` : '—'}</span>
+                  <Lock className="w-3.5 h-3.5 text-sky-200/50 shrink-0" />
+                </div>
+              </div>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleTogglePrivacy()}
+                  className={`w-full py-2.5 px-4 rounded-lg font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-2 border transition-colors ${
+                    hideTg
+                      ? 'bg-slate-700/85 hover:bg-slate-600/85 border-slate-400/50 text-white'
+                      : 'bg-sky-500/20 hover:bg-sky-500/35 border-sky-400/50 text-sky-100'
+                  }`}
+                >
+                  {hideTg ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  {hideTg
+                    ? L('Gizli (Tekrar Göster)', 'Gizlidir (Yenidən Göstər)', 'Hidden (Show Again)')
+                    : L('ID & @username Gizle', 'ID və @username Gizlət', 'Hide ID & @username')}
+                </button>
+              </div>
+            </div>
           )}
 
           {/* INBOX TAB */}

@@ -3,7 +3,7 @@ import { Check, FastForward, Fish, HelpCircle, ShoppingBag, Sparkles, X } from '
 import { soundEngine } from '../game/audio';
 import { formatCoins, getCaseById, getFoodById, getSpeciesById, RARITIES } from '../game/catalog';
 import { LangCode, getText } from '../game/i18n';
-import { formatDropChance, getFoodCaseDropValue, getSpeciesDropChanceInCase, isMarketOnlySpecies } from '../game/rules';
+import { formatDropChance, formatSpeciesPriceRange, getFoodCaseDropValue, getSpeciesDropChanceInCase, hasVariableCasePrice, isMarketOnlySpecies } from '../game/rules';
 import { CaseOpeningResult } from '../game/types';
 import { CaseSvg, CoinSvg, FishPreviewIcon } from './FishPreviewIcon';
 
@@ -11,7 +11,7 @@ interface CaseOpeningModalProps {
   opening: CaseOpeningResult;
   balance: number;
   lang: LangCode;
-  onAddFishToTank: (speciesId: string) => void;
+  onAddFishToTank: (speciesId: string, rolledSellPrice?: number) => void;
   onQuickSellLastFish: (speciesId: string) => void;
   onClaimFood: (foodId: string, qty: number) => void;
   onOpenMarket: () => void;
@@ -102,7 +102,10 @@ export function CaseOpeningModal({
     [isFood, opening.winnerItemId]
   );
   const winnerRarity = RARITIES[isFood ? winnerFood!.rarity : winnerSpecies!.rarity];
-  const winnerValue = isFood ? winnerFood!.packPrice : winnerSpecies!.sellPrice;
+  const winnerSellPrice = !isFood && winnerSpecies
+    ? (opening.rolledSellPrice ?? winnerSpecies.sellPrice)
+    : 0;
+  const winnerValue = isFood ? winnerFood!.packPrice : winnerSellPrice;
   const canOpenAgain = balance >= caseDef.price;
   const isMarketOnly = !isFood && winnerSpecies ? isMarketOnlySpecies(winnerSpecies.id, 'case') : false;
   const winnerDropPct = useMemo(
@@ -122,7 +125,7 @@ export function CaseOpeningModal({
       onClaimFood(winnerFood.id, opening.winnerQty);
       setActionState('claimed');
     } else if (winnerSpecies) {
-      onAddFishToTank(winnerSpecies.id);
+      onAddFishToTank(winnerSpecies.id, opening.rolledSellPrice);
       setActionState('added');
     }
   };
@@ -400,6 +403,8 @@ export function CaseOpeningModal({
                         <div className="text-[10px] font-mono-num" style={{ color: r.color }}>
                           {isMarketOnlySpecies(sp.id, 'case')
                             ? `Çıkma: ${formatDropChance(getSpeciesDropChanceInCase(caseDef, sp.id))}`
+                            : hasVariableCasePrice(sp)
+                            ? formatSpeciesPriceRange(sp, lang)
                             : formatCoins(sp.sellPrice)}
                         </div>
                       </div>
@@ -453,23 +458,30 @@ export function CaseOpeningModal({
                     </span>
                   </div>
                   {!isMarketOnly && (
-                    <div className="flex items-center justify-center gap-4 mt-0.5">
-                      <span className="inline-flex items-center gap-1.5">
-                        <CoinSvg className="w-4 h-4" />
-                        {t.sell}: {formatCoins(winnerSpecies!.sellPrice)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{t.eggValue}: {formatCoins(winnerSpecies!.eggValue)}</span>
-                    </div>
+                    <>
+                      <div className="flex items-center justify-center gap-4 mt-0.5">
+                        <span className="inline-flex items-center gap-1.5">
+                          <CoinSvg className="w-4 h-4" />
+                          {t.sell}: {formatCoins(winnerSellPrice)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{t.eggValue}: {formatCoins(winnerSpecies!.eggValue)}</span>
+                      </div>
+                      {hasVariableCasePrice(winnerSpecies!) && (
+                        <div className="text-[11px] text-sky-200/80 font-mono-num">
+                          {formatSpeciesPriceRange(winnerSpecies!, lang)}
+                        </div>
+                      )}
+                    </>
                   )}
                   <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5 mt-1">
                     <Check className="w-3.5 h-3.5" />
                     {actionState === 'sold'
                       ? (lang === 'en'
-                        ? `Sold (+${formatCoins(winnerSpecies!.sellPrice)})`
+                        ? `Sold (+${formatCoins(winnerSellPrice)})`
                         : lang === 'az'
-                        ? `Satıldı (+${formatCoins(winnerSpecies!.sellPrice)})`
-                        : `Satıldı (+${formatCoins(winnerSpecies!.sellPrice)})`)
+                        ? `Satıldı (+${formatCoins(winnerSellPrice)})`
+                        : `Satıldı (+${formatCoins(winnerSellPrice)})`)
                       : (lang === 'en'
                         ? 'Auto-added to Aquarium / Storage'
                         : lang === 'az'
@@ -487,10 +499,10 @@ export function CaseOpeningModal({
                   ) : winnerSpecies!.rarity === 'gold' ? (
                     <div className="text-xs text-amber-100 bg-amber-950/65 border border-amber-400/45 rounded-lg px-3.5 py-2 mt-1 font-sans leading-relaxed">
                       {lang === 'en'
-                        ? `You can sell this to the game for ${formatCoins(winnerSpecies!.sellPrice)}, or list it on the Market for any price.`
+                        ? `You can sell this to the game for ${formatCoins(winnerSellPrice)}, or list it on the Market for any price.`
                         : lang === 'az'
-                        ? `Bunu oyunun özünə ${formatCoins(winnerSpecies!.sellPrice)} qarşılığında sata bilərsən və ya Bazarda istədiyin qiymətə sata bilərsən.`
-                        : `Bunu oyunun kendisine ${formatCoins(winnerSpecies!.sellPrice)} karşılığında satabilirsin veya Pazarda istediğin fiyata satabilirsin.`}
+                        ? `Bunu oyunun özünə ${formatCoins(winnerSellPrice)} qarşılığında sata bilərsən və ya Bazarda istədiyin qiymətə sata bilərsən.`
+                        : `Bunu oyunun kendisine ${formatCoins(winnerSellPrice)} karşılığında satabilirsin veya Pazarda istediğin fiyata satabilirsin.`}
                     </div>
                   ) : null}
                 </div>
@@ -519,7 +531,7 @@ export function CaseOpeningModal({
                       className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#081f14] bg-[#4ade80] hover:bg-[#86efac] cursor-pointer whitespace-nowrap"
                     >
                       <CoinSvg className="w-4 h-4" />
-                      {lang === 'en' ? 'Sell' : 'Sat'} ({formatCoins(winnerSpecies.sellPrice)})
+                      {lang === 'en' ? 'Sell' : 'Sat'} ({formatCoins(winnerSellPrice)})
                     </button>
                     {winnerSpecies.rarity === 'gold' && (
                       <button

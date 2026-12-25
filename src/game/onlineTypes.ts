@@ -6,6 +6,7 @@ export interface OnlinePlayerDoc {
   telegramId: string;
   telegramUsername: string;
   telegramUsernameLower: string;
+  hideTelegram?: boolean;
   balance: number;
   netWorth: number;
   fishCount: number;
@@ -123,6 +124,7 @@ export interface LeaderboardEntry {
   displayName: string;
   telegramId: string;
   telegramUsername: string;
+  hideTelegram?: boolean;
   balance: number;
   netWorth: number;
   fishCount: number;

@@ -29,7 +29,7 @@ import { MarketplaceModal } from './components/MarketplaceModal';
 import { MoneyWheelModal, WheelSpinTicket } from './components/MoneyWheelModal';
 import { LocalTransferPatch, PlayersModal } from './components/PlayersModal';
 import { RewardsModal } from './components/RewardsModal';
-import { StarCatchModal } from './components/StarCatchModal';
+import { MiniGameHubModal } from './components/MiniGameHubModal';
 import { TitleScreen } from './components/TitleScreen';
 import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './game/aquarium3d';
 import { soundEngine } from './game/audio';
@@ -1270,7 +1270,7 @@ export default function App() {
   );
 
   const handleStarCatchComplete = useCallback(
-    (rewardCash: number, bonusFoodQty: number, score: number) => {
+    (rewardCash: number, bonusFoodQty: number, score: number, gameLabel?: string) => {
       setSave((prev) => ({
         ...prev,
         balance: prev.balance + Math.max(0, Math.round(rewardCash)),
@@ -1283,11 +1283,24 @@ export default function App() {
       }));
       soundEngine.playCoin();
       showToast(
-        `Mini Oyun (${score} puan): +${formatCoins(rewardCash)}${bonusFoodQty > 0 ? ` · Krill x${bonusFoodQty}` : ''}`
+        `${gameLabel || 'Mini Oyun'} (${score} puan): +${formatCoins(rewardCash)}${bonusFoodQty > 0 ? ` · Krill x${bonusFoodQty}` : ''}`
       );
     },
     [showToast]
   );
+
+  const handleToggleHideTelegram = useCallback((hidden: boolean) => {
+    setSave((prev) => {
+      if (!prev.profile) return prev;
+      return {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          hideTelegram: hidden,
+        },
+      };
+    });
+  }, []);
 
   // Admin God Mode Handlers (strictly gated behind isAdmin!)
   const handleAdminAddSelfMoney = useCallback(
@@ -1631,9 +1644,9 @@ export default function App() {
     showToast(`${f.name} x${qty} yem deposuna eklendi!`);
   };
 
-  const handleAddCaseFishWinner = (speciesId: string) => {
+  const handleAddCaseFishWinner = (speciesId: string, rolledSellPrice?: number) => {
     const sp = getSpeciesById(speciesId);
-    const res = addCaseFishWithAutoStorage(saveRef.current, speciesId);
+    const res = addCaseFishWithAutoStorage(saveRef.current, speciesId, Math.random, rolledSellPrice);
     if (!res.ok) {
       showToast(res.error);
       return;
@@ -2337,13 +2350,14 @@ export default function App() {
           onFriendRequestsChanged={() => void refreshFriendRequestsMeta(onlineUid)}
           onInboxUnreadChange={setUnreadInboxCount}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
+          onToggleHideTelegram={handleToggleHideTelegram}
           onToast={showToast}
           onClose={() => setPlayersOpen(false)}
         />
       )}
 
       {miniGameOpen && (
-        <StarCatchModal
+        <MiniGameHubModal
           lang={lang}
           onComplete={handleStarCatchComplete}
           onClose={() => setMiniGameOpen(false)}
