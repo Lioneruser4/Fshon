@@ -434,7 +434,7 @@ function rollFishOutcome(
 ): FishSpecies {
   const goldEntries = getCaseGoldBreakdown(caseDef);
   if (goldEntries.length > 0) {
-    const mult = isTeaserStrip ? 3.0 : 1.0;
+    const mult = isTeaserStrip ? 2.0 : 1.0;
     const r0 = Math.min(0.999999, Math.max(0, rng()));
     let acc = 0;
     for (const entry of goldEntries) {
