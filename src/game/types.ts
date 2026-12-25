@@ -291,6 +291,7 @@ export interface GameSaveData {
   decorTransforms?: Record<string, DecorTransform>;
   fish: OwnedFish[];
   storedFish?: OwnedFish[];
+  pendingFish?: OwnedFish[];
   eggs: TankEgg[];
   carcasses: TankCarcass[];
   totalEggsSold: number;

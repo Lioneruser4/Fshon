@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, FastForward, Fish, HelpCircle, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { Check, Clock, FastForward, Fish, HelpCircle, ShoppingBag, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { formatCoins, getCaseById, getFoodById, getSpeciesById, RARITIES } from '../game/catalog';
 import { LangCode, getText } from '../game/i18n';
@@ -11,8 +11,11 @@ interface CaseOpeningModalProps {
   opening: CaseOpeningResult;
   balance: number;
   lang: LangCode;
+  isCompletelyFull: boolean;
   onAddFishToTank: (speciesId: string, rolledSellPrice?: number) => void;
   onQuickSellLastFish: (speciesId: string) => void;
+  onParkPendingFish: (speciesId: string, rolledSellPrice?: number) => void;
+  onSellPendingFishNow: (speciesId: string, rolledSellPrice?: number) => void;
   onClaimFood: (foodId: string, qty: number) => void;
   onOpenMarket: () => void;
   onOpenAnother: (caseId: string) => void;
@@ -64,8 +67,11 @@ export function CaseOpeningModal({
   opening,
   balance,
   lang,
+  isCompletelyFull,
   onAddFishToTank,
   onQuickSellLastFish,
+  onParkPendingFish,
+  onSellPendingFishNow,
   onClaimFood,
   onOpenMarket,
   onOpenAnother,
@@ -73,7 +79,7 @@ export function CaseOpeningModal({
 }: CaseOpeningModalProps) {
   const t = getText(lang);
   const [phase, setPhase] = useState<'spinning' | 'revealed'>('spinning');
-  const [actionState, setActionState] = useState<'added' | 'sold' | 'claimed'>('added');
+  const [actionState, setActionState] = useState<'added' | 'sold' | 'claimed' | 'pending_choice' | 'parked'>('added');
   const [offsetX, setOffsetX] = useState(0);
   const [fastSpin, setFastSpin] = useState(false);
 
@@ -125,8 +131,12 @@ export function CaseOpeningModal({
       onClaimFood(winnerFood.id, opening.winnerQty);
       setActionState('claimed');
     } else if (winnerSpecies) {
-      onAddFishToTank(winnerSpecies.id, opening.rolledSellPrice);
-      setActionState('added');
+      if (isCompletelyFull) {
+        setActionState('pending_choice');
+      } else {
+        onAddFishToTank(winnerSpecies.id, opening.rolledSellPrice);
+        setActionState('added');
+      }
     }
   };
 
@@ -197,10 +207,15 @@ export function CaseOpeningModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opening]);
 
-  // Safety: if user closes modal while still spinning, still auto-grant the paid winner!
+  // Safety: if user closes modal while still spinning or before choosing, never lose a paid fish!
   const handleClose = () => {
     if (autoGrantedKeyRef.current !== openingUniqueKey) {
       autoGrantWinner();
+      if (!isFood && winnerSpecies && isCompletelyFull) {
+        onParkPendingFish(winnerSpecies.id, opening.rolledSellPrice);
+      }
+    } else if (actionState === 'pending_choice' && !isFood && winnerSpecies) {
+      onParkPendingFish(winnerSpecies.id, opening.rolledSellPrice);
     }
     onClose();
   };
@@ -219,9 +234,22 @@ export function CaseOpeningModal({
 
   const handleSell = () => {
     if (actionState === 'sold' || !winnerSpecies || isMarketOnly) return;
+    if (actionState === 'pending_choice') {
+      setActionState('sold');
+      soundEngine.playCoin();
+      onSellPendingFishNow(winnerSpecies.id, opening.rolledSellPrice);
+      return;
+    }
     setActionState('sold');
     soundEngine.playCoin();
     onQuickSellLastFish(winnerSpecies.id);
+  };
+
+  const handleParkPending = () => {
+    if (actionState !== 'pending_choice' || !winnerSpecies) return;
+    setActionState('parked');
+    soundEngine.playTap();
+    onParkPendingFish(winnerSpecies.id, opening.rolledSellPrice);
   };
 
   return (
@@ -474,20 +502,38 @@ export function CaseOpeningModal({
                       )}
                     </>
                   )}
-                  <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5 mt-1">
-                    <Check className="w-3.5 h-3.5" />
-                    {actionState === 'sold'
-                      ? (lang === 'en'
-                        ? `Sold (+${formatCoins(winnerSellPrice)})`
+                  {actionState === 'pending_choice' ? (
+                    <div className="text-xs font-bold text-amber-200 bg-red-950/75 border border-red-400/50 rounded-lg px-3.5 py-2 mt-1 font-sans leading-relaxed">
+                      {lang === 'en'
+                        ? 'Aquarium and Storage are full — no space! Sell it now or Hold it to claim after making space.'
                         : lang === 'az'
-                        ? `Satıldı (+${formatCoins(winnerSellPrice)})`
-                        : `Satıldı (+${formatCoins(winnerSellPrice)})`)
-                      : (lang === 'en'
-                        ? 'Auto-added to Aquarium / Storage'
-                        : lang === 'az'
-                        ? 'Akvariuma / Anbara avtomatik əlavə edildi'
-                        : 'Akvaryuma / Depoya otomatik eklendi')}
-                  </div>
+                        ? 'Akvarium və Anbar doludur — yeriniz yoxdur! İndi sat və ya beklet (sonra yer açıb götür).'
+                        : 'Akvaryum ve Depo dolu — yeriniz yok! Şimdi sat veya beklet (yer açınca tekrar al).'}
+                    </div>
+                  ) : (
+                    <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5 mt-1">
+                      {actionState === 'parked' ? (
+                        <Clock className="w-3.5 h-3.5 text-amber-300" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5" />
+                      )}
+                      {actionState === 'sold'
+                        ? (lang === 'en'
+                          ? `Sold (+${formatCoins(winnerSellPrice)})`
+                          : `Satıldı (+${formatCoins(winnerSellPrice)})`)
+                        : actionState === 'parked'
+                        ? (lang === 'en'
+                          ? 'Held safely in pending list (Aquarium tab)'
+                          : lang === 'az'
+                          ? 'Gözləmə siyahısına saxlanıldı (Akvarium bölməsi)'
+                          : 'Bekletme listesine alındı (Akvaryum sekmesi)')
+                        : (lang === 'en'
+                          ? 'Auto-added to Aquarium / Storage'
+                          : lang === 'az'
+                          ? 'Akvariuma / Anbara avtomatik əlavə edildi'
+                          : 'Akvaryuma / Depoya otomatik eklendi')}
+                    </div>
+                  )}
                   {isMarketOnly ? (
                     <div className="text-xs text-amber-200 bg-amber-950/65 border border-amber-400/45 rounded-lg px-3.5 py-2 mt-1 font-sans leading-relaxed">
                       {lang === 'en'
@@ -510,7 +556,28 @@ export function CaseOpeningModal({
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">
-              {!isFood && winnerSpecies && actionState !== 'sold' && (
+              {!isFood && winnerSpecies && actionState === 'pending_choice' ? (
+                <>
+                  {!isMarketOnly && (
+                    <button
+                      type="button"
+                      onClick={handleSell}
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#081f14] bg-[#4ade80] hover:bg-[#86efac] cursor-pointer whitespace-nowrap"
+                    >
+                      <CoinSvg className="w-4 h-4" />
+                      {lang === 'en' ? 'Sell' : 'Sat'} ({formatCoins(winnerSellPrice)})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleParkPending}
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#041824] bg-amber-400 hover:bg-amber-300 cursor-pointer whitespace-nowrap"
+                  >
+                    <Clock className="w-4 h-4" />
+                    {lang === 'en' ? 'Hold for Later' : lang === 'az' ? 'Gözlət (Saxla)' : 'Beklet (Sakla)'}
+                  </button>
+                </>
+              ) : !isFood && winnerSpecies && actionState !== 'sold' && actionState !== 'parked' && (
                 isMarketOnly ? (
                   <button
                     type="button"
@@ -552,7 +619,7 @@ export function CaseOpeningModal({
 
               <button
                 type="button"
-                disabled={!canOpenAgain}
+                disabled={!canOpenAgain || actionState === 'pending_choice'}
                 onClick={() => onOpenAnother(caseDef.id)}
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#081726] bg-[#fbbf24] hover:bg-[#fde047] disabled:bg-slate-700 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed transition whitespace-nowrap"
               >

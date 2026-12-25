@@ -1060,11 +1060,16 @@ function findCheapestFishInList(list: OwnedFish[]): OwnedFish | null {
 
 /**
  * Places a newly acquired fish into the aquarium.
- * When the aquarium is full:
- * - If the new fish is strictly more valuable than the cheapest fish in the tank,
- *   it replaces that cheapest fish and the cheapest fish automatically moves to storage (Depo).
- * - Otherwise the new fish automatically goes into storage (Depo).
+ * When the aquarium is full, automatically places it into storage (Depo).
+ * When both aquarium and storage are full, returns an error so no buy/gift/receive happens.
  */
+export function isTankAndStorageFull(state: GameSaveData): boolean {
+  const maxFish = getTankTier(state.tankLevel).maxFish;
+  const stored = state.storedFish ?? [];
+  const maxStorage = getStorageTier(state.storageLevel ?? 1).capacity;
+  return state.fish.length >= maxFish && stored.length >= maxStorage;
+}
+
 export function placeFishWithAutoStorage(
   state: GameSaveData,
   newFish: OwnedFish
@@ -1089,22 +1094,7 @@ export function placeFishWithAutoStorage(
   if (stored.length >= maxStorage) {
     return {
       ok: false,
-      error: `Akvaryum (${maxFish}) ve Depo (${maxStorage}) dolu! Depoyu büyüt veya balık sat.`,
-    };
-  }
-
-  const cheapest = findCheapestFishInList(state.fish);
-  const newVal = getFishSellValue(newFish);
-  if (cheapest && newVal > getFishSellValue(cheapest)) {
-    return {
-      ok: true,
-      placement: 'swapped',
-      swappedOut: cheapest,
-      state: {
-        ...state,
-        fish: [...state.fish.filter((f) => f.uid !== cheapest.uid), newFish],
-        storedFish: [...stored, cheapest],
-      },
+      error: `Akvaryum (${maxFish}) ve Depo (${maxStorage}) dolu! Yer açmak için balık sat veya depoyu büyüt.`,
     };
   }
 
@@ -1146,6 +1136,85 @@ export function addCaseFishWithAutoStorage(
       },
       speciesId
     ),
+  };
+}
+
+export const MAX_PENDING_FISH = 50;
+
+export function parkPendingFish(
+  state: GameSaveData,
+  speciesId: string,
+  rolledSellPrice?: number,
+  rng: () => number = Math.random
+): { state: GameSaveData; fish: OwnedFish } {
+  const sp = getSpeciesById(speciesId);
+  const baseFish = createFishInstance(speciesId, 'case', rng);
+  const finalRolled = typeof rolledSellPrice === 'number' && rolledSellPrice > 0
+    ? rolledSellPrice
+    : rollSpeciesCasePrice(sp, rng);
+  const fish: OwnedFish = finalRolled ? { ...baseFish, rolledSellPrice: finalRolled } : baseFish;
+  const pending = [...(state.pendingFish ?? []), fish].slice(-MAX_PENDING_FISH);
+  return {
+    fish,
+    state: recordDiscoveredSpecies(
+      {
+        ...state,
+        pendingFish: pending,
+        bestDropValue: Math.max(state.bestDropValue, finalRolled ?? sp.sellPrice),
+      },
+      speciesId
+    ),
+  };
+}
+
+export function claimPendingFish(
+  state: GameSaveData,
+  fishUid: string
+):
+  | { ok: true; state: GameSaveData; fish: OwnedFish; placement: FishPlacement }
+  | { ok: false; error: string } {
+  const pending = state.pendingFish ?? [];
+  const target = pending.find((f) => f.uid === fishUid);
+  if (!target) {
+    return { ok: false, error: 'Bekleyen balık bulunamadı.' };
+  }
+  const placed = placeFishWithAutoStorage(state, target);
+  if (!placed.ok) return placed;
+  return {
+    ok: true,
+    fish: target,
+    placement: placed.placement,
+    state: {
+      ...placed.state,
+      pendingFish: pending.filter((f) => f.uid !== fishUid),
+    },
+  };
+}
+
+export function sellPendingFish(
+  state: GameSaveData,
+  fishUid: string
+): { ok: true; state: GameSaveData; earned: number; species: FishSpecies } | { ok: false; error: string } {
+  const pending = state.pendingFish ?? [];
+  const target = pending.find((f) => f.uid === fishUid);
+  if (!target) {
+    return { ok: false, error: 'Bekleyen balık bulunamadı.' };
+  }
+  const species = getSpeciesById(target.speciesId);
+  if (isMarketOnlyFish(target)) {
+    return { ok: false, error: 'Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!' };
+  }
+  const earned = getFishSellValue(target);
+  return {
+    ok: true,
+    earned,
+    species,
+    state: {
+      ...state,
+      balance: state.balance + earned,
+      pendingFish: pending.filter((f) => f.uid !== fishUid),
+      totalFishSold: state.totalFishSold + 1,
+    },
   };
 }
 

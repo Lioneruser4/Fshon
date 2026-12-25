@@ -67,6 +67,7 @@ import {
   claimDailyReward,
   claimFreeStarterPack,
   claimPassiveIncome,
+  claimPendingFish,
   claimProductionIncome,
   consumeFoodUnit,
   createCaseOpening,
@@ -81,14 +82,18 @@ import {
   hatchEgg,
   isAdminProfile,
   isMarketOnlyFish,
+  isMarketOnlySpecies,
+  isTankAndStorageFull,
   moveFishFromStorageToTank,
   moveFishToStorage,
+  parkPendingFish,
   removeFriendFromState,
   sanitizeSaveData,
   sellAllEggs,
   sellDecor,
   sellEgg,
   sellFish,
+  sellPendingFish,
   sellStoredFish,
   spinMoneyWheel,
   toggleDecor,
@@ -158,6 +163,7 @@ function computeSyncFingerprint(s: GameSaveData): string {
     fi: s.foodInventory,
     f: s.fish.map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
     sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
+    pf: (s.pendingFish ?? []).map((x) => [x.uid, x.speciesId, x.rolledSellPrice ?? 0]),
     u: s.upgrades ?? {},
     ww: s.wheelWindowStartAt ?? 0,
     wu: s.wheelSpinsUsedInWindow ?? 0,
@@ -1654,14 +1660,34 @@ export default function App() {
     lastCaseFishUidRef.current = res.fish.uid;
     setSave(res.state);
     soundEngine.playHatch();
-    if (res.placement === 'swapped' && res.swappedOut) {
-      const oldName = getSpeciesById(res.swappedOut.speciesId).name;
-      showToast(`${sp.name} akvaryuma yerleşti! ${oldName} depoya taşındı.`);
-    } else if (res.placement === 'storage') {
+    if (res.placement === 'storage') {
       showToast(`Akvaryum dolu: ${sp.name} otomatik depoya eklendi!`);
     } else {
       showToast(`Kasadan çıkan ${sp.name} akvaryuma eklendi!`);
     }
+  };
+
+  const handleParkPendingFish = (speciesId: string, rolledSellPrice?: number) => {
+    const sp = getSpeciesById(speciesId);
+    const res = parkPendingFish(saveRef.current, speciesId, rolledSellPrice);
+    setSave(res.state);
+    showToast(`${sp.name} bekleme listesine alındı! Akvaryum sekmesinden alabilir veya satabilirsin.`);
+  };
+
+  const handleSellPendingFishNow = (speciesId: string, rolledSellPrice?: number) => {
+    const sp = getSpeciesById(speciesId);
+    if (isMarketOnlySpecies(speciesId, 'case')) {
+      showToast('Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!');
+      return;
+    }
+    const earn = Math.max(1, Math.round(rolledSellPrice ?? sp.sellPrice));
+    setSave((prev) => ({
+      ...prev,
+      balance: prev.balance + earn,
+      totalFishSold: prev.totalFishSold + 1,
+      bestDropValue: Math.max(prev.bestDropValue, earn),
+    }));
+    showToast(`${sp.name} satıldı: +${formatCoins(earn)}`);
   };
 
   const handleQuickSellLastFish = (speciesId: string) => {
@@ -1802,6 +1828,39 @@ export default function App() {
   const handleSellStoredFish = useCallback(
     (fishUid: string) => {
       const res = sellStoredFish(saveRef.current, fishUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playCoin();
+      showToast(`${res.species.name} satıldı: +${formatCoins(res.earned)}`);
+    },
+    [showToast]
+  );
+
+  const handleClaimPendingFish = useCallback(
+    (fishUid: string) => {
+      const res = claimPendingFish(saveRef.current, fishUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playBubble(1.25);
+      const spName = getSpeciesById(res.fish.speciesId).name;
+      showToast(
+        res.placement === 'storage'
+          ? `${spName} depoya alındı!`
+          : `${spName} akvaryuma alındı!`
+      );
+    },
+    [showToast]
+  );
+
+  const handleSellPendingFish = useCallback(
+    (fishUid: string) => {
+      const res = sellPendingFish(saveRef.current, fishUid);
       if (!res.ok) {
         showToast(res.error);
         return;
@@ -2147,6 +2206,8 @@ export default function App() {
           onMoveToStorage={handleMoveToStorage}
           onMoveFromStorage={handleMoveFromStorage}
           onSellStoredFish={handleSellStoredFish}
+          onClaimPendingFish={handleClaimPendingFish}
+          onSellPendingFish={handleSellPendingFish}
           onToggleDockHidden={() => setDockHidden((p) => !p)}
           onToggleMute={() => setSave((p) => ({ ...p, muted: !p.muted }))}
           onPause={() => setScreenState('paused')}
@@ -2280,8 +2341,11 @@ export default function App() {
           opening={activeCase}
           balance={save.balance}
           lang={lang}
+          isCompletelyFull={isTankAndStorageFull(save)}
           onAddFishToTank={handleAddCaseFishWinner}
           onQuickSellLastFish={handleQuickSellLastFish}
+          onParkPendingFish={handleParkPendingFish}
+          onSellPendingFishNow={handleSellPendingFishNow}
           onClaimFood={handleClaimFood}
           onOpenMarket={() => {
             setActiveCase(null);

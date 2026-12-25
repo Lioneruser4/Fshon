@@ -277,15 +277,15 @@ function upgradeToRealisticFishMaterial(
     const pCol = new THREE.Color(species.primaryColor);
     const isRealShark = species.isShark;
     let customEnvMap = 0;
-    let clearcoat = isRealShark ? 0.24 : 0.34;
-    let clearcoatRoughness = isRealShark ? 0.34 : 0.24;
-    let iridescence = isRealShark ? 0.0 : 0.08;
-    let iridescenceIOR = 1.33;
+    let clearcoat = isRealShark ? 0.35 : 0.62;
+    let clearcoatRoughness = isRealShark ? 0.28 : 0.17;
+    let iridescence = isRealShark ? 0.0 : 0.14;
+    let iridescenceIOR = 1.35;
 
-    mat.color.set('#f8fafc');
-    mat.roughness = isRealShark ? 0.58 : 0.46;
-    mat.metalness = isRealShark ? 0.04 : 0.07;
-    mat.normalScale.setScalar(isRealShark ? 1.5 : 1.38);
+    mat.color.set('#f1f5f9');
+    mat.roughness = isRealShark ? 0.44 : 0.34;
+    mat.metalness = isRealShark ? 0.06 : 0.1;
+    mat.normalScale.setScalar(isRealShark ? 1.7 : 1.65);
 
     if (species.modelPattern === 'gold_metallic') {
       mat.color.set('#fde047');
@@ -344,49 +344,49 @@ function upgradeToRealisticFishMaterial(
       iridescence = 0.88;
       customEnvMap = 2.2;
     } else if (species.modelPattern === 'neon_aurora') {
-      mat.color.lerp(new THREE.Color('#67e8f9'), 0.52);
-      mat.metalness = 0.55;
-      mat.roughness = 0.14;
-      mat.emissive.set('#06b6d4');
-      mat.emissiveIntensity = 0.62;
-      clearcoat = 1.0;
-      iridescence = 0.85;
-      customEnvMap = 2.2;
+      mat.color.lerp(new THREE.Color('#67e8f9'), 0.42);
+      mat.metalness = 0.42;
+      mat.roughness = 0.2;
+      mat.emissive.set('#0891b2');
+      mat.emissiveIntensity = 0.28;
+      clearcoat = 0.85;
+      iridescence = 0.52;
+      customEnvMap = 1.6;
     } else if (species.modelPattern === 'solar_phoenix') {
-      mat.color.lerp(new THREE.Color('#facc15'), 0.55);
-      mat.metalness = 0.66;
-      mat.roughness = 0.14;
-      mat.emissive.set('#f97316');
-      mat.emissiveIntensity = 0.58;
-      clearcoat = 1.0;
-      iridescence = 0.72;
-      customEnvMap = 2.2;
+      mat.color.lerp(new THREE.Color('#eab308'), 0.42);
+      mat.metalness = 0.5;
+      mat.roughness = 0.2;
+      mat.emissive.set('#ea580c');
+      mat.emissiveIntensity = 0.24;
+      clearcoat = 0.85;
+      iridescence = 0.44;
+      customEnvMap = 1.6;
     } else if (species.modelPattern === 'celestial_diamond') {
-      mat.color.lerp(new THREE.Color('#f5d0fe'), 0.48);
-      mat.metalness = 0.74;
-      mat.roughness = 0.1;
-      mat.emissive.set('#c026d3');
-      mat.emissiveIntensity = 0.55;
-      clearcoat = 1.0;
-      iridescence = 0.96;
-      customEnvMap = 2.35;
+      mat.color.lerp(new THREE.Color('#e9d5ff'), 0.38);
+      mat.metalness = 0.56;
+      mat.roughness = 0.16;
+      mat.emissive.set('#a21caf');
+      mat.emissiveIntensity = 0.22;
+      clearcoat = 0.88;
+      iridescence = 0.62;
+      customEnvMap = 1.7;
     } else if (species.modelPattern === 'crimson_inferno') {
-      mat.color.lerp(new THREE.Color('#ef4444'), 0.58);
-      mat.metalness = 0.58;
-      mat.roughness = 0.18;
-      mat.emissive.set('#dc2626');
-      mat.emissiveIntensity = 0.48;
-      clearcoat = 0.95;
-      customEnvMap = 2.1;
+      mat.color.lerp(new THREE.Color('#dc2626'), 0.46);
+      mat.metalness = 0.4;
+      mat.roughness = 0.24;
+      mat.emissive.set('#b91c1c');
+      mat.emissiveIntensity = 0.2;
+      clearcoat = 0.8;
+      customEnvMap = 1.5;
     } else if (species.modelPattern === 'cyber_abyss') {
-      mat.color.lerp(new THREE.Color('#38bdf8'), 0.52);
-      mat.metalness = 0.7;
-      mat.roughness = 0.12;
-      mat.emissive.set('#2563eb');
-      mat.emissiveIntensity = 0.56;
-      clearcoat = 1.0;
-      iridescence = 0.8;
-      customEnvMap = 2.25;
+      mat.color.lerp(new THREE.Color('#38bdf8'), 0.4);
+      mat.metalness = 0.52;
+      mat.roughness = 0.18;
+      mat.emissive.set('#1d4ed8');
+      mat.emissiveIntensity = 0.24;
+      clearcoat = 0.85;
+      iridescence = 0.48;
+      customEnvMap = 1.6;
     } else if (species.modelPattern === 'sakura_koi') {
       mat.color.lerp(new THREE.Color('#fbcfe8'), 0.48);
       mat.emissive.set('#f472b6');
@@ -460,11 +460,11 @@ function upgradeToRealisticFishMaterial(
       iridescence = 0.22;
     }
 
-    mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.28) : clearcoat;
+    mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.42) : clearcoat;
     mat.clearcoatRoughness = clearcoatRoughness;
-    mat.iridescence = isMobileDevice ? 0 : Math.min(iridescence, 0.22);
+    mat.iridescence = isMobileDevice ? 0 : Math.min(iridescence, 0.28);
     mat.iridescenceIOR = iridescenceIOR;
-    mat.envMapIntensity = customEnvMap > 0 ? Math.min(customEnvMap, isMobileDevice ? 1.05 : 1.35) : isMobileDevice ? 0.85 : 1.08;
+    mat.envMapIntensity = customEnvMap > 0 ? Math.min(customEnvMap, isMobileDevice ? 0.98 : 1.25) : isMobileDevice ? 0.82 : 1.02;
     mat.side = swimMode === 'jelly' ? THREE.DoubleSide : THREE.FrontSide;
     mat.needsUpdate = true;
     return mat;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
   Check,
+  Clock,
   Eye,
   Handshake,
   Loader2,
@@ -18,6 +19,7 @@ import { getFishSellValue, isMarketOnlyFish } from '../game/rules';
 import { GameSaveData, OwnedFish, RarityId } from '../game/types';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
+  MARKET_LISTING_TTL_MS,
   acceptMarketOffer,
   buyMarketListingNow,
   cancelMarketListing,
@@ -71,6 +73,21 @@ export function MarketplaceModal({
   onClose,
 }: MarketplaceModalProps) {
   const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
+  const formatRemaining = (createdAtMs: number) => {
+    const leftMs = Math.max(0, MARKET_LISTING_TTL_MS - (Date.now() - createdAtMs));
+    const totalHours = Math.floor(leftMs / 3_600_000);
+    const days = Math.floor(totalHours / 24);
+    const hours = totalHours % 24;
+    const mins = Math.max(1, Math.floor((leftMs % 3_600_000) / 60_000));
+    if (leftMs <= 0) return L('Süresi doldu', 'Müddəti bitib', 'Expired');
+    if (days >= 1) {
+      return lang === 'en' ? `${days}d ${hours}h left` : `${days}g ${hours}s`;
+    }
+    if (hours >= 1) {
+      return lang === 'en' ? `${hours}h ${mins}m left` : `${hours}s ${mins}d`;
+    }
+    return lang === 'en' ? `${mins}m left` : `${mins}d`;
+  };
   const [tab, setTab] = useState<MarketTab>('browse');
   const [loading, setLoading] = useState(() => !getCachedOpenMarketListings());
   const [refreshing, setRefreshing] = useState(false);
@@ -350,7 +367,7 @@ export function MarketplaceModal({
                 {L('Online Pazar', 'Onlayn Bazar', 'Online Market')}
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/75 truncate">
-                {L('Bakiye', 'Balans', 'Balance')}: <span className="font-mono-num text-amber-300 font-bold">{formatCoins(save.balance)}</span> · {L('Doğrudan sunucu üzerinden alım satım', 'Birbaşa server üzərindən alqı-satqı', 'Direct server-backed trading')}
+                {L('Bakiye', 'Balans', 'Balance')}: <span className="font-mono-num text-amber-300 font-bold">{formatCoins(save.balance)}</span> · {L('İlanlar 7 gün sonra silinir', 'Elanlar 7 gün sonra silinir', 'Listings expire after 7 days')}
               </p>
             </div>
           </div>
@@ -533,7 +550,10 @@ export function MarketplaceModal({
                         </div>
 
                         <div className="flex items-center justify-between text-xs font-mono-num border-t border-white/10 pt-2">
-                          <span className="text-sky-200/75">{L('Satış Fiyatı', 'Satış Qiyməti', 'Price')}</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] text-sky-200/70">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            {formatRemaining(item.createdAtMs)}
+                          </span>
                           <span className="text-amber-300 font-bold text-sm">{formatCoins(item.askPrice)}</span>
                         </div>
 
@@ -704,9 +724,17 @@ export function MarketplaceModal({
                         <div className="font-display font-bold text-sm text-white">
                           {item.speciesName} <span className="text-xs font-normal" style={{ color: rar.color }}>· {rar.label}</span>
                         </div>
-                        <div className="text-xs text-sky-200/70 font-mono-num">
-                          Fiyat: {formatCoins(item.askPrice)} · Durum:{' '}
-                          {item.status === 'open' ? 'Aktif' : item.status === 'sold' ? `Satıldı (${formatCoins(item.soldPrice)})` : 'İptal'}
+                        <div className="text-xs text-sky-200/70 font-mono-num flex flex-wrap items-center gap-2">
+                          <span>
+                            {L('Fiyat', 'Qiymət', 'Price')}: {formatCoins(item.askPrice)} · {L('Durum', 'Vəziyyət', 'Status')}:{' '}
+                            {item.status === 'open' ? L('Aktif', 'Aktiv', 'Open') : item.status === 'sold' ? `${L('Satıldı', 'Satıldı', 'Sold')} (${formatCoins(item.soldPrice)})` : L('İptal', 'Ləğv', 'Cancelled')}
+                          </span>
+                          {item.status === 'open' && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-amber-200/85">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {formatRemaining(item.createdAtMs)}
+                            </span>
+                          )}
                         </div>
                       </div>
                       {item.status === 'open' && (

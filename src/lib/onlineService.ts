@@ -15,7 +15,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getDecorById, getFoodById, getSpeciesById, getTankTier } from '../game/catalog';
+import { getDecorById, getFoodById, getSpeciesById, getStorageTier, getTankTier } from '../game/catalog';
 import {
   FriendRequestDoc,
   InboxEventDoc,
@@ -46,20 +46,58 @@ function computeDocNetWorth(
   return Math.max(0, Math.round(balance + fishVal + decorVal));
 }
 
+export const MARKET_LISTING_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 gün (1 hafta)
+
+export function isMarketListingExpired(createdAtMs: number, nowMs = Date.now()): boolean {
+  if (!Number.isFinite(createdAtMs) || createdAtMs <= 0) return false;
+  return nowMs - createdAtMs >= MARKET_LISTING_TTL_MS;
+}
+
+const prunedExpiredIds = new Set<string>();
+function pruneExpiredMarketListings(list: MarketListingDoc[], nowMs = Date.now()): MarketListingDoc[] {
+  const active: MarketListingDoc[] = [];
+  for (const item of list) {
+    if (item.status === 'open' && isMarketListingExpired(item.createdAtMs, nowMs)) {
+      if (!prunedExpiredIds.has(item.id)) {
+        prunedExpiredIds.add(item.id);
+        void deleteDoc(doc(db, 'marketListings', item.id)).catch(() => {
+          prunedExpiredIds.delete(item.id);
+        });
+      }
+    } else {
+      active.push(item);
+    }
+  }
+  return active;
+}
+
 function placeFishIntoPlayerArrays(
   fishArr: OwnedFish[],
   storedArr: OwnedFish[],
   tankLevel: number,
-  incomingFish: OwnedFish
-): { fish: OwnedFish[]; storedFish: OwnedFish[] } {
+  storageLevel: number,
+  incomingFish: OwnedFish,
+  enforceStorageLimit = true
+): { ok: true; fish: OwnedFish[]; storedFish: OwnedFish[]; placement: 'tank' | 'storage' } | { ok: false; error: string } {
   const tier = getTankTier(tankLevel);
   if (fishArr.length < tier.maxFish) {
     return {
+      ok: true,
+      placement: 'tank',
       fish: [...fishArr, incomingFish],
       storedFish: storedArr,
     };
   }
+  const storageCap = getStorageTier(storageLevel || 1).capacity;
+  if (enforceStorageLimit && storedArr.length >= storageCap) {
+    return {
+      ok: false,
+      error: `Akvaryum (${tier.maxFish}) ve Depo (${storageCap}) dolu! Yer açmak için balık sat veya depoyu büyüt.`,
+    };
+  }
   return {
+    ok: true,
+    placement: 'storage',
     fish: fishArr,
     storedFish: [...storedArr, incomingFish],
   };
@@ -185,6 +223,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     foodInventory: compactFoodInventory(state.foodInventory),
     fish,
     storedFish,
+    pendingFish: (state.pendingFish ?? []).slice(0, 50).map(compactFishForCloud),
     upgrades: state.upgrades ?? {},
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
     wheelSpinsUsedInWindow: Math.max(0, Math.min(1_000_000, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
@@ -370,6 +409,9 @@ export function mergeOnlineDocIntoSave(
         : base.foodInventory,
     fish,
     storedFish,
+    pendingFish: Array.isArray(onlineData.pendingFish)
+      ? (onlineData.pendingFish as OwnedFish[]).map(expandFishFromCloud)
+      : base.pendingFish ?? [],
     upgrades:
       onlineData.upgrades && typeof onlineData.upgrades === 'object'
         ? (onlineData.upgrades as GameSaveData['upgrades'])
@@ -1154,10 +1196,14 @@ export async function sendFishGiftToPlayer(
       const tFish = Array.isArray(tData.fish) ? (tData.fish as OwnedFish[]) : [];
       const tStored = Array.isArray(tData.storedFish) ? (tData.storedFish as OwnedFish[]) : [];
       const tTankLevel = Number(tData.tankLevel || 1);
+      const tStorageLevel = Number(tData.storageLevel || 1);
       const tBal = Number(tData.balance || 0);
       const tDecor = Array.isArray(tData.ownedDecorIds) ? (tData.ownedDecorIds as string[]) : [];
 
-      const placed = placeFishIntoPlayerArrays(tFish, tStored, tTankLevel, targetFish);
+      const placed = placeFishIntoPlayerArrays(tFish, tStored, tTankLevel, tStorageLevel, targetFish, true);
+      if (!placed.ok) {
+        throw new Error('Alıcının akvaryumu ve deposu dolu! Balık gönderilemedi.');
+      }
       giftedSpeciesName = getSpeciesById(targetFish.speciesId).name;
 
       tx.update(fromRef, {
@@ -1251,14 +1297,15 @@ export async function sendFoodGiftToPlayer(
 export function subscribeOpenMarketListings(
   onListings: (listings: MarketListingDoc[]) => void
 ): () => void {
-  if (openMarketCache) onListings(openMarketCache);
+  if (openMarketCache) onListings(pruneExpiredMarketListings(openMarketCache));
   const q = query(collection(db, 'marketListings'), where('status', '==', 'open'), limit(50));
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs
+      const raw = snap.docs
         .map((d) => mapListingDoc(d.id, d.data()))
         .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const list = pruneExpiredMarketListings(raw);
       openMarketCache = list;
       onListings(list);
     },
@@ -1277,9 +1324,10 @@ export async function loadOpenMarketListings(): Promise<MarketListingDoc[]> {
       limit(50)
     );
     const snap = await getDocs(q);
-    const list = snap.docs
+    const raw = snap.docs
       .map((d) => mapListingDoc(d.id, d.data()))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const list = pruneExpiredMarketListings(raw);
     openMarketCache = list;
     return list;
   } catch (err) {
@@ -1296,9 +1344,10 @@ export async function loadMyMarketListings(uid: string): Promise<MarketListingDo
       limit(30)
     );
     const snap = await getDocs(q);
-    const list = snap.docs
+    const raw = snap.docs
       .map((d) => mapListingDoc(d.id, d.data()))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const list = pruneExpiredMarketListings(raw);
     myListingsCache.set(uid, list);
     return list;
   } catch (err) {
@@ -1417,7 +1466,15 @@ export async function cancelMarketListing(sellerUid: string, listingId: string):
       const sData = sSnap.data();
       const sFish = Array.isArray(sData.fish) ? (sData.fish as OwnedFish[]) : [];
       const sStored = Array.isArray(sData.storedFish) ? (sData.storedFish as OwnedFish[]) : [];
-      const placed = placeFishIntoPlayerArrays(sFish, sStored, Number(sData.tankLevel || 1), lData.fish as OwnedFish);
+      const placed = placeFishIntoPlayerArrays(
+        sFish,
+        sStored,
+        Number(sData.tankLevel || 1),
+        Number(sData.storageLevel || 1),
+        lData.fish as OwnedFish,
+        false
+      );
+      if (!placed.ok) throw new Error(placed.error);
 
       tx.update(listingRef, { status: 'cancelled', updatedAt: serverTimestamp() });
       tx.update(sellerRef, {
@@ -1454,6 +1511,9 @@ export async function buyMarketListingNow(buyerUid: string, listingId: string): 
       if (!lSnap.exists()) throw new Error('İlan bulunamadı.');
       const lData = lSnap.data();
       if (lData.status !== 'open') throw new Error('Bu ilan artık aktif değil.');
+      if (isMarketListingExpired(Number(lData.createdAtMs || 0))) {
+        throw new Error('Bu ilanın 1 haftalık süresi dolmuş.');
+      }
       sellerUid = String(lData.sellerUid);
       if (sellerUid === buyerUid) throw new Error('Kendi ilanını satın alamazsın.');
 
@@ -1475,7 +1535,15 @@ export async function buyMarketListingNow(buyerUid: string, listingId: string): 
 
       const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
       const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
-      const placed = placeFishIntoPlayerArrays(bFish, bStored, Number(bData.tankLevel || 1), lData.fish as OwnedFish);
+      const placed = placeFishIntoPlayerArrays(
+        bFish,
+        bStored,
+        Number(bData.tankLevel || 1),
+        Number(bData.storageLevel || 1),
+        lData.fish as OwnedFish,
+        true
+      );
+      if (!placed.ok) throw new Error(placed.error);
 
       const sBal = Number(sData.balance || 0);
       const sFish = Array.isArray(sData.fish) ? (sData.fish as OwnedFish[]) : [];
@@ -1559,6 +1627,9 @@ export async function createMarketOffer(
 
       const lData = lSnap.data();
       if (lData.status !== 'open') throw new Error('Bu ilan artık teklife kapalı.');
+      if (isMarketListingExpired(Number(lData.createdAtMs || 0))) {
+        throw new Error('Bu ilanın 1 haftalık süresi dolmuş.');
+      }
       sellerUid = String(lData.sellerUid);
       if (sellerUid === buyerUid) throw new Error('Kendi ilanına teklif veremezsin.');
 
@@ -1720,7 +1791,17 @@ export async function acceptMarketOffer(sellerUid: string, offerId: string): Pro
       const bBal = Number(bData.balance || 0);
       const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
       const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
-      const placed = placeFishIntoPlayerArrays(bFish, bStored, Number(bData.tankLevel || 1), lData.fish as OwnedFish);
+      const placed = placeFishIntoPlayerArrays(
+        bFish,
+        bStored,
+        Number(bData.tankLevel || 1),
+        Number(bData.storageLevel || 1),
+        lData.fish as OwnedFish,
+        true
+      );
+      if (!placed.ok) {
+        throw new Error('Alıcının akvaryumu ve deposu dolu olduğu için teklif kabul edilemiyor.');
+      }
 
       // Atomic transfer: money to seller, fish to buyer (buyer already escrowed money on offer create!)
       tx.update(offerRef, { status: 'accepted', updatedAt: serverTimestamp() });
@@ -1983,9 +2064,11 @@ export async function adminSendFish(
       const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
       const stored = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
       const tankLevel = Number(data.tankLevel || 1);
+      const storageLevel = Number(data.storageLevel || 1);
       const bal = Number(data.balance || 0);
       const decors = Array.isArray(data.ownedDecorIds) ? (data.ownedDecorIds as string[]) : [];
-      const placed = placeFishIntoPlayerArrays(fish, stored, tankLevel, newFish);
+      const placed = placeFishIntoPlayerArrays(fish, stored, tankLevel, storageLevel, newFish, false);
+      if (!placed.ok) throw new Error(placed.error);
       tx.update(targetRef, {
         fish: placed.fish,
         storedFish: placed.storedFish,

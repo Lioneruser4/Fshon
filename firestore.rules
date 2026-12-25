@@ -28,7 +28,7 @@ service cloud.firestore {
           'uid', 'displayName', 'telegramId', 'telegramUsername', 'telegramUsernameLower', 'hideTelegram',
           'balance', 'netWorth', 'fishCount', 'tankLevel', 'storageLevel',
           'activeThemeId', 'ownedThemeIds', 'ownedDecorIds', 'activeDecorIds',
-          'decorTransforms', 'foodInventory', 'fish', 'storedFish', 'upgrades',
+          'decorTransforms', 'foodInventory', 'fish', 'storedFish', 'pendingFish', 'upgrades',
           'wheelWindowStartAt', 'wheelSpinsUsedInWindow', 'wheelFreeSpins',
           'friendUids', 'friendSlotUpgrades',
           'lastStarterPackAt', 'productionLevels', 'productionLastClaimAt',
@@ -49,6 +49,7 @@ service cloud.firestore {
         && data.tankLevel is number && data.tankLevel >= 1 && data.tankLevel <= 20
         && data.fish is list && data.fish.size() <= 120
         && (!('storedFish' in data) || (data.storedFish is list && data.storedFish.size() <= 1000))
+        && (!('pendingFish' in data) || (data.pendingFish is list && data.pendingFish.size() <= 50))
         && (!('ownedDecorIds' in data) || (data.ownedDecorIds is list && data.ownedDecorIds.size() <= 100))
         && (!('activeDecorIds' in data) || (data.activeDecorIds is list && data.activeDecorIds.size() <= 100))
         && (!('ownedThemeIds' in data) || (data.ownedThemeIds is list && data.ownedThemeIds.size() <= 30))
@@ -214,7 +215,15 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['offerCount', 'updatedAt'])
           )
         );
-      allow delete: if false;
+      allow delete: if isValidId(listingId) && (
+        existing().status in ['cancelled', 'sold']
+        || (
+          existing().status == 'open'
+          && existing().createdAtMs is number
+          && existing().createdAtMs > 0
+          && request.time.toMillis() - existing().createdAtMs >= 604800000
+        )
+      );
     }
 
     // /marketOffers/{offerId}

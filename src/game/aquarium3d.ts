@@ -478,6 +478,8 @@ interface SimFish {
   agility: number;
   preferredDepthNorm: number;
   baseSpeedScale: number;
+  burstTimer: number;
+  burstCooldown: number;
   personality: FishPersonality;
   homePos: THREE.Vector3;
   lastProgressPos: THREE.Vector3;
@@ -593,17 +595,85 @@ export function createAquarium3D(
   container.appendChild(overlayLayer);
 
   const scene = new THREE.Scene();
-  // Lush deep-ocean surround behind the sunlit crystal aquarium — crisp clarity, ZERO fog!
-  scene.background = new THREE.Color('#051c2c');
-  scene.fog = null;
+  // Realistic deep-ocean surround with subtle water attenuation fog for true underwater depth
+  scene.background = new THREE.Color('#041524');
+  scene.fog = new THREE.FogExp2('#072c46', 0.0068);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
 
-  // Clean solid flat aquarium background (zero busy streaks, gradients, or silhouettes)
+  // Procedural deep-ocean vertical gradient + sunlit surface glow + distant reef silhouettes
+  const backdropCanvas = document.createElement('canvas');
+  backdropCanvas.width = 512;
+  backdropCanvas.height = 512;
+  const backdropTex = new THREE.CanvasTexture(backdropCanvas);
+  backdropTex.colorSpace = THREE.SRGBColorSpace;
+  const paintBackdropTexture = (
+    topHex: string,
+    midHex: string,
+    botHex: string,
+    glowAlpha: number
+  ) => {
+    const ctx = backdropCanvas.getContext('2d')!;
+    const g = ctx.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0, topHex);
+    g.addColorStop(0.32, midHex);
+    g.addColorStop(1, botHex);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle sunlit Snell's-window glow near top surface
+    const sg = ctx.createRadialGradient(256, 26, 18, 256, 40, 290);
+    sg.addColorStop(0, `rgba(186, 240, 255, ${glowAlpha})`);
+    sg.addColorStop(0.5, `rgba(56, 189, 248, ${glowAlpha * 0.35})`);
+    sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, 512, 320);
+
+    // Subtle soft caustic veil bands descending from surface
+    for (let i = 0; i < 6; i++) {
+      const rx = 55 + i * 78 + (i % 2) * 14;
+      const rg = ctx.createLinearGradient(rx, 0, rx + 35, 360);
+      rg.addColorStop(0, `rgba(195, 245, 255, ${glowAlpha * 0.28})`);
+      rg.addColorStop(1, 'rgba(195, 245, 255, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.moveTo(rx - 18, 0);
+      ctx.lineTo(rx + 26, 0);
+      ctx.lineTo(rx + 78, 360);
+      ctx.lineTo(rx - 12, 360);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Distant shadowy oceanic reef ridge at the horizon for realistic depth parallax
+    ctx.fillStyle = 'rgba(2, 16, 28, 0.38)';
+    ctx.beginPath();
+    ctx.moveTo(0, 512);
+    ctx.lineTo(0, 420);
+    ctx.quadraticCurveTo(65, 378, 130, 412);
+    ctx.quadraticCurveTo(195, 440, 260, 396);
+    ctx.quadraticCurveTo(340, 360, 425, 405);
+    ctx.quadraticCurveTo(475, 428, 512, 392);
+    ctx.lineTo(512, 512);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft natural vignette along left/right edges
+    const vg = ctx.createLinearGradient(0, 0, 512, 0);
+    vg.addColorStop(0, 'rgba(1, 10, 20, 0.35)');
+    vg.addColorStop(0.18, 'rgba(1, 10, 20, 0)');
+    vg.addColorStop(0.82, 'rgba(1, 10, 20, 0)');
+    vg.addColorStop(1, 'rgba(1, 10, 20, 0.35)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, 512, 512);
+    backdropTex.needsUpdate = true;
+  };
+  paintBackdropTexture('#1d6f8f', '#0a3d5c', '#031728', 0.38);
+
   const backWallMat = new THREE.MeshBasicMaterial({
-    color: '#0e5885',
+    map: backdropTex,
     side: THREE.DoubleSide,
   });
 
@@ -796,9 +866,9 @@ export function createAquarium3D(
       new THREE.PlaneGeometry(W, TANK_DEPTH),
       new THREE.MeshBasicMaterial({
         map: waterSurfaceTex,
-        color: '#e0faff',
+        color: '#bfefff',
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.14,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -889,25 +959,25 @@ export function createAquarium3D(
   };
   controls.update();
 
-  // Clean, even, natural studio aquarium lighting — zero glare hotspots, rich true-to-life fish colors!
-  const hemiLight = new THREE.HemisphereLight('#f0f9ff', '#1e3a52', 1.4);
+  // Balanced natural underwater lighting — directional contrast gives 3D fish real cylindrical depth!
+  const hemiLight = new THREE.HemisphereLight('#d6f0ff', '#0d2638', 1.0);
   scene.add(hemiLight);
-  const sunKey = new THREE.DirectionalLight('#fffdf5', 1.75);
-  sunKey.position.set(16, 48, 36);
+  const sunKey = new THREE.DirectionalLight('#fff6e0', 2.05);
+  sunKey.position.set(16, 48, 30);
   scene.add(sunKey);
-  const frontFill = new THREE.DirectionalLight('#e0f2fe', 1.25);
-  frontFill.position.set(-18, 28, 42);
+  const frontFill = new THREE.DirectionalLight('#bae6fd', 0.62);
+  frontFill.position.set(-18, 22, 42);
   scene.add(frontFill);
-  const reefRim = new THREE.DirectionalLight('#bae6fd', 0.85);
+  const reefRim = new THREE.DirectionalLight('#7dd3fc', 1.1);
   reefRim.position.set(0, 32, -26);
   scene.add(reefRim);
 
-  // Subtle even ambient overhead lights (no blinding bright spot!)
-  const tankLedCenter = new THREE.PointLight('#f0f9ff', 14, 150, 1.0);
+  // Soft overhead reef lights
+  const tankLedCenter = new THREE.PointLight('#e0f4ff', 10, 150, 1.1);
   tankLedCenter.position.set(0, BOUNDS.maxY - 2.0, 2.0);
-  const tankLedLeft = new THREE.PointLight('#e0f2fe', 10, 120, 1.0);
+  const tankLedLeft = new THREE.PointLight('#bae6fd', 7, 120, 1.1);
   tankLedLeft.position.set(-16.0, BOUNDS.maxY - 2.0, 2.0);
-  const tankLedRight = new THREE.PointLight('#fffbeb', 10, 120, 1.0);
+  const tankLedRight = new THREE.PointLight('#fef3c7', 7, 120, 1.1);
   tankLedRight.position.set(16.0, BOUNDS.maxY - 2.0, 2.0);
   scene.add(tankLedCenter, tankLedLeft, tankLedRight);
 
@@ -917,88 +987,149 @@ export function createAquarium3D(
   const applyLightMode = (mode: AquariumLightMode) => {
     currentLightMode = mode;
     if (mode === 'day') {
-      const sBg = customTheme ? customTheme.sceneBg : '#072236';
-      const wBg = customTheme ? customTheme.wallBg : '#0e6494';
+      const sBg = customTheme ? customTheme.sceneBg : '#051929';
+      const wBase = new THREE.Color(customTheme ? customTheme.wallBg : '#0e587a');
+      const topC = `#${wBase.clone().lerp(new THREE.Color('#5bc5e8'), 0.42).getHexString()}`;
+      const midC = `#${wBase.clone().lerp(new THREE.Color('#0a3b59'), 0.45).getHexString()}`;
+      const botC = `#${wBase.clone().lerp(new THREE.Color('#021322'), 0.78).getHexString()}`;
       scene.background = new THREE.Color(sBg);
-      backWallMat.color.set(wBg);
-      hemiLight.color.set('#f4fbff');
-      hemiLight.groundColor.set('#1e425e');
-      hemiLight.intensity = 1.65;
-      sunKey.color.set('#fffdf2');
-      sunKey.intensity = 2.25;
-      frontFill.intensity = 1.45;
-      reefRim.color.set('#7dd3fc');
-      reefRim.intensity = 1.15;
-      tankLedCenter.color.set('#f0faff');
-      tankLedCenter.intensity = 18;
-      tankLedLeft.color.set('#e0f2fe');
-      tankLedLeft.intensity = 13;
-      tankLedRight.color.set('#fef9c3');
-      tankLedRight.intensity = 13;
-      hoodLedMat.color.set('#e6f9ff');
-      hoodBlueLedMat.color.set('#7dd3fc');
-      hoodAccentLedMat.color.set('#fef08a');
-      renderer.toneMappingExposure = 1.28;
-    } else if (mode === 'reef') {
-      const sCol = new THREE.Color(customTheme ? customTheme.sceneBg : '#05142b');
-      const wCol = new THREE.Color(customTheme ? customTheme.wallBg : '#0b3568');
-      if (customTheme) {
-        sCol.lerp(darkBaseColor, 0.25);
-        wCol.lerp(darkBaseColor, 0.28);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.set(midC);
+        scene.fog.density = 0.0068;
       }
+      paintBackdropTexture(topC, midC, botC, 0.36);
+      hemiLight.color.set('#d8f2ff');
+      hemiLight.groundColor.set('#0e2a3f');
+      hemiLight.intensity = 1.05;
+      sunKey.color.set('#fff7e2');
+      sunKey.intensity = 2.15;
+      frontFill.intensity = 0.65;
+      reefRim.color.set('#7dd3fc');
+      reefRim.intensity = 1.12;
+      tankLedCenter.color.set('#e6f7ff');
+      tankLedCenter.intensity = 11;
+      tankLedLeft.color.set('#bae6fd');
+      tankLedLeft.intensity = 8;
+      tankLedRight.color.set('#fef3c7');
+      tankLedRight.intensity = 8;
+      hoodLedMat.color.set('#d8f4ff');
+      hoodBlueLedMat.color.set('#38bdf8');
+      hoodAccentLedMat.color.set('#fde68a');
+      renderer.toneMappingExposure = 1.06;
+    } else if (mode === 'reef') {
+      const sCol = new THREE.Color(customTheme ? customTheme.sceneBg : '#041226');
+      const wCol = new THREE.Color(customTheme ? customTheme.wallBg : '#0c3f73');
+      if (customTheme) {
+        sCol.lerp(darkBaseColor, 0.28);
+        wCol.lerp(darkBaseColor, 0.3);
+      }
+      const topC = `#${wCol.clone().lerp(new THREE.Color('#38bdf8'), 0.34).getHexString()}`;
+      const midC = `#${wCol.clone().lerp(new THREE.Color('#072245'), 0.45).getHexString()}`;
+      const botC = `#${wCol.clone().lerp(new THREE.Color('#020b1a'), 0.78).getHexString()}`;
       scene.background = sCol;
-      backWallMat.color.copy(wCol);
-      hemiLight.color.set('#dbeafe');
-      hemiLight.groundColor.set('#1e3a8a');
-      hemiLight.intensity = 1.5;
-      sunKey.color.set('#e0f2fe');
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.set(midC);
+        scene.fog.density = 0.0076;
+      }
+      paintBackdropTexture(topC, midC, botC, 0.26);
+      hemiLight.color.set('#bae6fd');
+      hemiLight.groundColor.set('#0f274a');
+      hemiLight.intensity = 0.98;
+      sunKey.color.set('#d8efff');
       sunKey.intensity = 1.95;
-      frontFill.intensity = 1.25;
-      reefRim.color.set('#67e8f9');
-      reefRim.intensity = 1.35;
+      frontFill.intensity = 0.58;
+      reefRim.color.set('#38bdf8');
+      reefRim.intensity = 1.25;
       tankLedCenter.color.set('#38bdf8');
-      tankLedCenter.intensity = 22;
-      tankLedLeft.color.set('#818cf8');
-      tankLedLeft.intensity = 17;
+      tankLedCenter.intensity = 12;
+      tankLedLeft.color.set('#6366f1');
+      tankLedLeft.intensity = 9;
       tankLedRight.color.set('#22d3ee');
-      tankLedRight.intensity = 17;
+      tankLedRight.intensity = 9;
       hoodLedMat.color.set('#38bdf8');
       hoodBlueLedMat.color.set('#6366f1');
-      hoodAccentLedMat.color.set('#e879f9');
-      renderer.toneMappingExposure = 1.26;
+      hoodAccentLedMat.color.set('#a855f7');
+      renderer.toneMappingExposure = 1.04;
     } else {
-      // Night moonlight showcase — calm solid deep navy backdrop so glowing fish & lit decor stand out!
-      const sCol = new THREE.Color(customTheme ? customTheme.sceneBg : '#030a16');
-      const wCol = new THREE.Color(customTheme ? customTheme.wallBg : '#07162b');
+      const sCol = new THREE.Color(customTheme ? customTheme.sceneBg : '#020812');
+      const wCol = new THREE.Color(customTheme ? customTheme.wallBg : '#071b33');
       if (customTheme) {
         sCol.lerp(darkBaseColor, 0.58);
         wCol.lerp(darkBaseColor, 0.55);
       }
+      const topC = `#${wCol.clone().lerp(new THREE.Color('#1d4ed8'), 0.22).getHexString()}`;
+      const midC = `#${wCol.clone().lerp(new THREE.Color('#040f20'), 0.5).getHexString()}`;
+      const botC = `#02060d`;
       scene.background = sCol;
-      backWallMat.color.copy(wCol);
-      hemiLight.color.set('#bfdbfe');
-      hemiLight.groundColor.set('#0f172a');
-      hemiLight.intensity = 1.15;
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.set(midC);
+        scene.fog.density = 0.0085;
+      }
+      paintBackdropTexture(topC, midC, botC, 0.16);
+      hemiLight.color.set('#93c5fd');
+      hemiLight.groundColor.set('#091322');
+      hemiLight.intensity = 0.82;
       sunKey.color.set('#dbeafe');
-      sunKey.intensity = 1.35;
-      frontFill.intensity = 0.9;
+      sunKey.intensity = 1.5;
+      frontFill.intensity = 0.48;
       reefRim.color.set('#60a5fa');
-      reefRim.intensity = 1.15;
+      reefRim.intensity = 1.0;
       tankLedCenter.color.set('#60a5fa');
-      tankLedCenter.intensity = 15;
-      tankLedLeft.color.set('#818cf8');
-      tankLedLeft.intensity = 12;
+      tankLedCenter.intensity = 9;
+      tankLedLeft.color.set('#6366f1');
+      tankLedLeft.intensity = 7;
       tankLedRight.color.set('#fde68a');
-      tankLedRight.intensity = 12;
+      tankLedRight.intensity = 6;
       hoodLedMat.color.set('#60a5fa');
       hoodBlueLedMat.color.set('#3b82f6');
-      hoodAccentLedMat.color.set('#fbbf24');
-      renderer.toneMappingExposure = 1.22;
+      hoodAccentLedMat.color.set('#f59e0b');
+      renderer.toneMappingExposure = 1.0;
     }
   };
 
-  // Solid flat backdrop requested: keep god-ray planes empty/disabled for crystal-clear view!
+  // Subtle soft angled volumetric light shafts descending from the water surface
   const rayPlanes: THREE.Mesh[] = [];
+  const createSunShaftTex = () => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    const v = ctx.createLinearGradient(0, 0, 0, 256);
+    v.addColorStop(0, 'rgba(200, 245, 255, 0.85)');
+    v.addColorStop(0.45, 'rgba(150, 230, 255, 0.25)');
+    v.addColorStop(1, 'rgba(150, 230, 255, 0)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, 64, 256);
+    ctx.globalCompositeOperation = 'destination-in';
+    const h = ctx.createLinearGradient(0, 0, 64, 0);
+    h.addColorStop(0, 'rgba(0,0,0,0)');
+    h.addColorStop(0.5, 'rgba(0,0,0,1)');
+    h.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = h;
+    ctx.fillRect(0, 0, 64, 256);
+    return new THREE.CanvasTexture(c);
+  };
+  const shaftTex = createSunShaftTex();
+  const shaftCount = isMobileDevice ? 3 : 5;
+  for (let i = 0; i < shaftCount; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: shaftTex,
+      transparent: true,
+      opacity: isMobileDevice ? 0.038 : 0.052,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(5.5 + (i % 2) * 2.5, BOUNDS.maxY + 2), mat);
+    shaft.position.set(
+      (i - (shaftCount - 1) / 2) * 9.5,
+      BOUNDS.maxY * 0.56,
+      -5.5 - (i % 2) * 3.0
+    );
+    shaft.rotation.z = -0.18;
+    scene.add(shaft);
+    rayPlanes.push(shaft);
+  }
 
   // Subtle sparkling water dust motes inside the tank
   const MOTE_COUNT = isMobileDevice ? 22 : 60;
@@ -1057,18 +1188,18 @@ export function createAquarium3D(
     rockObstacles.push({ x: bx, y: by + 0.5, z: bz + 0.4, r: br * 1.05 });
   }
 
-  // Diverse crisp reef corals spanning the tall rear tank glass
-  scene.add(createStaghornCoral(-19.2, 0.4, -9.0, '#f97316', '#fde047', 1.55));
-  scene.add(createStaghornCoral(-14.6, 0.3, -9.4, '#ec4899', '#fbcfe8', 1.38));
-  scene.add(createStaghornCoral(14.8, 0.35, -9.2, '#fb7185', '#fef08a', 1.48));
-  scene.add(createStaghornCoral(19.4, 0.4, -9.0, '#14b8a6', '#99f6e4', 1.58));
-  scene.add(createPlateCoral(-10.5, 0.3, -9.6, '#e11d48', '#fda4af', 1.35));
-  scene.add(createPlateCoral(10.4, 0.3, -9.5, '#0284c7', '#7dd3fc', 1.38));
-  scene.add(createBrainCoral(-17.2, 0.15, -7.4, '#f59e0b', '#78350f', 1.35));
-  scene.add(createBrainCoral(17.4, 0.15, -7.5, '#10b981', '#064e3b', 1.35));
+  // Diverse natural reef corals spanning the tall rear tank glass (muted realistic tones)
+  scene.add(createStaghornCoral(-19.2, 0.4, -9.0, '#c26a4a', '#d8b482', 1.55));
+  scene.add(createStaghornCoral(-14.6, 0.3, -9.4, '#b55d74', '#d9b5be', 1.38));
+  scene.add(createStaghornCoral(14.8, 0.35, -9.2, '#c98862', '#e0c7a0', 1.48));
+  scene.add(createStaghornCoral(19.4, 0.4, -9.0, '#2a7c73', '#8cbab4', 1.58));
+  scene.add(createPlateCoral(-10.5, 0.3, -9.6, '#9c3d52', '#cf93a0', 1.35));
+  scene.add(createPlateCoral(10.4, 0.3, -9.5, '#2c6b8f', '#89b4cc', 1.38));
+  scene.add(createBrainCoral(-17.2, 0.15, -7.4, '#b5853b', '#54391f', 1.35));
+  scene.add(createBrainCoral(17.4, 0.15, -7.5, '#2d6a56', '#11332a', 1.35));
   const anemoneGroups = [
-    createAnemoneCluster(-15.0, 0.15, -6.5, '#db2777', '#fde047', 1.3),
-    createAnemoneCluster(14.8, 0.15, -6.7, '#7c3aed', '#67e8f9', 1.3),
+    createAnemoneCluster(-15.0, 0.15, -6.5, '#a13f68', '#d9b86c', 1.3),
+    createAnemoneCluster(14.8, 0.15, -6.7, '#584c8f', '#7eb8c9', 1.3),
   ];
   anemoneGroups.forEach((ag) => scene.add(ag));
 
@@ -1116,7 +1247,7 @@ export function createAquarium3D(
     new THREE.MeshStandardMaterial({ roughness: 0.72, side: THREE.DoubleSide }),
     KELP_COUNT
   );
-  const kelpPalette = ['#0d7a5f', '#15936a', '#0f5c4a', '#1f8a6e', '#0d6b58'];
+  const kelpPalette = ['#1d5646', '#286b54', '#174238', '#2f6e59', '#1f4f42'];
   const kelpMeta: { x: number; z: number; scale: number; phase: number; yaw: number }[] = [];
   for (let i = 0; i < KELP_COUNT; i++) {
     const side = i < KELP_COUNT * 0.35 ? -1 : i < KELP_COUNT * 0.7 ? 1 : 0;
@@ -1584,7 +1715,7 @@ export function createAquarium3D(
       group.position.copy(pos);
 
       const hitMesh = new THREE.Mesh(hitSphereGeo, invisibleMat);
-      hitMesh.scale.setScalar(Math.max(1.0, sp.scale * 0.8 * data.growth));
+      hitMesh.scale.setScalar(Math.max(1.4, sp.scale * 1.15 * data.growth));
       hitMesh.userData = { fishUid: data.uid };
       fishHitGroup.add(hitMesh);
 
@@ -1665,12 +1796,14 @@ export function createAquarium3D(
         preferredDepthNorm,
         baseSpeedScale:
           personality === 'hunter'
-            ? 1.05 + Math.random() * 0.2
+            ? 0.42 + Math.random() * 0.08
             : personality === 'playful'
-            ? 0.98 + Math.random() * 0.22
+            ? 0.39 + Math.random() * 0.08
             : personality === 'lazy'
-            ? 0.68 + Math.random() * 0.16
-            : 0.85 + Math.random() * 0.22,
+            ? 0.28 + Math.random() * 0.06
+            : 0.34 + Math.random() * 0.08,
+        burstTimer: 0,
+        burstCooldown: 7 + Math.random() * 14,
         personality,
         homePos,
         lastProgressPos: pos.clone(),
@@ -1686,7 +1819,7 @@ export function createAquarium3D(
       loadFishTemplate(sp.modelFile)
         .then((tpl) => {
           if (disposed || !fishMap.has(data.uid)) return;
-          const worldLen = sp.scale * 2.45;
+          const worldLen = sp.scale * 4.0;
           const rig = buildFishRig(tpl, sp, worldLen, !isSoftwareGl && !isMobileDevice);
           rig.root.scale.setScalar(data.growth);
           sim.rig = rig;
@@ -2078,7 +2211,7 @@ export function createAquarium3D(
         continue;
       }
       _proj.copy(sim.pos);
-      _proj.y += Math.max(0.95, sp.scale * 0.72 * sim.data.growth);
+      _proj.y += Math.max(1.3, sp.scale * 1.1 * sim.data.growth);
       _proj.project(camera);
       if (_proj.z > 1 || _proj.z < -1) {
         if (sim.lastTagVisible) {
@@ -2242,13 +2375,19 @@ export function createAquarium3D(
       sim.wanderTimer -= dt;
       sim.socialTimer -= dt;
       sim.stuckTimer += dt;
+      sim.burstTimer = Math.max(0, sim.burstTimer - dt);
+      sim.burstCooldown -= dt;
+      if (sim.burstCooldown <= 0 && sim.burstTimer <= 0 && sim.socialMode !== 'rest') {
+        sim.burstTimer = 1.8 + Math.random() * 0.9;
+        sim.burstCooldown = 9 + Math.random() * 12;
+      }
       if (sim.data.uid === selectedFishUid) selectedSim = sim;
 
       // Smooth visual growth transition when eating rarer food!
       if (sim.rig && Math.abs(sim.currentGrowth - sim.data.growth) > 0.005) {
         sim.currentGrowth = THREE.MathUtils.lerp(sim.currentGrowth, sim.data.growth, Math.min(1, dt * 4));
         sim.rig.root.scale.setScalar(sim.currentGrowth);
-        sim.hitMesh.scale.setScalar(Math.max(1.0, sp.scale * 0.8 * sim.currentGrowth));
+        sim.hitMesh.scale.setScalar(Math.max(1.4, sp.scale * 1.15 * sim.currentGrowth));
       }
 
       // Anti-circle / anti-stuck detector: pick a fresh opposite zone if fish hasn't traveled cleanly
@@ -2658,15 +2797,17 @@ export function createAquarium3D(
       if (sim.pos.z > BOUNDS.maxZ - 1.6) _v1.z -= ((sim.pos.z - (BOUNDS.maxZ - 1.6)) / 1.6) * 4.8;
 
       // 7. Realistic momentum, inertia, drag & smooth clamped angular heading!
-      const isBurstState = desiredAnimState === 'flee' || desiredAnimState === 'chase' || desiredAnimState === 'attack';
+      const isOccasionalBurst = sim.burstTimer > 0 && sim.socialMode !== 'rest';
+      if (isOccasionalBurst) speedMult *= 2.05;
+      const isBurstState = desiredAnimState === 'flee' || desiredAnimState === 'chase' || desiredAnimState === 'attack' || isOccasionalBurst;
       const isRestState = desiredAnimState === 'rest';
-      const accelRate = (isBurstState ? 4.8 : isRestState ? 1.8 : 2.55) * sim.agility;
+      const accelRate = (isBurstState ? 3.2 : isRestState ? 1.4 : 1.9) * sim.agility;
       const damp = 1 - Math.exp(-dt * accelRate);
       sim.vel.lerp(_v1, damp);
 
-      // Keep subtle living forward glide unless resting
+      // Calm graceful cruise speed with occasional brief accelerations
       const speedLen = sim.vel.length();
-      const maxSpeed = sp.swimSpeed * (isBurstState ? 1.95 : 1.38) * sim.baseSpeedScale;
+      const maxSpeed = sp.swimSpeed * (isBurstState ? 1.08 : 0.56);
       if (speedLen > maxSpeed) {
         sim.vel.multiplyScalar(maxSpeed / speedLen);
       }
@@ -2724,10 +2865,10 @@ export function createAquarium3D(
       selectRing.visible = true;
       selectRing.position.set(
         selectedSim.pos.x,
-        selectedSim.pos.y - sp.scale * 0.45 * selectedSim.data.growth,
+        selectedSim.pos.y - sp.scale * 0.72 * selectedSim.data.growth,
         selectedSim.pos.z
       );
-      selectRing.scale.setScalar(Math.max(0.8, sp.scale * 0.9 * selectedSim.data.growth));
+      selectRing.scale.setScalar(Math.max(1.1, sp.scale * 1.35 * selectedSim.data.growth));
       selectRing.rotation.z = elapsed * 1.4;
     } else {
       selectRing.visible = false;

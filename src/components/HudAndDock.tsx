@@ -6,6 +6,7 @@ import {
   Box,
   ChevronDown,
   ChevronUp,
+  Clock,
   Crown,
   Disc3,
   Fish,
@@ -99,6 +100,8 @@ interface HudAndDockProps {
   onMoveToStorage: (fishUid: string) => void;
   onMoveFromStorage: (fishUid: string) => void;
   onSellStoredFish: (fishUid: string) => void;
+  onClaimPendingFish: (fishUid: string) => void;
+  onSellPendingFish: (fishUid: string) => void;
   onToggleDockHidden: () => void;
   onToggleMute: () => void;
   onPause: () => void;
@@ -158,6 +161,8 @@ export function HudAndDock({
   onMoveToStorage,
   onMoveFromStorage,
   onSellStoredFish,
+  onClaimPendingFish,
+  onSellPendingFish,
   onToggleDockHidden,
   onToggleMute,
   onPause,
@@ -194,6 +199,7 @@ export function HudAndDock({
   const storageTier = getStorageTier(save.storageLevel ?? 1);
   const nextStorageTier = STORAGE_UPGRADES.find((tier) => tier.level === storageTier.level + 1) ?? null;
   const storedFishList = save.storedFish ?? [];
+  const pendingFishList = save.pendingFish ?? [];
   const totalStoredFishValue = storedFishList.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const activeSpecies = selectedFish ? getSpeciesById(selectedFish.speciesId) : null;
   const activeFood = getFoodById(save.selectedFoodId);
@@ -360,21 +366,23 @@ export function HudAndDock({
             <span className="hidden sm:inline">{lang === 'en' ? 'Market' : lang === 'az' ? 'Bazar' : 'Pazar'}</span>
           </button>
 
-          {onOpenMiniGame && (
-            <button
-              type="button"
-              data-testid="hud-minigame-btn"
-              onClick={() => {
-                soundEngine.playTap();
-                onOpenMiniGame();
-              }}
-              className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-cyan-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-cyan-200 active:scale-[0.96] transition-transform"
-              title={lang === 'en' ? 'Feed & Star Mini Game' : lang === 'az' ? 'Yem & Ulduz Mini Oyunu' : 'Yem & Yıldız Mini Oyunu'}
-            >
-              <Gamepad2 className="w-4 h-4 shrink-0 text-cyan-300" />
-              <span className="hidden lg:inline">{lang === 'en' ? 'Game' : 'Oyun'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="hud-stats-btn"
+            onClick={() => {
+              soundEngine.playTap();
+              onSelectTab(activeTab === 'stats' ? 'none' : 'stats');
+            }}
+            className={`h-9 sm:h-10 w-9 sm:w-10 rounded-xl sm:rounded-2xl border inline-flex items-center justify-center cursor-pointer active:scale-[0.96] transition-transform ${
+              activeTab === 'stats'
+                ? 'bg-teal-400/30 border-teal-300 text-teal-100'
+                : 'bg-[#0b2a42] hover:bg-[#103857] border-teal-300/35 text-teal-200'
+            }`}
+            title={t.tabStats}
+            aria-label={t.tabStats}
+          >
+            <BarChart3 className="w-4 h-4 shrink-0" />
+          </button>
 
           <button
             type="button"
@@ -1534,6 +1542,72 @@ export function HudAndDock({
                     </button>
                   </div>
 
+                  {pendingFishList.length > 0 && (
+                    <div
+                      className="rounded-xl p-3 border space-y-2"
+                      style={{
+                        background: 'linear-gradient(90deg, rgba(120, 53, 15, 0.45) 0%, rgba(45, 24, 12, 0.72) 100%)',
+                        borderColor: 'rgba(251, 191, 36, 0.55)',
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-display font-bold text-amber-200">
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
+                        {lang === 'en'
+                          ? `Held Fish (${pendingFishList.length}) — make space to claim`
+                          : lang === 'az'
+                          ? `Gözləmədəki Balıqlar (${pendingFishList.length}) — yer açıb götür və ya sat`
+                          : `Bekletilen Balıklar (${pendingFishList.length}) — yer açınca al veya sat`}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {pendingFishList.map((pf) => {
+                          const psp = getSpeciesById(pf.speciesId);
+                          const pr = RARITIES[psp.rarity];
+                          const pVal = getFishSellValue(pf);
+                          const pMarketOnly = isMarketOnlyFish(pf);
+                          return (
+                            <div
+                              key={pf.uid}
+                              className="rounded-lg p-2 border bg-[#061826]/90 flex flex-col gap-2"
+                              style={{ borderColor: pr.borderTint }}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className="w-12 h-9 rounded bg-white/5 flex items-center justify-center shrink-0">
+                                  <FishPreviewIcon species={psp} className="w-10 h-8" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-bold text-white truncate">{psp.name}</div>
+                                  <div className="text-[10px] font-mono-num" style={{ color: pr.color }}>
+                                    {pMarketOnly
+                                      ? (lang === 'en' ? 'Market only' : 'Pazarda Sat')
+                                      : formatCoins(pVal)}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onClaimPendingFish(pf.uid)}
+                                  className="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-sky-400 hover:bg-sky-300 text-[#041824] cursor-pointer"
+                                >
+                                  {lang === 'en' ? 'Claim' : lang === 'az' ? 'Götür' : 'Al'}
+                                </button>
+                                {!pMarketOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSellPendingFish(pf.uid)}
+                                    className="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-400 hover:bg-emerald-300 text-[#041824] cursor-pointer"
+                                  >
+                                    {lang === 'en' ? 'Sell' : 'Sat'} ({formatCoins(pVal)})
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {inventoryView === 'storage' ? (
                     <div className="space-y-3">
                       <div
@@ -1549,10 +1623,10 @@ export function HudAndDock({
                           </div>
                           <div className="text-[11px] text-violet-200/85 mt-0.5">
                             {lang === 'en'
-                              ? 'Stored fish never starve. When the tank is full, pricier new fish replace the cheapest fish automatically.'
+                              ? 'Stored fish never starve. When the aquarium is full, new fish go straight to storage.'
                               : lang === 'az'
-                              ? 'Anbardakı balıqlar acmır. Akvarium dolanda daha bahalı yeni balıq ən ucuzun yerinə keçir; ucuz olan anbara düşür.'
-                              : 'Depodaki balıklar acıkmaz. Akvaryum dolunca yeni alınan pahalı balık en ucuz balığın yerine geçer; ucuz olan otomatik depoya düşer.'}
+                              ? 'Anbardakı balıqlar acmır. Akvarium dolu olsa yeni balıqlar avtomatik anbara düşür.'
+                              : 'Depodaki balıklar acıkmaz. Akvaryum doluysa yeni balıklar otomatik depoya düşer.'}
                           </div>
                         </div>
                         {nextStorageTier ? (
@@ -2002,8 +2076,7 @@ export function HudAndDock({
                   { id: 'decor' as const, label: t.tabDecor, Icon: Home, badge: 0, bg: 'linear-gradient(180deg, #8b5cf6 0%, #6d28d9 100%)', border: '#c4b5fd', glow: 'rgba(139,92,246,0.42)' },
                   { id: 'cases' as const, label: t.tabCases, Icon: Box, badge: 0, bg: 'linear-gradient(180deg, #ef4444 0%, #b91c1c 100%)', border: '#fca5a5', glow: 'rgba(239,68,68,0.46)' },
                   { id: 'eggs' as const, label: t.tabEggs, Icon: Sparkles, badge: save.eggs.length, bg: 'linear-gradient(180deg, #06b6d4 0%, #0e7490 100%)', border: '#67e8f9', glow: 'rgba(6,182,212,0.42)' },
-                  { id: 'inventory' as const, label: t.tabTank, Icon: Fish, badge: save.fish.length, bg: 'linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%)', border: '#93c5fd', glow: 'rgba(59,130,246,0.42)' },
-                  { id: 'stats' as const, label: t.tabStats, Icon: BarChart3, badge: 0, bg: 'linear-gradient(180deg, #14b8a6 0%, #0f766e 100%)', border: '#5eead4', glow: 'rgba(20,184,166,0.42)' },
+                  { id: 'inventory' as const, label: t.tabTank, Icon: Fish, badge: save.fish.length + pendingFishList.length, bg: 'linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%)', border: '#93c5fd', glow: 'rgba(59,130,246,0.42)' },
                 ]
               ).map(({ id, label, Icon, badge, bg, border, glow }) => {
                 const active = activeTab === id;
@@ -2042,6 +2115,27 @@ export function HudAndDock({
                   </button>
                 );
               })}
+
+              {onOpenMiniGame && (
+                <button
+                  type="button"
+                  data-testid="dock-minigame-btn"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    onSelectTab('none');
+                    onOpenMiniGame();
+                  }}
+                  className="relative flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[48px] sm:min-h-[44px] px-1 sm:px-3 py-1.5 sm:py-2 rounded-2xl text-[10px] sm:text-xs font-display font-extrabold cursor-pointer whitespace-nowrap active:scale-[0.94] transition-all border text-white"
+                  style={{
+                    background: 'linear-gradient(180deg, #14b8a6 0%, #0f766e 100%)',
+                    borderColor: '#5eead4',
+                    boxShadow: '0 4px 12px rgba(20,184,166,0.34), inset 0 1px 0 rgba(255,255,255,0.28)',
+                  }}
+                >
+                  <Gamepad2 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 drop-shadow-sm" />
+                  <span className="leading-none drop-shadow-sm">{lang === 'en' ? 'Games' : 'Oyun'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
