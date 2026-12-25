@@ -277,15 +277,15 @@ function upgradeToRealisticFishMaterial(
     const pCol = new THREE.Color(species.primaryColor);
     const isRealShark = species.isShark;
     let customEnvMap = 0;
-    let clearcoat = isRealShark ? 0.48 : 0.58;
-    let clearcoatRoughness = isRealShark ? 0.22 : 0.16;
-    let iridescence = isRealShark ? 0.05 : 0.14;
-    let iridescenceIOR = 1.36;
+    let clearcoat = isRealShark ? 0.24 : 0.34;
+    let clearcoatRoughness = isRealShark ? 0.34 : 0.24;
+    let iridescence = isRealShark ? 0.0 : 0.08;
+    let iridescenceIOR = 1.33;
 
-    mat.color.set('#ffffff');
-    mat.roughness = isRealShark ? 0.52 : 0.4;
-    mat.metalness = isRealShark ? 0.06 : 0.1;
-    mat.normalScale.setScalar(isRealShark ? 1.35 : 1.25);
+    mat.color.set('#f8fafc');
+    mat.roughness = isRealShark ? 0.58 : 0.46;
+    mat.metalness = isRealShark ? 0.04 : 0.07;
+    mat.normalScale.setScalar(isRealShark ? 1.5 : 1.38);
 
     if (species.modelPattern === 'gold_metallic') {
       mat.color.set('#fde047');
@@ -449,22 +449,22 @@ function upgradeToRealisticFishMaterial(
 
     if (species.emissiveColor && !species.modelPattern) {
       mat.emissive.set(species.emissiveColor);
-      mat.emissiveIntensity = 0.24;
+      mat.emissiveIntensity = 0.08;
     }
     if (swimMode === 'jelly') {
       mat.transparent = true;
-      mat.opacity = 0.78;
-      mat.emissive.set(species.emissiveColor || species.primaryColor || '#38bdf8');
-      mat.emissiveIntensity = 0.48;
-      clearcoat = 1.0;
-      iridescence = 0.85;
+      mat.opacity = 0.72;
+      mat.emissive.set(species.emissiveColor || species.primaryColor || '#7dd3fc');
+      mat.emissiveIntensity = 0.18;
+      clearcoat = 0.48;
+      iridescence = 0.22;
     }
 
-    mat.clearcoat = clearcoat;
+    mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.28) : clearcoat;
     mat.clearcoatRoughness = clearcoatRoughness;
-    mat.iridescence = isMobileDevice ? Math.min(iridescence, 0.4) : iridescence;
+    mat.iridescence = isMobileDevice ? 0 : Math.min(iridescence, 0.22);
     mat.iridescenceIOR = iridescenceIOR;
-    mat.envMapIntensity = customEnvMap > 0 ? customEnvMap : isMobileDevice ? 1.15 : 1.45;
+    mat.envMapIntensity = customEnvMap > 0 ? Math.min(customEnvMap, isMobileDevice ? 1.05 : 1.35) : isMobileDevice ? 0.85 : 1.08;
     mat.side = swimMode === 'jelly' ? THREE.DoubleSide : THREE.FrontSide;
     mat.needsUpdate = true;
     return mat;
@@ -753,22 +753,22 @@ function upgradeToRealisticFishMaterial(
     iridescence = 0.72;
     customEnvMap = 2.2;
   } else {
-    // Preserve native GLB material colors, enriched with vivid aquarium clarity, wet mucus clearcoat & pearlescence!
+    // Preserve native GLB material colors with natural aquatic realism (avoid cartoony neon saturation!)
     const hsl = { h: 0, s: 0, l: 0 };
     mat.color.getHSL(hsl);
     if (hsl.l > 0.02 && hsl.l < 0.78) {
-      mat.color.setHSL(hsl.h, Math.min(0.98, hsl.s * 1.32), Math.min(0.72, hsl.l * 1.48));
+      mat.color.setHSL(hsl.h, Math.min(0.84, hsl.s * 1.08), Math.min(0.64, hsl.l * 1.12));
     }
     if (species.modelTint) {
-      mat.color.lerp(new THREE.Color(species.modelTint), 0.55);
+      mat.color.lerp(new THREE.Color(species.modelTint), 0.34);
     } else if (isFin && species.secondaryColor) {
-      mat.color.lerp(sCol, 0.25);
+      mat.color.lerp(sCol, 0.18);
     } else if (!isLight && !isDark && hsl.s < 0.05) {
-      mat.color.lerp(pCol, 0.35);
+      mat.color.lerp(pCol, 0.25);
     }
-    mat.metalness = isFin ? 0.22 : isLight ? 0.14 : 0.2;
-    mat.roughness = isFin ? 0.18 : 0.14;
-    iridescence = isFin ? 0.45 : isLight ? 0.28 : 0.38;
+    mat.metalness = isFin ? 0.08 : isLight ? 0.05 : 0.08;
+    mat.roughness = isFin ? 0.36 : 0.42;
+    iridescence = isFin ? 0.1 : 0.06;
   }
 
   // Subtle translucent silky fins on non-shark reef species for true living-glass appearance
@@ -779,17 +779,17 @@ function upgradeToRealisticFishMaterial(
 
   if (species.emissiveColor && (isGlow || (isLight && !customEnvMap))) {
     mat.emissive.set(species.emissiveColor);
-    mat.emissiveIntensity = isGlow ? 1.85 : 0.45;
+    mat.emissiveIntensity = isGlow ? 0.95 : 0.1;
   } else if (!species.modelPattern) {
-    mat.emissive = mat.color.clone().multiplyScalar(0.11);
+    mat.emissive = mat.color.clone().multiplyScalar(0.04);
     mat.emissiveIntensity = 1.0;
   }
 
-  mat.clearcoat = clearcoat;
-  mat.clearcoatRoughness = clearcoatRoughness;
-  mat.iridescence = isMobileDevice ? Math.min(iridescence, 0.45) : iridescence;
+  mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.28) : Math.min(clearcoat, 0.42);
+  mat.clearcoatRoughness = Math.max(clearcoatRoughness, 0.24);
+  mat.iridescence = isMobileDevice ? 0 : Math.min(iridescence, 0.18);
   mat.iridescenceIOR = iridescenceIOR;
-  mat.envMapIntensity = customEnvMap > 0 ? customEnvMap : isMobileDevice ? 1.3 : 1.65;
+  mat.envMapIntensity = customEnvMap > 0 ? Math.min(customEnvMap, isMobileDevice ? 1.05 : 1.35) : isMobileDevice ? 0.88 : 1.15;
   mat.side = isMobileDevice ? THREE.FrontSide : THREE.DoubleSide;
   mat.needsUpdate = true;
   return mat;
@@ -907,17 +907,20 @@ export function buildFishRig(
   });
 
   const s = tpl.normScale * worldScale;
+  const sharkSlimX = species.isShark ? 0.86 : 1.0;
+  const sharkSlimY = species.isShark ? 0.91 : 1.0;
+  const sharkLongZ = species.isShark ? 1.07 : 1.0;
   const pitchFix = getModelPitchFix(species.modelFile);
   if (pitchFix !== 0) {
     // Rotate centered mesh into level +Z swimming plane while keeping vertex-shader X slither strictly lateral
     const levelPivot = new THREE.Group();
-    cloned.scale.setScalar(s);
+    cloned.scale.set(s * sharkSlimX, s * sharkSlimY, s * sharkLongZ);
     cloned.position.copy(tpl.centerOffset).multiplyScalar(s);
     levelPivot.rotation.x = pitchFix;
     levelPivot.add(cloned);
     inner.add(levelPivot);
   } else {
-    cloned.scale.setScalar(s);
+    cloned.scale.set(s * sharkSlimX, s * sharkSlimY, s * sharkLongZ);
     cloned.position.copy(tpl.centerOffset).multiplyScalar(s);
     inner.add(cloned);
   }
@@ -1041,9 +1044,9 @@ export function buildFishRig(
       const targetEatPitch = isEating ? Math.sin(breathPhase * 2.1) * 0.08 : 0;
       eatPitch = THREE.MathUtils.lerp(eatPitch, targetEatPitch, Math.min(1, clampedDt * 10));
 
-      const breathX = 1 + breath * (isResting ? 0.012 : isBurst ? 0.026 : 0.016);
-      const lungeZ = isEating ? 1 + Math.max(0, Math.sin(breathPhase * 2.4)) * 0.055 : 1;
-      inner.scale.set(breathX, 1 - (breathX - 1) * 0.38, lungeZ);
+      const breathX = 1 + breath * (isResting ? 0.006 : isBurst ? 0.012 : 0.008);
+      const lungeZ = isEating ? 1 + Math.max(0, Math.sin(breathPhase * 2.4)) * 0.032 : 1;
+      inner.scale.set(breathX, 1 - (breathX - 1) * 0.3, lungeZ);
       inner.rotation.y = baseYaw + flexYaw;
       inner.rotation.x = eatPitch;
       inner.position.y = Math.sin(breathPhase * 0.55) * (isResting ? 0.035 : swimMode === 'jelly' ? 0.08 : 0.018);

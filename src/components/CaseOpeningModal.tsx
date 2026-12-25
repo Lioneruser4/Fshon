@@ -443,12 +443,17 @@ export function CaseOpeningModal({
                 </div>
               ) : (
                 <div className="mt-3 flex flex-col items-center gap-1.5 text-sm text-sky-100/85 font-mono-num">
-                  {isMarketOnly ? (
-                    <div className="flex items-center justify-center gap-2 text-amber-200 font-bold">
-                      <span>Çıkma ihtimali: {formatDropChance(winnerDropPct)}</span>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-center gap-4">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold text-amber-200 bg-amber-950/55 border border-amber-400/35 rounded-full px-3 py-0.5">
+                    <span>
+                      {lang === 'en'
+                        ? `Drop chance: ${formatDropChance(winnerDropPct)}`
+                        : lang === 'az'
+                        ? `Çıxma ehtimalı: ${formatDropChance(winnerDropPct)}`
+                        : `Çıkma olasılığı: ${formatDropChance(winnerDropPct)}`}
+                    </span>
+                  </div>
+                  {!isMarketOnly && (
+                    <div className="flex items-center justify-center gap-4 mt-0.5">
                       <span className="inline-flex items-center gap-1.5">
                         <CoinSvg className="w-4 h-4" />
                         {t.sell}: {formatCoins(winnerSpecies!.sellPrice)}
@@ -460,14 +465,34 @@ export function CaseOpeningModal({
                   <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5 mt-1">
                     <Check className="w-3.5 h-3.5" />
                     {actionState === 'sold'
-                      ? `Satıldı (+${formatCoins(winnerSpecies!.sellPrice)})`
-                      : 'Akvaryuma / Depoya otomatik eklendi'}
+                      ? (lang === 'en'
+                        ? `Sold (+${formatCoins(winnerSpecies!.sellPrice)})`
+                        : lang === 'az'
+                        ? `Satıldı (+${formatCoins(winnerSpecies!.sellPrice)})`
+                        : `Satıldı (+${formatCoins(winnerSpecies!.sellPrice)})`)
+                      : (lang === 'en'
+                        ? 'Auto-added to Aquarium / Storage'
+                        : lang === 'az'
+                        ? 'Akvariuma / Anbara avtomatik əlavə edildi'
+                        : 'Akvaryuma / Depoya otomatik eklendi')}
                   </div>
-                  {isMarketOnly && (
-                    <div className="text-xs text-amber-200 bg-amber-950/60 border border-amber-400/35 rounded-lg px-3 py-1.5 mt-1">
-                      Sabit fiyatı yoktur — fiyatı satıcı online pazarda belirler.
+                  {isMarketOnly ? (
+                    <div className="text-xs text-amber-200 bg-amber-950/65 border border-amber-400/45 rounded-lg px-3.5 py-2 mt-1 font-sans leading-relaxed">
+                      {lang === 'en'
+                        ? 'Ultra-rare trophy! Cannot be sold to the game — only on the Online Market for any price.'
+                        : lang === 'az'
+                        ? 'Ən nadir növ! Oyunun özünə satıla bilməz — yalnız Onlayn Bazarda istədiyin qiymətə sata bilərsən.'
+                        : 'En nadir tür! Oyunun kendisine satılamaz — sadece Online Pazarda istediğin fiyata satabilirsin.'}
                     </div>
-                  )}
+                  ) : winnerSpecies!.rarity === 'gold' ? (
+                    <div className="text-xs text-amber-100 bg-amber-950/65 border border-amber-400/45 rounded-lg px-3.5 py-2 mt-1 font-sans leading-relaxed">
+                      {lang === 'en'
+                        ? `You can sell this to the game for ${formatCoins(winnerSpecies!.sellPrice)}, or list it on the Market for any price.`
+                        : lang === 'az'
+                        ? `Bunu oyunun özünə ${formatCoins(winnerSpecies!.sellPrice)} qarşılığında sata bilərsən və ya Bazarda istədiyin qiymətə sata bilərsən.`
+                        : `Bunu oyunun kendisine ${formatCoins(winnerSpecies!.sellPrice)} karşılığında satabilirsin veya Pazarda istediğin fiyata satabilirsin.`}
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>
@@ -484,17 +509,32 @@ export function CaseOpeningModal({
                     className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#041824] bg-amber-400 hover:bg-amber-300 cursor-pointer whitespace-nowrap"
                   >
                     <ShoppingBag className="w-4 h-4" />
-                    Pazarda Sat
+                    {lang === 'en' ? 'Sell on Market' : lang === 'az' ? 'Bazarda Sat' : 'Pazarda Sat'}
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={handleSell}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#081f14] bg-[#4ade80] hover:bg-[#86efac] cursor-pointer whitespace-nowrap"
-                  >
-                    <CoinSvg className="w-4 h-4" />
-                    Sat ({formatCoins(winnerSpecies.sellPrice)})
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleSell}
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#081f14] bg-[#4ade80] hover:bg-[#86efac] cursor-pointer whitespace-nowrap"
+                    >
+                      <CoinSvg className="w-4 h-4" />
+                      {lang === 'en' ? 'Sell' : 'Sat'} ({formatCoins(winnerSpecies.sellPrice)})
+                    </button>
+                    {winnerSpecies.rarity === 'gold' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleClose();
+                          onOpenMarket();
+                        }}
+                        className="inline-flex items-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-sm text-[#041824] bg-amber-400 hover:bg-amber-300 cursor-pointer whitespace-nowrap"
+                      >
+                        <ShoppingBag className="w-4 h-4" />
+                        {lang === 'en' ? 'Sell on Market' : lang === 'az' ? 'Bazarda Sat' : 'Pazarda Sat'}
+                      </button>
+                    )}
+                  </>
                 )
               )}
 

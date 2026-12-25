@@ -124,11 +124,18 @@ function compactFoodInventory(inv?: Record<string, number>): Record<string, numb
 }
 
 const playerDocCache = new Map<string, { data: Record<string, unknown>; fetchedAt: number }>();
-const PLAYER_CACHE_TTL_MS = 30_000;
+const playerInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
+const PLAYER_CACHE_TTL_MS = 180_000;
+const LIST_CACHE_TTL_MS = 90_000;
 
 export function getCachedOnlinePlayer(uid: string): Record<string, unknown> | null {
   const hit = playerDocCache.get(uid);
   return hit ? hit.data : null;
+}
+
+export function getCachedOnlinePlayerAgeMs(uid: string): number {
+  const hit = playerDocCache.get(uid);
+  return hit ? Date.now() - hit.fetchedAt : Number.POSITIVE_INFINITY;
 }
 
 export function cacheOnlinePlayer(uid: string, data: Record<string, unknown>): void {
@@ -205,16 +212,24 @@ export async function loadOnlinePlayer(
       return cached.data;
     }
   }
+  const existingReq = playerInFlight.get(uid);
+  if (existingReq) return existingReq;
   const path = `players/${uid}`;
-  try {
-    const snap = await getDoc(doc(db, 'players', uid));
-    if (!snap.exists()) return null;
-    const data = snap.data() as Record<string, unknown>;
-    cacheOnlinePlayer(uid, data);
-    return data;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, path);
-  }
+  const req = (async () => {
+    try {
+      const snap = await getDoc(doc(db, 'players', uid));
+      if (!snap.exists()) return null;
+      const data = snap.data() as Record<string, unknown>;
+      cacheOnlinePlayer(uid, data);
+      return data;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+    } finally {
+      playerInFlight.delete(uid);
+    }
+  })();
+  playerInFlight.set(uid, req);
+  return req;
 }
 
 export async function loadOnlinePlayersBatch(uids: string[]): Promise<LeaderboardEntry[]> {
@@ -520,98 +535,130 @@ export async function loadLeaderboard(
   }
 }
 
-export async function searchPlayersByTelegram(rawQuery: string): Promise<LeaderboardEntry[]> {
+let defaultSearchCache: { list: LeaderboardEntry[]; fetchedAt: number } | null = null;
+let defaultSearchInFlight: Promise<LeaderboardEntry[]> | null = null;
+
+export function getCachedSearchPlayers(): LeaderboardEntry[] | null {
+  return defaultSearchCache ? defaultSearchCache.list : null;
+}
+
+export async function searchPlayersByTelegram(
+  rawQuery: string,
+  options?: { force?: boolean }
+): Promise<LeaderboardEntry[]> {
   const cleaned = rawQuery.trim();
+  if (!cleaned) {
+    if (
+      !options?.force &&
+      defaultSearchCache &&
+      Date.now() - defaultSearchCache.fetchedAt < LIST_CACHE_TTL_MS
+    ) {
+      return defaultSearchCache.list;
+    }
+    if (defaultSearchInFlight) return defaultSearchInFlight;
+  }
+
   const usernameLower = cleanUsername(cleaned).toLowerCase();
   const tgId = cleanTelegramId(cleaned);
   const path = 'players';
 
-  try {
-    const resultsMap = new Map<string, LeaderboardEntry>();
-    if (tgId && tgId.length >= 3) {
-      const qId = query(collection(db, 'players'), where('telegramId', '==', tgId), limit(10));
-      const snapId = await getDocs(qId);
-      for (const d of snapId.docs) {
-        const data = d.data();
-        resultsMap.set(d.id, {
-          uid: String(data.uid || d.id),
-          displayName: String(data.displayName || 'Kaptan'),
-          telegramId: String(data.telegramId || ''),
-          telegramUsername: String(data.telegramUsername || ''),
-          balance: Number(data.balance || 0),
-          netWorth: Number(data.netWorth || 0),
-          fishCount: Number(data.fishCount || 0),
-          tankLevel: Number(data.tankLevel || 1),
-          rank: 0,
-        });
+  const run = async (): Promise<LeaderboardEntry[]> => {
+    try {
+      const resultsMap = new Map<string, LeaderboardEntry>();
+      if (tgId && tgId.length >= 3) {
+        const qId = query(collection(db, 'players'), where('telegramId', '==', tgId), limit(10));
+        const snapId = await getDocs(qId);
+        for (const d of snapId.docs) {
+          const data = d.data();
+          resultsMap.set(d.id, {
+            uid: String(data.uid || d.id),
+            displayName: String(data.displayName || 'Kaptan'),
+            telegramId: String(data.telegramId || ''),
+            telegramUsername: String(data.telegramUsername || ''),
+            balance: Number(data.balance || 0),
+            netWorth: Number(data.netWorth || 0),
+            fishCount: Number(data.fishCount || 0),
+            tankLevel: Number(data.tankLevel || 1),
+            rank: 0,
+          });
+        }
       }
-    }
 
-    if (usernameLower) {
-      const qUser = query(
-        collection(db, 'players'),
-        where('telegramUsernameLower', '>=', usernameLower),
-        where('telegramUsernameLower', '<=', `${usernameLower}\uf8ff`),
-        limit(12)
-      );
-      const snapUser = await getDocs(qUser);
-      for (const d of snapUser.docs) {
-        if (resultsMap.has(d.id)) continue;
-        const data = d.data();
-        resultsMap.set(d.id, {
-          uid: String(data.uid || d.id),
-          displayName: String(data.displayName || 'Kaptan'),
-          telegramId: String(data.telegramId || ''),
-          telegramUsername: String(data.telegramUsername || ''),
-          balance: Number(data.balance || 0),
-          netWorth: Number(data.netWorth || 0),
-          fishCount: Number(data.fishCount || 0),
-          tankLevel: Number(data.tankLevel || 1),
-          rank: 0,
-        });
+      if (usernameLower) {
+        const qUser = query(
+          collection(db, 'players'),
+          where('telegramUsernameLower', '>=', usernameLower),
+          where('telegramUsernameLower', '<=', `${usernameLower}\uf8ff`),
+          limit(12)
+        );
+        const snapUser = await getDocs(qUser);
+        for (const d of snapUser.docs) {
+          if (resultsMap.has(d.id)) continue;
+          const data = d.data();
+          resultsMap.set(d.id, {
+            uid: String(data.uid || d.id),
+            displayName: String(data.displayName || 'Kaptan'),
+            telegramId: String(data.telegramId || ''),
+            telegramUsername: String(data.telegramUsername || ''),
+            balance: Number(data.balance || 0),
+            netWorth: Number(data.netWorth || 0),
+            fishCount: Number(data.fishCount || 0),
+            tankLevel: Number(data.tankLevel || 1),
+            rank: 0,
+          });
+        }
       }
-    }
 
-    // Also allow exact UID lookup or list top recent players if query is empty
-    if (!cleaned) {
-      const qRecent = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(20));
-      const snapRecent = await getDocs(qRecent);
-      for (const d of snapRecent.docs) {
-        const data = d.data();
-        resultsMap.set(d.id, {
-          uid: String(data.uid || d.id),
-          displayName: String(data.displayName || 'Kaptan'),
-          telegramId: String(data.telegramId || ''),
-          telegramUsername: String(data.telegramUsername || ''),
-          balance: Number(data.balance || 0),
-          netWorth: Number(data.netWorth || 0),
-          fishCount: Number(data.fishCount || 0),
-          tankLevel: Number(data.tankLevel || 1),
-          rank: 0,
-        });
+      // List top players if query is empty (capped to 15 to save mobile data)
+      if (!cleaned) {
+        const qRecent = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(15));
+        const snapRecent = await getDocs(qRecent);
+        for (const d of snapRecent.docs) {
+          const data = d.data();
+          resultsMap.set(d.id, {
+            uid: String(data.uid || d.id),
+            displayName: String(data.displayName || 'Kaptan'),
+            telegramId: String(data.telegramId || ''),
+            telegramUsername: String(data.telegramUsername || ''),
+            balance: Number(data.balance || 0),
+            netWorth: Number(data.netWorth || 0),
+            fishCount: Number(data.fishCount || 0),
+            tankLevel: Number(data.tankLevel || 1),
+            rank: 0,
+          });
+        }
+        const list = Array.from(resultsMap.values());
+        defaultSearchCache = { list, fetchedAt: Date.now() };
+        return list;
+      } else if (resultsMap.size === 0 && /^[a-zA-Z0-9_-]{8,128}$/.test(cleaned)) {
+        const snapUid = await getDoc(doc(db, 'players', cleaned));
+        if (snapUid.exists()) {
+          const data = snapUid.data();
+          resultsMap.set(snapUid.id, {
+            uid: String(data.uid || snapUid.id),
+            displayName: String(data.displayName || 'Kaptan'),
+            telegramId: String(data.telegramId || ''),
+            telegramUsername: String(data.telegramUsername || ''),
+            balance: Number(data.balance || 0),
+            netWorth: Number(data.netWorth || 0),
+            fishCount: Number(data.fishCount || 0),
+            tankLevel: Number(data.tankLevel || 1),
+            rank: 0,
+          });
+        }
       }
-    } else if (resultsMap.size === 0 && /^[a-zA-Z0-9_-]{8,128}$/.test(cleaned)) {
-      const snapUid = await getDoc(doc(db, 'players', cleaned));
-      if (snapUid.exists()) {
-        const data = snapUid.data();
-        resultsMap.set(snapUid.id, {
-          uid: String(data.uid || snapUid.id),
-          displayName: String(data.displayName || 'Kaptan'),
-          telegramId: String(data.telegramId || ''),
-          telegramUsername: String(data.telegramUsername || ''),
-          balance: Number(data.balance || 0),
-          netWorth: Number(data.netWorth || 0),
-          fishCount: Number(data.fishCount || 0),
-          tankLevel: Number(data.tankLevel || 1),
-          rank: 0,
-        });
-      }
-    }
 
-    return Array.from(resultsMap.values());
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, path);
-  }
+      return Array.from(resultsMap.values());
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    } finally {
+      if (!cleaned) defaultSearchInFlight = null;
+    }
+  };
+
+  const p = run();
+  if (!cleaned) defaultSearchInFlight = p;
+  return p;
 }
 
 function pushInboxEventSafe(
@@ -737,7 +784,18 @@ function mapFriendRequestDoc(id: string, data: Record<string, unknown>): FriendR
   };
 }
 
-export async function loadIncomingFriendRequests(uid: string): Promise<FriendRequestDoc[]> {
+const incomingReqFetchedAt = new Map<string, number>();
+const outgoingReqFetchedAt = new Map<string, number>();
+
+export async function loadIncomingFriendRequests(
+  uid: string,
+  options?: { force?: boolean }
+): Promise<FriendRequestDoc[]> {
+  const cached = incomingFriendReqCache.get(uid);
+  const fetchedAt = incomingReqFetchedAt.get(uid) ?? 0;
+  if (!options?.force && cached && Date.now() - fetchedAt < LIST_CACHE_TTL_MS) {
+    return cached;
+  }
   const path = 'friendRequests';
   try {
     const q = query(
@@ -751,13 +809,22 @@ export async function loadIncomingFriendRequests(uid: string): Promise<FriendReq
       .map((d) => mapFriendRequestDoc(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
     incomingFriendReqCache.set(uid, list);
+    incomingReqFetchedAt.set(uid, Date.now());
     return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
 
-export async function loadOutgoingFriendRequests(uid: string): Promise<FriendRequestDoc[]> {
+export async function loadOutgoingFriendRequests(
+  uid: string,
+  options?: { force?: boolean }
+): Promise<FriendRequestDoc[]> {
+  const cached = outgoingFriendReqCache.get(uid);
+  const fetchedAt = outgoingReqFetchedAt.get(uid) ?? 0;
+  if (!options?.force && cached && Date.now() - fetchedAt < LIST_CACHE_TTL_MS) {
+    return cached;
+  }
   const path = 'friendRequests';
   try {
     const q = query(
@@ -771,6 +838,7 @@ export async function loadOutgoingFriendRequests(uid: string): Promise<FriendReq
       .map((d) => mapFriendRequestDoc(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
     outgoingFriendReqCache.set(uid, list);
+    outgoingReqFetchedAt.set(uid, Date.now());
     return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);

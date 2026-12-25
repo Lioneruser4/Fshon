@@ -25,7 +25,9 @@ import {
   acceptFriendRequest,
   getCachedInboxEvents,
   getCachedIncomingFriendRequests,
+  getCachedOnlinePlayer,
   getCachedOutgoingFriendRequests,
+  getCachedSearchPlayers,
   loadInboxEvents,
   loadIncomingFriendRequests,
   loadOnlinePlayersBatch,
@@ -98,8 +100,27 @@ export function PlayersModal({
   const L = (tr: string, az: string, en: string) => (isEn ? en : isAz ? az : tr);
   const [tab, setTab] = useState<'friends' | 'search' | 'profile' | 'inbox'>(initialTab);
   const [queryText, setQueryText] = useState('');
-  const [results, setResults] = useState<LeaderboardEntry[]>([]);
-  const [friendsList, setFriendsList] = useState<LeaderboardEntry[]>([]);
+  const [results, setResults] = useState<LeaderboardEntry[]>(() => getCachedSearchPlayers() ?? []);
+  const [friendsList, setFriendsList] = useState<LeaderboardEntry[]>(() => {
+    const uids = save.friendUids ?? [];
+    const hydrated: LeaderboardEntry[] = [];
+    for (const id of uids) {
+      const data = getCachedOnlinePlayer(id);
+      if (!data) continue;
+      hydrated.push({
+        uid: String(data.uid || id),
+        displayName: String(data.displayName || 'Kaptan'),
+        telegramId: String(data.telegramId || ''),
+        telegramUsername: String(data.telegramUsername || ''),
+        balance: Number(data.balance || 0),
+        netWorth: Number(data.netWorth || 0),
+        fishCount: Number(data.fishCount || 0),
+        tankLevel: Number(data.tankLevel || 1),
+        rank: 0,
+      });
+    }
+    return hydrated;
+  });
   const [incomingReqs, setIncomingReqs] = useState<FriendRequestDoc[]>(() =>
     uid ? (getCachedIncomingFriendRequests(uid) ?? []) : []
   );
@@ -164,11 +185,12 @@ export function PlayersModal({
     }
   };
 
-  const runSearch = async (text: string) => {
-    setLoading(true);
+  const runSearch = async (text: string, force = false) => {
+    const hasCached = !text.trim() && results.length > 0;
+    if (!hasCached) setLoading(true);
     setErrorMsg('');
     try {
-      const list = await searchPlayersByTelegram(text);
+      const list = await searchPlayersByTelegram(text, { force });
       setResults(list);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));

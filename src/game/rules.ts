@@ -194,15 +194,28 @@ export function getWheelCooldownLeftMs(_state: GameSaveData, _nowMs = Date.now()
   return 0;
 }
 
+export const MARKET_ONLY_GOLD_SPECIES_IDS: ReadonlySet<string> = new Set([
+  'ocean_whale',
+  'orca_whale',
+  'leviathan_shark',
+  'ocean_god_leviathan_100m',
+]);
+
 export function isMarketOnlyFish(fish: OwnedFish): boolean {
   const sp = getSpeciesById(fish.speciesId);
-  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary' || sp.rarity === 'gold';
+  if (sp.rarity === 'gold') {
+    return MARKET_ONLY_GOLD_SPECIES_IDS.has(sp.id);
+  }
+  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary';
   return isHighRarity && (fish.source === 'case' || Boolean(sp.caseOnly));
 }
 
 export function isMarketOnlySpecies(speciesId: string, source?: OwnedFish['source']): boolean {
   const sp = getSpeciesById(speciesId);
-  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary' || sp.rarity === 'gold';
+  if (sp.rarity === 'gold') {
+    return MARKET_ONLY_GOLD_SPECIES_IDS.has(sp.id);
+  }
+  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary';
   return isHighRarity && (source === 'case' || Boolean(sp.caseOnly));
 }
 
@@ -1195,7 +1208,7 @@ export function sellStoredFish(
     return { ok: false, error: 'Ücretsiz başlangıç balığı satılamaz!' };
   }
   if (isMarketOnlyFish(target)) {
-    return { ok: false, error: 'Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!' };
+    return { ok: false, error: 'Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!' };
   }
   const earned = getFishSellValue(target);
   return {
@@ -1398,7 +1411,7 @@ export function sellFish(
     return { ok: false, error: 'Ücretsiz başlangıç balığı satılamaz!' };
   }
   if (isMarketOnlyFish(target)) {
-    return { ok: false, error: 'Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!' };
+    return { ok: false, error: 'Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!' };
   }
   const earned = getFishSellValue(target);
   return {

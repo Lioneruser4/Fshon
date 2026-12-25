@@ -500,7 +500,16 @@ export function HudAndDock({
             </div>
             <div className="text-[11px] text-sky-100/85 space-y-0.5 font-mono-num flex-1">
               <div>{t.size}: <span className="text-[#38bdf8] font-bold">{selectedFish.growth.toFixed(2)}x</span></div>
-              <div>{t.value}: <span className="text-[#4ade80] font-semibold">{formatCoins(getFishSellValue(selectedFish))}</span></div>
+              <div>
+                {t.value}:{' '}
+                {isMarketOnlyFish(selectedFish) ? (
+                  <span className="text-amber-300 font-semibold font-sans">
+                    {lang === 'en' ? 'Online Market Only' : lang === 'az' ? 'Yalnız Onlayn Bazar' : 'Sadece Online Pazar'}
+                  </span>
+                ) : (
+                  <span className="text-[#4ade80] font-semibold">{formatCoins(getFishSellValue(selectedFish))}</span>
+                )}
+              </div>
               <div>{t.hp}: {Math.round(selectedFish.hp)}/{activeSpecies.maxHp}</div>
               {(() => {
                 const pKey = getFishPersonality(activeSpecies);

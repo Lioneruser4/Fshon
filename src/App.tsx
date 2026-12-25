@@ -35,6 +35,7 @@ import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './gam
 import { soundEngine } from './game/audio';
 import {
   DECOR_CATALOG,
+  RARITIES,
   STORAGE_UPGRADES,
   TANK_THEMES,
   TANK_UPGRADES,
@@ -100,6 +101,7 @@ import { getFriendlyErrorMessage, testFirestoreConnection } from './lib/firebase
 import {
   ensureAndSyncPlayer,
   getCachedOnlinePlayer,
+  getCachedOnlinePlayerAgeMs,
   loadIncomingFriendRequests,
   loadOnlinePlayer,
   loadOpenMarketListings,
@@ -747,12 +749,14 @@ export default function App() {
         const meta = applyVisitorData(targetUid, cached);
         soundEngine.playBubble(1.1);
         showToast(`${meta.displayName} akvaryumu açıldı!`);
-        // Silently refresh latest snapshot in background
-        void loadOnlinePlayer(targetUid)
-          .then((fresh) => {
-            if (fresh && visitingRef.current) applyVisitorData(targetUid, fresh);
-          })
-          .catch(() => {});
+        // Only refresh in background if cache is older than 3 minutes (saves mobile data!)
+        if (getCachedOnlinePlayerAgeMs(targetUid) > 180_000) {
+          void loadOnlinePlayer(targetUid)
+            .then((fresh) => {
+              if (fresh && visitingRef.current) applyVisitorData(targetUid, fresh);
+            })
+            .catch(() => {});
+        }
         return;
       }
 
@@ -845,6 +849,7 @@ export default function App() {
 
   const handleCarcassClick = useCallback(
     (carcassUid: string) => {
+      if (visitingRef.current) return;
       const res = discardCarcass(saveRef.current, carcassUid);
       if (!res.ok) return;
       const bonus = 15;
@@ -856,6 +861,7 @@ export default function App() {
   );
 
   const handlePearlClick = useCallback(() => {
+    if (visitingRef.current) return;
     const reward = getTreasurePearlValue(saveRef.current);
     setSave((prev) =>
       trackMissionProgress(
@@ -1061,8 +1067,12 @@ export default function App() {
   }, [visitingSave, feedMode]);
 
   useEffect(() => {
-    sceneRef.current?.setSelectedFish(visitingSave ? null : selectedFishUid);
-  }, [visitingSave, selectedFishUid]);
+    sceneRef.current?.setVisitorMode(Boolean(visitingSave));
+  }, [visitingSave]);
+
+  useEffect(() => {
+    sceneRef.current?.setSelectedFish(selectedFishUid);
+  }, [selectedFishUid]);
 
   useEffect(() => {
     sceneRef.current?.setLightMode(lightMode);
@@ -1655,7 +1665,7 @@ export default function App() {
       return;
     }
     if (isMarketOnlyFish(target)) {
-      showToast('Kasadan çıkan mor ve üstü balıklar sadece online pazarda satılabilir!');
+      showToast('Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!');
       return;
     }
     const res = inTank ? sellFish(saveRef.current, fishUid) : sellStoredFish(saveRef.current, fishUid);
@@ -1909,8 +1919,8 @@ export default function App() {
   }, [showToast]);
 
   const selectedFish = useMemo(
-    () => save.fish.find((f) => f.uid === selectedFishUid) ?? null,
-    [save.fish, selectedFishUid]
+    () => activeSceneSave.fish.find((f) => f.uid === selectedFishUid) ?? null,
+    [activeSceneSave.fish, selectedFishUid]
   );
 
   const tankPortfolioValue = useMemo(
@@ -2037,6 +2047,51 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {screenState === 'playing' && visitingSave && selectedFish && (() => {
+        const sp = getSpeciesById(selectedFish.speciesId);
+        const r = RARITIES[sp.rarity];
+        const value = getFishSellValue(selectedFish);
+        return (
+          <div
+            className="fixed left-1/2 -translate-x-1/2 z-40 rounded-2xl border px-4 py-3 flex items-center gap-3 max-w-[92vw] min-w-[240px]"
+            style={{
+              bottom: 'max(22px, calc(env(safe-area-inset-bottom) + 14px), calc(var(--tg-bottom-inset, 0px) + 14px))',
+              backgroundColor: 'rgba(5, 22, 36, 0.96)',
+              borderColor: r.borderTint,
+              boxShadow: '0 14px 34px rgba(0,0,0,0.6)',
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-bold uppercase tracking-wide" style={{ color: r.color }}>
+                {r.label}
+              </div>
+              <div className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                {selectedFish.nickname || sp.name}
+              </div>
+              <div className="text-[11px] font-mono-num text-sky-200/80 flex items-center gap-2 mt-0.5">
+                <span>
+                  {lang === 'en' ? 'Size' : lang === 'az' ? 'Ölçü' : 'Boyut'}: x{selectedFish.growth.toFixed(2)}
+                </span>
+                <span>·</span>
+                <span className="text-amber-300 font-bold">
+                  {isMarketOnlyFish(selectedFish)
+                    ? (lang === 'en' ? 'Online Market Only' : lang === 'az' ? 'Yalnız Onlayn Bazar' : 'Sadece Online Pazar')
+                    : `${lang === 'en' ? 'Value' : lang === 'az' ? 'Dəyər' : 'Değer'}: ${formatCoins(value)}`}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedFishUid(null)}
+              aria-label={lang === 'en' ? 'Close' : lang === 'az' ? 'Bağla' : 'Kapat'}
+              className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        );
+      })()}
 
       {screenState === 'playing' && !visitingSave && (
         <HudAndDock

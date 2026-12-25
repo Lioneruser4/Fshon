@@ -49,6 +49,7 @@ export interface Aquarium3DController {
   setSelectedFish: (fishUid: string | null) => void;
   setTankBounds: (halfWidth: number, maxY: number) => void;
   setQualityMode: (mode: 'auto' | 'low' | 'high') => void;
+  setVisitorMode: (enabled: boolean) => void;
   setSuspended: (suspended: boolean) => void;
   dropFoodAt: (foodId: string, x?: number, y?: number) => void;
   zoomIn: () => void;
@@ -539,12 +540,13 @@ export function createAquarium3D(
     ('ontouchstart' in window && navigator.maxTouchPoints > 1);
 
   let currentQualityMode: 'auto' | 'low' | 'high' = 'auto';
+  let visitorMode = false;
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
     if (currentQualityMode === 'low') return Math.min(raw, 1.0);
-    if (currentQualityMode === 'high') return Math.min(raw, isMobileDevice ? 2.0 : 2.5);
-    return Math.min(raw, isMobileDevice ? 1.75 : 2.0);
+    if (currentQualityMode === 'high') return Math.min(raw, isMobileDevice ? 1.55 : 2.0);
+    return Math.min(raw, isMobileDevice ? 1.35 : 1.75);
   };
 
   let width = Math.max(320, container.clientWidth || window.innerWidth);
@@ -999,7 +1001,7 @@ export function createAquarium3D(
   const rayPlanes: THREE.Mesh[] = [];
 
   // Subtle sparkling water dust motes inside the tank
-  const MOTE_COUNT = isMobileDevice ? 36 : 72;
+  const MOTE_COUNT = isMobileDevice ? 22 : 60;
   const motePositions = new Float32Array(MOTE_COUNT * 3);
   for (let i = 0; i < MOTE_COUNT; i++) {
     motePositions[i * 3] = (Math.random() - 0.5) * 42;
@@ -1071,7 +1073,7 @@ export function createAquarium3D(
   anemoneGroups.forEach((ag) => scene.add(ag));
 
   // Instanced smooth reef pebbles enclosed inside the tall rectangular tank
-  const PEBBLE_COUNT = isMobileDevice ? 36 : 68;
+  const PEBBLE_COUNT = isMobileDevice ? 26 : 58;
   const pebbleGeo = new THREE.DodecahedronGeometry(0.45, 1);
   const pebbleInst = new THREE.InstancedMesh(
     pebbleGeo,
@@ -1101,7 +1103,7 @@ export function createAquarium3D(
   scene.add(pebbleInst);
 
   // Instanced seagrass/kelp tucked neatly inside the tank corners & back glass, taller for mobile fullscreen
-  const KELP_COUNT = isMobileDevice ? 28 : 50;
+  const KELP_COUNT = isMobileDevice ? 20 : 44;
   const kelpShape = new THREE.Shape();
   kelpShape.moveTo(-0.22, 0);
   kelpShape.quadraticCurveTo(-0.38, 2.5, -0.06, 5.2);
@@ -1130,7 +1132,7 @@ export function createAquarium3D(
   scene.add(kelpInst);
 
   // Crisp rising aquarium air bubbles across the tall panoramic tank
-  const BUBBLE_COUNT = isMobileDevice ? 20 : 68;
+  const BUBBLE_COUNT = isMobileDevice ? 14 : 52;
   const bubbleInst = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.15, 6, 6),
     new THREE.MeshBasicMaterial({
@@ -1945,42 +1947,44 @@ export function createAquarium3D(
       return;
     }
 
-    // 1. Half-eaten carcasses (trash discard)
-    const cHits = raycaster.intersectObjects(carcassHitGroup.children, false);
-    if (cHits.length > 0) {
-      const uid = cHits[0].object.userData.carcassUid as string;
-      if (uid) {
-        callbacks.onCarcassClick(uid);
-        return;
+    // 1. Half-eaten carcasses (trash discard) — disabled in view-only visitor mode
+    if (!visitorMode) {
+      const cHits = raycaster.intersectObjects(carcassHitGroup.children, false);
+      if (cHits.length > 0) {
+        const uid = cHits[0].object.userData.carcassUid as string;
+        if (uid) {
+          callbacks.onCarcassClick(uid);
+          return;
+        }
+      }
+
+      // 2. Floating eggs
+      const eggHits = raycaster.intersectObjects(eggHitGroup.children, false);
+      if (eggHits.length > 0) {
+        const uid = eggHits[0].object.userData.eggUid as string;
+        if (uid) {
+          emitBurst3D(eggHits[0].object.position, '#fde047', 10);
+          callbacks.onEggClick(uid);
+          return;
+        }
+      }
+
+      // 2b. Floating Golden Treasure Pearls (instant cash bonus!)
+      const pHits = raycaster.intersectObjects(pearlHitGroup.children, false);
+      if (pHits.length > 0) {
+        const pid = pHits[0].object.userData.pearlId as string;
+        const idx = pearls.findIndex((p) => p.id === pid);
+        if (idx >= 0) {
+          emitBurst3D(pearls[idx].group.position, '#fde047', 14);
+          removePearlAt(idx);
+          callbacks.onPearlClick?.();
+          return;
+        }
       }
     }
 
-    // 2. Floating eggs
-    const eggHits = raycaster.intersectObjects(eggHitGroup.children, false);
-    if (eggHits.length > 0) {
-      const uid = eggHits[0].object.userData.eggUid as string;
-      if (uid) {
-        emitBurst3D(eggHits[0].object.position, '#fde047', 10);
-        callbacks.onEggClick(uid);
-        return;
-      }
-    }
-
-    // 2b. Floating Golden Treasure Pearls (instant cash bonus!)
-    const pHits = raycaster.intersectObjects(pearlHitGroup.children, false);
-    if (pHits.length > 0) {
-      const pid = pHits[0].object.userData.pearlId as string;
-      const idx = pearls.findIndex((p) => p.id === pid);
-      if (idx >= 0) {
-        emitBurst3D(pearls[idx].group.position, '#fde047', 14);
-        removePearlAt(idx);
-        callbacks.onPearlClick?.();
-        return;
-      }
-    }
-
-    // 3. Fish selection (skip when feedMode is ON so tapping over a fish drops food pellets directly!)
-    if (!feedModeActive) {
+    // 3. Fish selection (ALWAYS allowed in visitor mode so players can inspect fish value!)
+    if (!feedModeActive || visitorMode) {
       const fishHits = raycaster.intersectObjects(fishHitGroup.children, false);
       if (fishHits.length > 0) {
         const uid = fishHits[0].object.userData.fishUid as string;
@@ -1991,8 +1995,8 @@ export function createAquarium3D(
       }
     }
 
-    // 4. Water tap -> drop currently selected food!
-    if (raycaster.ray.intersectPlane(_rayPlane, _hitPoint)) {
+    // 4. Water tap -> drop currently selected food (disabled in view-only visitor mode)
+    if (!visitorMode && raycaster.ray.intersectPlane(_rayPlane, _hitPoint)) {
       const tx = THREE.MathUtils.clamp(_hitPoint.x, BOUNDS.minX + 1.5, BOUNDS.maxX - 1.5);
       const ty = THREE.MathUtils.clamp(_hitPoint.y + 1.5, 4, BOUNDS.maxY - 0.3);
       const tz = 0;
@@ -2168,8 +2172,8 @@ export function createAquarium3D(
       actor.hitMesh.position.copy(actor.group.position);
     }
 
-    // Spawn & animate floating Golden Treasure Pearls
-    if (screenState === 'playing') {
+    // Spawn & animate floating Golden Treasure Pearls (only in player's own tank)
+    if (screenState === 'playing' && !visitorMode) {
       pearlSpawnTimer -= dt;
       if (pearlSpawnTimer <= 0) {
         spawnTreasurePearl();
@@ -2782,6 +2786,8 @@ export function createAquarium3D(
       ? 80
       : currentQualityMode === 'low'
       ? 33
+      : isMobileDevice && currentQualityMode !== 'high'
+      ? 26
       : 0;
     if (targetFrameMs > 0 && lastRenderAt > 0 && now - lastRenderAt < targetFrameMs - 2) {
       frameId = requestAnimationFrame(tick);
@@ -2836,6 +2842,14 @@ export function createAquarium3D(
       renderer.setPixelRatio(getTargetDpr());
       renderer.shadowMap.enabled = !isSoftwareGl && mode !== 'low' && !isMobileDevice;
       renderer.setSize(width, height);
+    },
+    setVisitorMode(enabled) {
+      visitorMode = enabled;
+      if (enabled) {
+        for (let i = pearls.length - 1; i >= 0; i--) {
+          removePearlAt(i);
+        }
+      }
     },
     setSuspended(nextSuspended) {
       suspended = nextSuspended;
