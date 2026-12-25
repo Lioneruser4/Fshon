@@ -202,21 +202,11 @@ export const MARKET_ONLY_GOLD_SPECIES_IDS: ReadonlySet<string> = new Set([
 ]);
 
 export function isMarketOnlyFish(fish: OwnedFish): boolean {
-  const sp = getSpeciesById(fish.speciesId);
-  if (sp.rarity === 'gold') {
-    return MARKET_ONLY_GOLD_SPECIES_IDS.has(sp.id);
-  }
-  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary';
-  return isHighRarity && (fish.source === 'case' || Boolean(sp.caseOnly));
+  return MARKET_ONLY_GOLD_SPECIES_IDS.has(fish.speciesId);
 }
 
-export function isMarketOnlySpecies(speciesId: string, source?: OwnedFish['source']): boolean {
-  const sp = getSpeciesById(speciesId);
-  if (sp.rarity === 'gold') {
-    return MARKET_ONLY_GOLD_SPECIES_IDS.has(sp.id);
-  }
-  const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary';
-  return isHighRarity && (source === 'case' || Boolean(sp.caseOnly));
+export function isMarketOnlySpecies(speciesId: string, _source?: OwnedFish['source']): boolean {
+  return MARKET_ONLY_GOLD_SPECIES_IDS.has(speciesId);
 }
 
 export function calculateNetWorth(state: GameSaveData): number {
