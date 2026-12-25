@@ -229,14 +229,9 @@ export function hasVariableCasePrice(species: FishSpecies): boolean {
 }
 
 export function getSpeciesPriceRange(species: FishSpecies): { min: number; max: number } {
+  // Her balığın sabit, kendi fiyatı vardır (rastgele fiyat yok).
   const base = species.sellPrice;
-  if (!hasVariableCasePrice(species)) {
-    return { min: base, max: base };
-  }
-  const step = base >= 30000 ? 1000 : 500;
-  const min = Math.max(step, Math.floor((base * 0.82) / step) * step);
-  const max = Math.max(min + step, Math.ceil((base * 1.18) / step) * step);
-  return { min, max };
+  return { min: base, max: base };
 }
 
 export function formatShortPrice(n: number): string {
@@ -250,16 +245,15 @@ export function formatShortPrice(n: number): string {
 
 export function formatSpeciesPriceRange(species: FishSpecies, lang: 'tr' | 'az' | 'en' = 'tr'): string {
   const { min, max } = getSpeciesPriceRange(species);
-  const prefix = lang === 'en' ? 'Avg' : lang === 'az' ? 'Orta' : 'Ortalama';
+  const prefix = lang === 'en' ? 'Price' : lang === 'az' ? 'Qiymət' : 'Fiyat';
+  if (min === max) {
+    return `${prefix}: ${formatShortPrice(max)}$`;
+  }
   return `${prefix}: ${formatShortPrice(min)}-${formatShortPrice(max)}$`;
 }
 
-export function rollSpeciesCasePrice(species: FishSpecies, rng: () => number = Math.random): number | undefined {
-  if (!hasVariableCasePrice(species)) return undefined;
-  const { min, max } = getSpeciesPriceRange(species);
-  const step = species.sellPrice >= 30000 ? 1000 : 500;
-  const steps = Math.max(0, Math.round((max - min) / step));
-  return min + Math.floor(rng() * (steps + 1)) * step;
+export function rollSpeciesCasePrice(_species: FishSpecies, _rng: () => number = Math.random): number | undefined {
+  return undefined;
 }
 
 /**
@@ -268,9 +262,7 @@ export function rollSpeciesCasePrice(species: FishSpecies, rng: () => number = M
 export function getFishSellValue(fish: OwnedFish): number {
   if (fish.source === 'starter') return 0;
   const sp = getSpeciesById(fish.speciesId);
-  const basePrice = typeof fish.rolledSellPrice === 'number' && fish.rolledSellPrice > 0
-    ? fish.rolledSellPrice
-    : sp.sellPrice;
+  const basePrice = sp.sellPrice;
   const mult = Math.pow(Math.max(0.85, fish.growth), 1.3);
   return Math.max(5, Math.round(basePrice * mult));
 }

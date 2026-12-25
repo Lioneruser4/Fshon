@@ -1680,7 +1680,7 @@ export default function App() {
       showToast('Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!');
       return;
     }
-    const earn = Math.max(1, Math.round(rolledSellPrice ?? sp.sellPrice));
+          const earn = Math.max(1, Math.round(sp.sellPrice));
     setSave((prev) => ({
       ...prev,
       balance: prev.balance + earn,

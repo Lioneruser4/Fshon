@@ -24,19 +24,53 @@ class AquariumAudio {
   private preloaded = false;
   private lastTickMs = 0;
   private noiseBuffer: AudioBuffer | null = null;
+  private globalUnlockBound = false;
+
+  private resumeContext(ctx: AudioContext): void {
+    const state = ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      ctx.resume().catch(() => {});
+    }
+  }
+
+  private bindGlobalUnlock(): void {
+    if (this.globalUnlockBound || typeof document === 'undefined') return;
+    this.globalUnlockBound = true;
+    const wake = () => this.unlock();
+    document.addEventListener('pointerdown', wake, { capture: true, passive: true });
+    document.addEventListener('touchstart', wake, { capture: true, passive: true });
+    document.addEventListener('keydown', wake, { capture: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.ctx) {
+        this.resumeContext(this.ctx);
+      }
+    });
+    document.addEventListener('focusin', () => {
+      if (this.ctx) this.resumeContext(this.ctx);
+    });
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+    this.bindGlobalUnlock();
+    if (this.ctx) {
+      const state = this.ctx.state as string;
+      if (state === 'closed') {
+        this.ctx = null;
+      }
+    }
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return null;
+      }
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
+    this.resumeContext(this.ctx);
     return this.ctx;
   }
 
@@ -246,17 +280,8 @@ class AquariumAudio {
     this.playBuffer('feed_plop', 0.54, 0.92 + Math.random() * 0.18);
   }
 
-  public playCoin(): void {
-    if (this.muted || typeof window === 'undefined') return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      this.playTone(ctx, 1174.66, 0.0, 0.12, 0.14, 'sine');
-      this.playTone(ctx, 1760.0, 0.05, 0.2, 0.13, 'sine');
-    } catch {
-      // ignore
-    }
-  }
+  // Coin / button / sell sounds are silent (only spin, wheel and feed sounds play).
+  public playCoin(): void {}
 
   public playBigWin(): void {
     this.playCasinoBellChord('legendary');
@@ -268,22 +293,9 @@ class AquariumAudio {
 
   public playLose(): void {}
 
-  public playWheelWin(rarity: RarityId = 'rare'): void {
-    this.playCasinoBellChord(rarity);
-  }
+  public playWheelWin(_rarity: RarityId = 'rare'): void {}
 
-  public playWheelLose(): void {
-    if (this.muted || typeof window === 'undefined') return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      // Short muted two-note casino miss (~260ms)
-      this.playTone(ctx, 330, 0.0, 0.12, 0.14, 'triangle', 290);
-      this.playTone(ctx, 246.94, 0.09, 0.17, 0.14, 'triangle', 196);
-    } catch {
-      // ignore
-    }
-  }
+  public playWheelLose(): void {}
 
   public playEggLay(): void {}
 
@@ -322,19 +334,7 @@ class AquariumAudio {
     }
   }
 
-  public playCaseOpen(): void {
-    if (this.muted || typeof window === 'undefined') return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      // Crisp slot/case latch + bright short rising casino chime (~260ms)
-      this.playFilteredClick(ctx, 2100, 3.5, 0.03, 0.2);
-      this.playTone(ctx, 523.25, 0.015, 0.14, 0.12, 'triangle');
-      this.playTone(ctx, 783.99, 0.08, 0.18, 0.14, 'sine');
-    } catch {
-      // ignore
-    }
-  }
+  public playCaseOpen(): void {}
 
   public playCaseTick(speedRatio = 1): void {
     if (this.muted || typeof window === 'undefined') return;
@@ -354,9 +354,7 @@ class AquariumAudio {
     }
   }
 
-  public playCaseReveal(rarity: RarityId, _itemValue = 0): void {
-    this.playCasinoBellChord(rarity);
-  }
+  public playCaseReveal(_rarity: RarityId, _itemValue = 0): void {}
 
   public playBite(): void {}
 
