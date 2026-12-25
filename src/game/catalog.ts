@@ -2805,7 +2805,7 @@ export const CASE_CATALOG: CaseDefinition[] = [
       leviathan_shark: 0.00008,
       orca_whale: 0.00007,
       ocean_whale: 0.00006,
-      arctic_pearl_dolphin: 0.00009,
+      arctic_pearl_dolphin: 0.00005,
       great_white: 0.00007,
       abyssal_crown_jelly: 0.00008,
       ocean_emperor_dolphin: 0.00009,
