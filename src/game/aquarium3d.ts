@@ -595,9 +595,8 @@ export function createAquarium3D(
   container.appendChild(overlayLayer);
 
   const scene = new THREE.Scene();
-  // Realistic deep-ocean surround with subtle water attenuation fog for true underwater depth
+  // Clear underwater surround without atmospheric fog
   scene.background = new THREE.Color('#041524');
-  scene.fog = new THREE.FogExp2('#0b3d55', 0.0022);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -993,10 +992,6 @@ export function createAquarium3D(
       const midC = `#${wBase.clone().lerp(new THREE.Color('#0a3b59'), 0.45).getHexString()}`;
       const botC = `#${wBase.clone().lerp(new THREE.Color('#021322'), 0.78).getHexString()}`;
       scene.background = new THREE.Color(sBg);
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.set(midC);
-        scene.fog.density = 0.0022;
-      }
       paintBackdropTexture(topC, midC, botC, 0.36);
       hemiLight.color.set('#d8f2ff');
       hemiLight.groundColor.set('#0e2a3f');
@@ -1027,10 +1022,6 @@ export function createAquarium3D(
       const midC = `#${wCol.clone().lerp(new THREE.Color('#072245'), 0.45).getHexString()}`;
       const botC = `#${wCol.clone().lerp(new THREE.Color('#020b1a'), 0.78).getHexString()}`;
       scene.background = sCol;
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.set(midC);
-        scene.fog.density = 0.0028;
-      }
       paintBackdropTexture(topC, midC, botC, 0.26);
       hemiLight.color.set('#bae6fd');
       hemiLight.groundColor.set('#0f274a');
@@ -1061,10 +1052,6 @@ export function createAquarium3D(
       const midC = `#${wCol.clone().lerp(new THREE.Color('#040f20'), 0.5).getHexString()}`;
       const botC = `#02060d`;
       scene.background = sCol;
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.set(midC);
-        scene.fog.density = 0.0036;
-      }
       paintBackdropTexture(topC, midC, botC, 0.16);
       hemiLight.color.set('#93c5fd');
       hemiLight.groundColor.set('#091322');
