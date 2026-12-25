@@ -2396,7 +2396,7 @@ export function createAquarium3D(
       let desiredAnimState: FishAnimState = 'swim';
 
       // 1. Seek food pellets (highest priority — interrupts resting immediately!)
-      if (pellets.length > 0 && sim.data.hunger < 99) {
+      if (pellets.length > 0 && sim.data.hunger < 99.95) {
         let nearestIdx = -1;
         let bestDist = 16 + sim.curiosity * 6;
         for (let i = 0; i < pellets.length; i++) {

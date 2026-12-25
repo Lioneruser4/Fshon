@@ -120,11 +120,14 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
     nickname: f.nickname && f.nickname !== sp.name ? f.nickname.slice(0, 24) : '',
     acquiredAt: Math.round(f.acquiredAt || Date.now()),
     source: f.source ?? 'shop',
-    growth: Math.round((f.growth ?? 1) * 100) / 100,
+    growth: Math.round((f.growth ?? 1) * 1000) / 1000,
     hueShift: Math.round((f.hueShift ?? 0) * 100) / 100,
-    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100))),
+    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100)) * 100) / 100,
     hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
   };
+  if (typeof f.lastEggAt === 'number' && Number.isFinite(f.lastEggAt) && f.lastEggAt > 0) {
+    compact.lastEggAt = Math.round(f.lastEggAt);
+  }
   if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {
     compact.rolledSellPrice = Math.round(f.rolledSellPrice);
   }
@@ -143,7 +146,10 @@ function expandFishFromCloud(raw: OwnedFish): OwnedFish {
     hueShift: typeof raw.hueShift === 'number' ? raw.hueShift : 0,
     hunger: typeof raw.hunger === 'number' ? raw.hunger : 100,
     hp: typeof raw.hp === 'number' ? raw.hp : sp.maxHp,
-    lastEggAt: typeof raw.lastEggAt === 'number' ? raw.lastEggAt : undefined,
+    lastEggAt:
+      typeof raw.lastEggAt === 'number' && Number.isFinite(raw.lastEggAt) && raw.lastEggAt > 0
+        ? raw.lastEggAt
+        : Date.now(),
     rolledSellPrice:
       typeof raw.rolledSellPrice === 'number' && raw.rolledSellPrice > 0
         ? Math.round(raw.rolledSellPrice)
@@ -359,15 +365,66 @@ export async function saveOnlinePlayerState(uid: string, state: GameSaveData): P
   }
 }
 
+function mergeCloudFishList(
+  baseList: OwnedFish[],
+  rawCloud: OwnedFish[],
+  cloudIsNewer: boolean
+): OwnedFish[] {
+  const baseByUid = new Map(baseList.map((f) => [f.uid, f]));
+  const rawByUid = new Map(rawCloud.map((f) => [f.uid, f]));
+  const expanded = rawCloud.map(expandFishFromCloud);
+  const rawEggAt = (uid: string): number => {
+    const raw = rawByUid.get(uid);
+    return raw && typeof raw.lastEggAt === 'number' && Number.isFinite(raw.lastEggAt) && raw.lastEggAt > 0
+      ? raw.lastEggAt
+      : 0;
+  };
+
+  if (cloudIsNewer) {
+    return expanded.map((cf) => {
+      const local = baseByUid.get(cf.uid);
+      return { ...cf, lastEggAt: rawEggAt(cf.uid) || local?.lastEggAt || cf.lastEggAt || Date.now() };
+    });
+  }
+
+  // Local progress (hunger, growth, egg timer) is fresher: keep local fish data,
+  // adopt cloud additions (gifts) and keep cloud egg timers when local is missing one.
+  const seen = new Set<string>();
+  const merged: OwnedFish[] = baseList.map((bf) => {
+    seen.add(bf.uid);
+    const cf = expanded.find((x) => x.uid === bf.uid);
+    if (!bf.lastEggAt && cf) {
+      return { ...bf, lastEggAt: rawEggAt(bf.uid) || cf.lastEggAt || Date.now() };
+    }
+    return bf;
+  });
+  for (const cf of expanded) {
+    if (seen.has(cf.uid)) continue;
+    seen.add(cf.uid);
+    merged.push({ ...cf, lastEggAt: rawEggAt(cf.uid) || cf.lastEggAt || Date.now() });
+  }
+  return merged;
+}
+
 export function mergeOnlineDocIntoSave(
   base: GameSaveData,
-  onlineData: Record<string, unknown>
+  onlineData: Record<string, unknown>,
+  options?: { localTickAt?: number; preferCloud?: boolean }
 ): GameSaveData {
+  const updatedRaw = onlineData.updatedAt as { toMillis?: () => number } | number | undefined;
+  const cloudUpdatedMs =
+    typeof updatedRaw === 'number'
+      ? updatedRaw
+      : updatedRaw && typeof updatedRaw.toMillis === 'function'
+      ? updatedRaw.toMillis()
+      : 0;
+  const localTick = options?.localTickAt ?? base.lastTickAt ?? 0;
+  const cloudIsNewer = options?.preferCloud === true || cloudUpdatedMs > localTick + 1000;
   const fish = Array.isArray(onlineData.fish)
-    ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
+    ? mergeCloudFishList(base.fish, onlineData.fish as OwnedFish[], cloudIsNewer)
     : base.fish;
   const storedFish = Array.isArray(onlineData.storedFish)
-    ? (onlineData.storedFish as OwnedFish[]).map(expandFishFromCloud)
+    ? mergeCloudFishList(base.storedFish ?? [], onlineData.storedFish as OwnedFish[], cloudIsNewer)
     : base.storedFish ?? [];
   const telegramId = typeof onlineData.telegramId === 'string' ? onlineData.telegramId : base.profile?.telegramId;
   const telegramUsername =
@@ -485,7 +542,7 @@ export function mergeOnlineDocIntoSave(
         ? onlineData.totalPearlsCollected
         : base.totalPearlsCollected,
     bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
-    lastTickAt: Date.now(),
+    lastTickAt: cloudIsNewer ? (cloudUpdatedMs > 0 ? cloudUpdatedMs : Date.now()) : base.lastTickAt,
   };
 }
 

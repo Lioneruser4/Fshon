@@ -161,8 +161,17 @@ function computeSyncFingerprint(s: GameSaveData): string {
     ad: s.activeDecorIds,
     dt: s.decorTransforms ?? {},
     fi: s.foodInventory,
-    f: s.fish.map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
-    sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(2)), x.source ?? 'shop']),
+    f: s.fish.map((x) => [
+      x.uid,
+      x.speciesId,
+      Number(x.growth.toFixed(3)),
+      x.source ?? 'shop',
+      Math.round(x.hunger),
+      Math.round(x.hp),
+      Math.round((x.lastEggAt ?? 0) / 60000),
+    ]),
+    eg: s.eggs.filter((e) => !e.collected).map((e) => e.uid),
+    sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(3)), x.source ?? 'shop']),
     pf: (s.pendingFish ?? []).map((x) => [x.uid, x.speciesId, x.rolledSellPrice ?? 0]),
     u: s.upgrades ?? {},
     ww: s.wheelWindowStartAt ?? 0,
@@ -203,16 +212,25 @@ export default function App() {
     return loadLocalProfileSync();
   }, []);
 
+    const bootHadLocalSaveRef = useRef(false);
+  const bootLocalRawTickRef = useRef(0);
   const [save, setSave] = useState<GameSaveData>(() => {
     if (DID_FRESH_RESET_ON_BOOT) {
+      bootHadLocalSaveRef.current = false;
+      bootLocalRawTickRef.current = 0;
       return createInitialSaveState(initialProfile);
     }
+
     let loaded: GameSaveData;
     try {
       const raw = loadGameSync(initialProfile?.id);
       loaded = raw ? sanitizeSaveData(JSON.parse(raw), initialProfile) : createInitialSaveState(initialProfile);
+      bootHadLocalSaveRef.current = Boolean(raw);
+      bootLocalRawTickRef.current = raw ? loaded.lastTickAt : 0;
     } catch {
       loaded = createInitialSaveState(initialProfile);
+      bootHadLocalSaveRef.current = false;
+      bootLocalRawTickRef.current = 0;
     }
     // Recover any unpaid wheel win if the app closed/reloaded mid-spin!
     if (loaded.pendingWheelWin && loaded.pendingWheelWin.winAmount > 0) {
@@ -458,7 +476,11 @@ export default function App() {
         if (cancelled) return;
         if (docData) {
           setSave((prev) => {
-            const merged = mergeOnlineDocIntoSave(prev, docData);
+            // Keep local offline progress (hunger, eggs, growth) unless the cloud save is newer.
+            const merged = mergeOnlineDocIntoSave(prev, docData, {
+              localTickAt: bootLocalRawTickRef.current,
+              preferCloud: !bootHadLocalSaveRef.current,
+            });
             lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
             return merged;
           });
@@ -716,7 +738,7 @@ export default function App() {
   }, [showToast]);
 
   const applyVisitorData = useCallback((targetUid: string, docData: Record<string, unknown>) => {
-    const merged = mergeOnlineDocIntoSave(createInitialSaveState(null), docData);
+    const merged = mergeOnlineDocIntoSave(createInitialSaveState(null), docData, { preferCloud: true });
     const visitorState: GameSaveData = {
       ...merged,
       eggs: [],
@@ -1250,7 +1272,7 @@ export default function App() {
         saveProfilePermanent(prof);
         setOnlineUid(targetUid);
         if (cloudDoc) {
-          const merged = mergeOnlineDocIntoSave(createInitialSaveState(prof), cloudDoc);
+          const merged = mergeOnlineDocIntoSave(createInitialSaveState(prof), cloudDoc, { preferCloud: true });
           merged.profile = prof;
           lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
           setSave(merged);

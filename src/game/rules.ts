@@ -617,7 +617,7 @@ export function createFishInstance(
   speciesId: string,
   source: OwnedFish['source'],
   rng: () => number = Math.random,
-  initialHunger = 100
+  initialHunger = 88
 ): OwnedFish {
   const species = getSpeciesById(speciesId);
   const now = Date.now();
@@ -776,7 +776,9 @@ export function applyRealTimeElapsed(
   const starved: OwnedFish[] = [];
   const newCarcasses: TankCarcass[] = [];
   const newEggs: TankEgg[] = [];
-  let totalEggCount = state.eggs.length;
+  // Only uncollected eggs count toward the tank egg cap (collected eggs are pruned).
+  const activeEggsBefore = state.eggs.filter((e) => !e.collected);
+  let totalEggCount = activeEggsBefore.length;
 
   const autoFeedLvl = getUpgradeLevel(state, 'autoFeed');
   const hasStockedFood = Object.values(state.foodInventory ?? {}).some((q) => q > 0);
@@ -844,7 +846,7 @@ export function applyRealTimeElapsed(
   }
 
   const combinedCarcasses = [...state.carcasses, ...newCarcasses].slice(-MAX_TANK_CARCASSES);
-  const combinedEggs = newEggs.length > 0 ? [...state.eggs, ...newEggs].slice(0, MAX_TANK_EGGS) : state.eggs;
+  const combinedEggs = [...activeEggsBefore, ...newEggs].slice(-MAX_TANK_EGGS);
 
   return {
     starved,
