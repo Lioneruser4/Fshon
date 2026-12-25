@@ -597,7 +597,7 @@ export function createAquarium3D(
   const scene = new THREE.Scene();
   // Realistic deep-ocean surround with subtle water attenuation fog for true underwater depth
   scene.background = new THREE.Color('#041524');
-  scene.fog = new THREE.FogExp2('#072c46', 0.0068);
+  scene.fog = new THREE.FogExp2('#0b3d55', 0.0022);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -670,7 +670,7 @@ export function createAquarium3D(
     ctx.fillRect(0, 0, 512, 512);
     backdropTex.needsUpdate = true;
   };
-  paintBackdropTexture('#1d6f8f', '#0a3d5c', '#031728', 0.38);
+  paintBackdropTexture('#2683a0', '#12516b', '#063148', 0.38);
 
   const backWallMat = new THREE.MeshBasicMaterial({
     map: backdropTex,
@@ -988,14 +988,14 @@ export function createAquarium3D(
     currentLightMode = mode;
     if (mode === 'day') {
       const sBg = customTheme ? customTheme.sceneBg : '#051929';
-      const wBase = new THREE.Color(customTheme ? customTheme.wallBg : '#0e587a');
+      const wBase = new THREE.Color(customTheme ? customTheme.wallBg : '#14718f');
       const topC = `#${wBase.clone().lerp(new THREE.Color('#5bc5e8'), 0.42).getHexString()}`;
       const midC = `#${wBase.clone().lerp(new THREE.Color('#0a3b59'), 0.45).getHexString()}`;
       const botC = `#${wBase.clone().lerp(new THREE.Color('#021322'), 0.78).getHexString()}`;
       scene.background = new THREE.Color(sBg);
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.set(midC);
-        scene.fog.density = 0.0068;
+        scene.fog.density = 0.0022;
       }
       paintBackdropTexture(topC, midC, botC, 0.36);
       hemiLight.color.set('#d8f2ff');
@@ -1029,7 +1029,7 @@ export function createAquarium3D(
       scene.background = sCol;
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.set(midC);
-        scene.fog.density = 0.0076;
+        scene.fog.density = 0.0028;
       }
       paintBackdropTexture(topC, midC, botC, 0.26);
       hemiLight.color.set('#bae6fd');
@@ -1063,7 +1063,7 @@ export function createAquarium3D(
       scene.background = sCol;
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.set(midC);
-        scene.fog.density = 0.0085;
+        scene.fog.density = 0.0036;
       }
       paintBackdropTexture(topC, midC, botC, 0.16);
       hemiLight.color.set('#93c5fd');
@@ -1819,7 +1819,7 @@ export function createAquarium3D(
       loadFishTemplate(sp.modelFile)
         .then((tpl) => {
           if (disposed || !fishMap.has(data.uid)) return;
-          const worldLen = sp.scale * 4.0;
+          const worldLen = sp.scale * 4.4;
           const rig = buildFishRig(tpl, sp, worldLen, !isSoftwareGl && !isMobileDevice);
           rig.root.scale.setScalar(data.growth);
           sim.rig = rig;

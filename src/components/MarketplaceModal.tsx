@@ -327,11 +327,10 @@ export function MarketplaceModal({
       const actorUid = await resolveActorUid();
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await rejectOrCancelMarketOffer(actorUid, offerId, mode);
-      const nextStatus = mode === 'reject' ? 'rejected' : mode === 'refund' ? 'refunded' : 'cancelled';
       if (mode === 'reject') {
-        setIncomingOffers((prev) => prev.map((o) => (o.id === offerId ? { ...o, status: nextStatus } : o)));
+        setIncomingOffers((prev) => prev.filter((o) => o.id !== offerId));
       } else {
-        setOutgoingOffers((prev) => prev.map((o) => (o.id === offerId ? { ...o, status: nextStatus } : o)));
+        setOutgoingOffers((prev) => prev.filter((o) => o.id !== offerId));
       }
       setBusyId(null);
       onToast(

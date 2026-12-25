@@ -249,7 +249,8 @@ service cloud.firestore {
         && existing().status == 'pending'
         && incoming().status in ['accepted', 'rejected', 'cancelled', 'refunded']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isValidId(offerId)
+        && existing().status in ['rejected', 'cancelled', 'refunded'];
     }
 
     // /friendRequests/{requestId}
@@ -270,7 +271,8 @@ service cloud.firestore {
         && existing().status == 'pending'
         && incoming().status in ['accepted', 'rejected', 'cancelled']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isValidId(requestId)
+        && existing().status in ['rejected', 'cancelled'];
     }
 
     // /inbox/{uid}/events/{eventId}

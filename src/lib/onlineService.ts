@@ -1060,6 +1060,8 @@ export async function rejectOrCancelFriendRequest(
   mode: 'reject' | 'cancel'
 ): Promise<void> {
   const reqRef = doc(db, 'friendRequests', requestId);
+  let fromUid = '';
+  let toUid = '';
   try {
     await runTransaction(db, async (tx) => {
       const rSnap = await tx.get(reqRef);
@@ -1068,8 +1070,19 @@ export async function rejectOrCancelFriendRequest(
       if (rData.status !== 'pending') throw new Error('İstek zaten sonuçlanmış.');
       if (mode === 'reject' && rData.toUid !== actorUid) throw new Error('Yetkin yok.');
       if (mode === 'cancel' && rData.fromUid !== actorUid) throw new Error('Yetkin yok.');
+      fromUid = String(rData.fromUid);
+      toUid = String(rData.toUid);
       tx.update(reqRef, { status: mode === 'reject' ? 'rejected' : 'cancelled', updatedAt: serverTimestamp() });
     });
+    await deleteDoc(reqRef);
+    incomingFriendReqCache.delete(fromUid);
+    incomingFriendReqCache.delete(toUid);
+    outgoingFriendReqCache.delete(fromUid);
+    outgoingFriendReqCache.delete(toUid);
+    incomingReqFetchedAt.delete(fromUid);
+    incomingReqFetchedAt.delete(toUid);
+    outgoingReqFetchedAt.delete(fromUid);
+    outgoingReqFetchedAt.delete(toUid);
   } catch (err) {
     if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
     handleFirestoreError(err, OperationType.WRITE, `friendRequests/${requestId}`);
@@ -1857,6 +1870,7 @@ export async function rejectOrCancelMarketOffer(
 ): Promise<void> {
   const offerRef = doc(db, 'marketOffers', offerId);
   let notifyBuyerUid = '';
+  let offerSellerUid = '';
   let speciesName = '';
   let amount = 0;
 
@@ -1871,6 +1885,7 @@ export async function rejectOrCancelMarketOffer(
       if ((mode === 'cancel' || mode === 'refund') && oData.buyerUid !== actorUid) throw new Error('Yetkin yok.');
 
       notifyBuyerUid = String(oData.buyerUid);
+      offerSellerUid = String(oData.sellerUid);
       speciesName = String(oData.listingSpeciesName || 'Balık');
       amount = Number(oData.amount || 0);
 
@@ -1895,6 +1910,10 @@ export async function rejectOrCancelMarketOffer(
         updatedAt: serverTimestamp(),
       });
     });
+
+    await deleteDoc(offerRef);
+    incomingOffersCache.delete(offerSellerUid);
+    outgoingOffersCache.delete(notifyBuyerUid);
 
     if (mode === 'reject' && notifyBuyerUid) {
       void pushInboxEventSafe(notifyBuyerUid, {
