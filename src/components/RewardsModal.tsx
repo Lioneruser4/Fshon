@@ -64,7 +64,7 @@ export function RewardsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-3 sm:px-5 overflow-y-auto tg-modal-safe"
+      className="fixed inset-0 z-50 flex items-start justify-center px-3 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
       style={{
         backgroundColor: 'rgba(2, 12, 22, 0.82)',
       }}
@@ -72,7 +72,7 @@ export function RewardsModal({
       aria-modal="true"
     >
       <div
-        className="w-full max-w-lg rounded-3xl overflow-hidden border border-[#f5b727]/40 flex flex-col max-h-[88vh]"
+        className="my-auto w-full max-w-lg rounded-3xl overflow-hidden border border-[#f5b727]/40 flex flex-col max-h-[88dvh]"
         style={{
           background: 'linear-gradient(180deg, rgba(10, 38, 60, 0.98) 0%, rgba(4, 18, 30, 0.99) 100%)',
           boxShadow: '0 24px 64px rgba(0,0,0,0.68), inset 0 1px 0 rgba(254,240,138,0.22)',

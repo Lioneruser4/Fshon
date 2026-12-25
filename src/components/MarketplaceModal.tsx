@@ -350,13 +350,13 @@ export function MarketplaceModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-center justify-center px-2 sm:px-4 tg-modal-safe"
+      className="fixed inset-0 z-50 flex items-start justify-center px-2 sm:px-4 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
       style={{ backgroundColor: 'rgba(2, 12, 22, 0.9)' }}
       role="dialog"
       aria-modal="true"
       aria-label={L('Online Pazar', 'Onlayn Bazar', 'Online Market')}
     >
-      <div className="w-full max-w-5xl max-h-[92dvh] rounded-2xl border border-sky-300/25 bg-[#072034] flex flex-col overflow-hidden">
+      <div className="my-auto w-full max-w-5xl max-h-[92dvh] rounded-2xl border border-sky-300/25 bg-[#072034] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#051828]">
           <div className="flex items-center gap-2.5 min-w-0">

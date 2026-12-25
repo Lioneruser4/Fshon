@@ -535,7 +535,7 @@ function SharkEscapeGame({
   }, []);
 
   return (
-    <div className="w-full max-w-xl max-h-full rounded-3xl border border-rose-300/45 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
+    <div className="my-auto w-full max-w-xl max-h-[94dvh] rounded-3xl border border-rose-300/45 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
       <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-sky-200/15 bg-[#051828]">
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -580,7 +580,7 @@ function SharkEscapeGame({
 
       <div
         ref={wrapRef}
-        className="relative w-full h-[54vh] min-h-[300px] max-h-[460px] touch-none select-none overflow-hidden cursor-pointer"
+        className="relative w-full h-[50dvh] min-h-[220px] max-h-[460px] touch-none select-none overflow-hidden cursor-pointer"
         onPointerDown={() => {
           stateRef.current.holding = true;
         }}
@@ -822,7 +822,7 @@ function FishingTimingGame({
   const bullseyeWidth = zoneWidth * 0.36;
 
   return (
-    <div className="w-full max-w-xl max-h-full rounded-3xl border border-emerald-300/45 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
+    <div className="my-auto w-full max-w-xl max-h-[94dvh] rounded-3xl border border-emerald-300/45 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
       <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-sky-200/15 bg-[#051828]">
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -992,7 +992,7 @@ export function MiniGameHubModal({ lang = 'tr', onComplete, onClose }: MiniGameH
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="tg-modal-safe fixed inset-0 z-50 flex items-center justify-center px-3"
+      className="tg-modal-safe fixed inset-0 z-50 flex items-start justify-center px-3 overflow-y-auto overscroll-contain touch-pan-y"
       style={{ backgroundColor: 'rgba(2, 12, 22, 0.92)' }}
       role="dialog"
       aria-modal="true"
@@ -1013,7 +1013,7 @@ export function MiniGameHubModal({ lang = 'tr', onComplete, onClose }: MiniGameH
           onClose={onClose}
         />
       ) : (
-        <div className="w-full max-w-xl max-h-[90dvh] rounded-3xl border border-cyan-300/40 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
+        <div className="my-auto w-full max-w-xl max-h-[90dvh] rounded-3xl border border-cyan-300/40 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
           <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-sky-200/15 bg-[#051828]">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-300/45 flex items-center justify-center shrink-0">

@@ -270,8 +270,6 @@ export default function App() {
   const [pauseTgLinking, setPauseTgLinking] = useState(false);
   const [showLoading, setShowLoading] = useState(true);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
-  const [showRotateHint, setShowRotateHint] = useState(false);
   const [incomeClock, setIncomeClock] = useState(() => Date.now());
 
   // Online state (Direct Telegram / local ID over Firestore — NO Google popup!)
@@ -410,26 +408,6 @@ export default function App() {
       window.removeEventListener('touchstart', unlock);
     };
   }, []);
-
-  // Soft portrait warning only on narrow mobile phones — auto-hides after 5 seconds!
-  useEffect(() => {
-    const check = () => {
-      setIsPortraitMobile(window.innerWidth < 600 && window.innerHeight > window.innerWidth * 1.15);
-    };
-    check();
-    window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
-  }, []);
-
-  useEffect(() => {
-    if (!isPortraitMobile) {
-      setShowRotateHint(false);
-      return;
-    }
-    setShowRotateHint(true);
-    const timer = window.setTimeout(() => setShowRotateHint(false), 5000);
-    return () => window.clearTimeout(timer);
-  }, [isPortraitMobile]);
 
   // Permanent local sync on every save state change
   useEffect(() => {
@@ -2031,20 +2009,6 @@ export default function App() {
       />
 
       {showLoading && <LoadingScreen durationMs={3000} onDone={() => setShowLoading(false)} />}
-
-      {!showLoading && showRotateHint && (
-        <div
-          className="fixed left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full text-[11px] font-bold text-[#fde047] border border-[#f5b727]/50 flex items-center gap-1.5 pointer-events-none whitespace-nowrap"
-          style={{
-            top: 'max(10px, calc(env(safe-area-inset-top) + 4px), calc(var(--tg-top-inset, 0px) + 6px))',
-            backgroundColor: 'rgba(6, 26, 40, 0.94)',
-            boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
-          }}
-        >
-          <RotateCw className="w-3.5 h-3.5" />
-          {t.rotateHint}
-        </div>
-      )}
 
       {(screenState === 'login' || screenState === 'title') && (
         <TitleScreen

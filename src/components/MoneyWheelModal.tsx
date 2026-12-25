@@ -243,7 +243,7 @@ export function MoneyWheelModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center px-2.5 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
+      className="fixed inset-0 z-50 flex items-start justify-center px-2.5 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
       style={{
         backgroundColor: 'rgba(2, 12, 22, 0.9)',
       }}
@@ -252,7 +252,7 @@ export function MoneyWheelModal({
       aria-label={t.wheelTitle}
     >
       <div
-        className="my-auto w-full max-w-3xl max-h-full rounded-3xl border border-[#f5b727]/45 flex flex-col overflow-hidden"
+        className="my-auto w-full max-w-3xl max-h-[94dvh] rounded-3xl border border-[#f5b727]/45 flex flex-col overflow-hidden"
         style={{
           background: 'linear-gradient(180deg, rgba(10, 38, 60, 0.99) 0%, rgba(5, 20, 34, 0.99) 100%)',
           boxShadow: '0 26px 76px rgba(0,0,0,0.72)',
@@ -288,7 +288,10 @@ export function MoneyWheelModal({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-5 flex flex-col md:flex-row items-center justify-center gap-5">
-          <div className="relative w-[248px] h-[248px] sm:w-[290px] sm:h-[290px] shrink-0">
+          <div
+            className="relative shrink-0"
+            style={{ width: 'clamp(170px, 42dvh, 290px)', height: 'clamp(170px, 42dvh, 290px)' }}
+          >
             <div
               className="absolute left-1/2 -top-2 -translate-x-1/2 z-20 transition-transform duration-75"
               style={{ transform: `translateX(-50%) rotate(${pointerBounce ? 14 : 0}deg)` }}

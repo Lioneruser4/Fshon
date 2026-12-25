@@ -209,13 +209,13 @@ export function AdminPanelModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="tg-modal-safe fixed inset-0 z-[80] flex items-center justify-center"
+      className="tg-modal-safe fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto overscroll-contain touch-pan-y"
       style={{ backgroundColor: 'rgba(2, 10, 20, 0.92)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Yönetici Paneli"
     >
-      <div className="w-full max-w-3xl max-h-full rounded-3xl border border-amber-400/55 bg-[#071c2e] flex flex-col overflow-hidden shadow-2xl">
+      <div className="my-auto w-full max-w-3xl max-h-[94dvh] rounded-3xl border border-amber-400/55 bg-[#071c2e] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
         <div
           className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-amber-300/20"

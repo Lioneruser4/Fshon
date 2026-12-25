@@ -581,13 +581,13 @@ export function StarCatchModal({ lang = 'tr', onComplete, onBack, onClose }: Sta
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="tg-modal-safe fixed inset-0 z-50 flex items-center justify-center"
+      className="tg-modal-safe fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain touch-pan-y"
       style={{ backgroundColor: 'rgba(2, 12, 22, 0.92)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Yem ve Yıldız Yağmuru"
     >
-      <div className="w-full max-w-xl max-h-full rounded-3xl border border-amber-300/45 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
+      <div className="my-auto w-full max-w-xl max-h-[94dvh] rounded-3xl border border-amber-300/45 bg-[#061f33] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-sky-200/15 bg-[#051828]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -639,7 +639,7 @@ export function StarCatchModal({ lang = 'tr', onComplete, onBack, onClose }: Sta
         {/* Canvas Arena */}
         <div
           ref={containerRef}
-          className="relative w-full h-[54vh] min-h-[300px] max-h-[460px] touch-none select-none overflow-hidden"
+          className="relative w-full h-[50dvh] min-h-[220px] max-h-[460px] touch-none select-none overflow-hidden"
           onPointerDown={(e) => updatePointerX(e.clientX)}
           onPointerMove={(e) => {
             if (e.buttons > 0 || e.pointerType === 'touch') updatePointerX(e.clientX);
