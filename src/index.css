@@ -116,11 +116,11 @@
 }
 
 .zoom-controls-dock {
-  bottom: max(152px, calc(env(safe-area-inset-bottom) + 144px), calc(var(--tg-bottom-inset, 0px) + 136px));
+  bottom: max(194px, calc(env(safe-area-inset-bottom) + 186px), calc(var(--tg-bottom-inset, 0px) + 178px));
 }
 
 .zoom-controls-dock-hidden {
-  bottom: max(54px, calc(env(safe-area-inset-bottom) + 48px), calc(var(--tg-bottom-inset, 0px) + 42px));
+  bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px), calc(var(--tg-bottom-inset, 0px) + 72px));
 }
 
 .dock-nav-bar {
@@ -155,6 +155,10 @@
   .dock-wheel-span {
     grid-column: auto;
   }
+
+  .zoom-controls-dock {
+    bottom: max(124px, calc(env(safe-area-inset-bottom) + 116px), calc(var(--tg-bottom-inset, 0px) + 110px));
+  }
 }
 
 @media (orientation: landscape) and (max-height: 560px) {
@@ -164,11 +168,11 @@
   }
 
   .zoom-controls-dock {
-    bottom: max(58px, calc(env(safe-area-inset-bottom) + 52px), calc(var(--tg-bottom-inset, 0px) + 50px));
+    bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px), calc(var(--tg-bottom-inset, 0px) + 74px));
   }
 
   .zoom-controls-dock-hidden {
-    bottom: max(40px, calc(env(safe-area-inset-bottom) + 34px), calc(var(--tg-bottom-inset, 0px) + 32px));
+    bottom: max(56px, calc(env(safe-area-inset-bottom) + 50px), calc(var(--tg-bottom-inset, 0px) + 46px));
   }
 
   .dock-nav-bar {

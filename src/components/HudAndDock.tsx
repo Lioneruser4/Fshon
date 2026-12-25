@@ -19,6 +19,7 @@ import {
   Pause,
   Shield,
   ShoppingBag,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Tag,
@@ -184,6 +185,7 @@ export function HudAndDock({
   unreadNotificationsCount = 0,
 }: HudAndDockProps) {
   const [inventoryView, setInventoryView] = useState<'tank' | 'storage'>('tank');
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const t = getText(lang);
   const tankTier = getTankTier(save.tankLevel);
   const nextTankTier = TANK_UPGRADES.find((tier) => tier.level === tankTier.level + 1) ?? null;
@@ -567,122 +569,168 @@ export function HudAndDock({
         </div>
       )}
 
-      {/* Compact Horizontal Action & Camera Mini-Bar (leaves maximum aquarium glass unobstructed!) */}
+      {/* Single Expandable Quick Controls Button (Light / Move / Feed / Zoom) lifted above bottom dock */}
       {activeTab === 'none' && (
         <div
-          className={`fixed right-2.5 sm:right-4 z-10 pointer-events-auto flex flex-row items-center gap-1.5 p-1 rounded-2xl border border-sky-200/20 ${
+          className={`fixed right-2.5 sm:right-4 z-10 pointer-events-auto flex flex-col items-end gap-2 ${
             dockHidden ? 'zoom-controls-dock-hidden' : 'zoom-controls-dock'
           }`}
-          style={{
-            backgroundColor: 'rgba(6, 24, 38, 0.86)',
-            boxShadow: '0 6px 18px rgba(0,0,0,0.36)',
-          }}
         >
-          <button
-            type="button"
-            onClick={onCycleLightMode}
-            data-testid="light-mode-toggle-btn"
-            aria-label={lang === 'en' ? 'Aquarium light' : lang === 'az' ? 'Akvarium işığı' : 'Akvaryum ışığı'}
-            title={
-              lightMode === 'day'
-                ? lang === 'en' ? 'Light: Daylight' : lang === 'az' ? 'Akvarium İşığı: Gün işığı' : 'Akvaryum Işığı: Günışığı'
-                : lightMode === 'reef'
-                ? lang === 'en' ? 'Light: Reef Blue LED' : lang === 'az' ? 'Akvarium İşığı: Resif Mavi LED' : 'Akvaryum Işığı: Resif Mavisi LED'
-                : lang === 'en' ? 'Light: Night LED' : lang === 'az' ? 'Akvarium İşığı: Gecə LED' : 'Akvaryum Işığı: Gece LED'
-            }
-            className="w-9 h-9 rounded-xl flex items-center justify-center border active:scale-[0.94] transition-all cursor-pointer"
-            style={{
-              background:
-                lightMode === 'reef'
-                  ? 'linear-gradient(180deg, #38bdf8 0%, #4f46e5 100%)'
-                  : lightMode === 'night'
-                  ? 'linear-gradient(180deg, #1e293b 0%, #0f172a 100%)'
-                  : 'linear-gradient(180deg, rgba(253,224,71,0.22) 0%, rgba(245,158,11,0.16) 100%)',
-              borderColor:
-                lightMode === 'reef'
-                  ? '#7dd3fc'
-                  : lightMode === 'night'
-                  ? '#818cf8'
-                  : 'rgba(253,224,71,0.55)',
-              color: lightMode === 'reef' ? '#ffffff' : lightMode === 'night' ? '#c7d2fe' : '#fde047',
-            }}
-          >
-            {lightMode === 'day' ? (
-              <Sun className="w-[17px] h-[17px]" />
-            ) : lightMode === 'reef' ? (
-              <Sparkles className="w-[17px] h-[17px]" />
-            ) : (
-              <Moon className="w-[17px] h-[17px]" />
-            )}
-          </button>
-
-          {save.activeDecorIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onMoveDecor(save.activeDecorIds[0])}
-              data-testid="quick-move-decor-btn"
-              aria-label={t.moveDecor}
-              title={t.moveDecor}
-              className="w-9 h-9 rounded-xl flex items-center justify-center border border-[#38bdf8]/55 text-[#7dd3fc] active:scale-[0.94] transition-all cursor-pointer"
-              style={{ backgroundColor: 'rgba(12, 52, 82, 0.92)' }}
+          {quickMenuOpen && (
+            <div
+              className="flex flex-col sm:flex-row items-center gap-1.5 p-1.5 rounded-2xl border border-sky-200/28 reveal-pop"
+              style={{
+                backgroundColor: 'rgba(6, 24, 38, 0.94)',
+                boxShadow: '0 10px 26px rgba(0,0,0,0.48)',
+              }}
             >
-              <Move className="w-[16px] h-[16px]" />
-            </button>
+              <button
+                type="button"
+                onClick={onCycleLightMode}
+                data-testid="light-mode-toggle-btn"
+                aria-label={lang === 'en' ? 'Aquarium light' : lang === 'az' ? 'Akvarium işığı' : 'Akvaryum ışığı'}
+                title={
+                  lightMode === 'day'
+                    ? lang === 'en' ? 'Light: Daylight' : lang === 'az' ? 'Akvarium İşığı: Gün işığı' : 'Akvaryum Işığı: Günışığı'
+                    : lightMode === 'reef'
+                    ? lang === 'en' ? 'Light: Reef Blue LED' : lang === 'az' ? 'Akvarium İşığı: Resif Mavi LED' : 'Akvaryum Işığı: Resif Mavisi LED'
+                    : lang === 'en' ? 'Light: Night LED' : lang === 'az' ? 'Akvarium İşığı: Gecə LED' : 'Akvaryum Işığı: Gece LED'
+                }
+                className="w-10 h-10 rounded-xl flex items-center justify-center border active:scale-[0.94] transition-all cursor-pointer"
+                style={{
+                  background:
+                    lightMode === 'reef'
+                      ? 'linear-gradient(180deg, #38bdf8 0%, #4f46e5 100%)'
+                      : lightMode === 'night'
+                      ? 'linear-gradient(180deg, #1e293b 0%, #0f172a 100%)'
+                      : 'linear-gradient(180deg, rgba(253,224,71,0.22) 0%, rgba(245,158,11,0.16) 100%)',
+                  borderColor:
+                    lightMode === 'reef'
+                      ? '#7dd3fc'
+                      : lightMode === 'night'
+                      ? '#818cf8'
+                      : 'rgba(253,224,71,0.55)',
+                  color: lightMode === 'reef' ? '#ffffff' : lightMode === 'night' ? '#c7d2fe' : '#fde047',
+                }}
+              >
+                {lightMode === 'day' ? (
+                  <Sun className="w-[18px] h-[18px]" />
+                ) : lightMode === 'reef' ? (
+                  <Sparkles className="w-[18px] h-[18px]" />
+                ) : (
+                  <Moon className="w-[18px] h-[18px]" />
+                )}
+              </button>
+
+              {save.activeDecorIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onMoveDecor(save.activeDecorIds[0])}
+                  data-testid="quick-move-decor-btn"
+                  aria-label={t.moveDecor}
+                  title={t.moveDecor}
+                  className="w-10 h-10 rounded-xl flex items-center justify-center border border-[#38bdf8]/55 text-[#7dd3fc] active:scale-[0.94] transition-all cursor-pointer"
+                  style={{ backgroundColor: 'rgba(12, 52, 82, 0.92)' }}
+                >
+                  <Move className="w-[17px] h-[17px]" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleFeedMode}
+                data-testid="feed-mode-toggle-btn"
+                aria-label={feedMode ? 'Yem modunu kapat' : 'Yem modunu aç'}
+                title={
+                  feedMode
+                    ? lang === 'en' ? 'Feed mode active' : lang === 'az' ? 'Yem rejimi açıqdır' : 'Yem modu açık — kapatmak için tekrar dokun'
+                    : lang === 'en' ? 'Tap to feed' : lang === 'az' ? 'Yem atmaq üçün toxun' : 'Yem atmak için dokun'
+                }
+                className="w-10 h-10 rounded-xl flex items-center justify-center border active:scale-[0.94] transition-all cursor-pointer"
+                style={{
+                  background: feedMode
+                    ? 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)'
+                    : 'rgba(14, 48, 72, 0.92)',
+                  borderColor: feedMode ? '#fef08a' : 'rgba(253,224,71,0.45)',
+                  color: feedMode ? '#041824' : '#fde047',
+                  boxShadow: feedMode ? '0 0 16px rgba(245, 183, 39, 0.55)' : 'none',
+                }}
+              >
+                <Utensils className="w-[17px] h-[17px]" />
+              </button>
+
+              <div className="w-6 h-px sm:w-px sm:h-6 bg-sky-200/20 my-0.5 sm:my-0 sm:mx-0.5" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  onZoomIn();
+                }}
+                aria-label={lang === 'en' ? 'Zoom in' : lang === 'az' ? 'Yaxınlaşdır' : 'Yakınlaştır'}
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-sky-100 hover:bg-white/10 active:scale-[0.94] transition-transform cursor-pointer"
+              >
+                <ZoomIn className="w-[17px] h-[17px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  onZoomOut();
+                }}
+                aria-label={lang === 'en' ? 'Zoom out' : lang === 'az' ? 'Uzaqlaşdır' : 'Uzaklaştır'}
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-sky-100 hover:bg-white/10 active:scale-[0.94] transition-transform cursor-pointer"
+              >
+                <ZoomOut className="w-[17px] h-[17px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  onResetZoom();
+                }}
+                aria-label={lang === 'en' ? 'Reset view' : lang === 'az' ? 'Bütün akvariumu göstər' : 'Tüm akvaryumu göster'}
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-sky-100 hover:bg-white/10 active:scale-[0.94] transition-transform cursor-pointer"
+              >
+                <Maximize2 className="w-[16px] h-[16px]" />
+              </button>
+            </div>
           )}
 
           <button
             type="button"
-            onClick={onToggleFeedMode}
-            data-testid="feed-mode-toggle-btn"
-            aria-label={feedMode ? 'Yem modunu kapat' : 'Yem modunu aç'}
-            title={feedMode ? 'Yem modu açık — kapatmak için tekrar dokun' : 'Yem atmak için dokun'}
-            className="w-9 h-9 rounded-xl flex items-center justify-center border active:scale-[0.94] transition-all cursor-pointer"
+            data-testid="quick-actions-toggle-btn"
+            onClick={() => {
+              soundEngine.playTap();
+              setQuickMenuOpen((v) => !v);
+            }}
+            aria-expanded={quickMenuOpen}
+            aria-label={lang === 'en' ? 'Controls menu' : lang === 'az' ? 'İdarəetmə menyusu' : 'Kontrol menüsü'}
+            title={lang === 'en' ? 'Light, Feed & Camera' : lang === 'az' ? 'İşıq, Yem və Kamera' : 'Işık, Yem ve Kamera'}
+            className="relative w-11 h-11 rounded-2xl flex items-center justify-center border active:scale-[0.93] transition-all cursor-pointer"
             style={{
-              background: feedMode
+              background: quickMenuOpen
+                ? 'linear-gradient(180deg, #38bdf8 0%, #0284c7 100%)'
+                : feedMode
                 ? 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)'
-                : 'rgba(14, 48, 72, 0.92)',
-              borderColor: feedMode ? '#fef08a' : 'rgba(253,224,71,0.45)',
-              color: feedMode ? '#041824' : '#fde047',
-              boxShadow: feedMode ? '0 0 16px rgba(245, 183, 39, 0.55)' : 'none',
+                : 'linear-gradient(180deg, rgba(12, 48, 74, 0.94) 0%, rgba(5, 22, 36, 0.95) 100%)',
+              borderColor: quickMenuOpen
+                ? '#bae6fd'
+                : feedMode
+                ? '#fef08a'
+                : 'rgba(125,211,252,0.42)',
+              color: quickMenuOpen || feedMode ? '#041824' : '#e0f2fe',
+              boxShadow: '0 8px 22px rgba(0,0,0,0.46)',
             }}
           >
-            <Utensils className="w-[16px] h-[16px]" />
-          </button>
-
-          <div className="w-px h-5 bg-sky-200/18 mx-0.5" />
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playTap();
-              onZoomIn();
-            }}
-            aria-label="Yakınlaştır"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-sky-100 hover:bg-white/10 active:scale-[0.94] transition-transform cursor-pointer"
-          >
-            <ZoomIn className="w-[16px] h-[16px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playTap();
-              onZoomOut();
-            }}
-            aria-label="Uzaklaştır"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-sky-100 hover:bg-white/10 active:scale-[0.94] transition-transform cursor-pointer"
-          >
-            <ZoomOut className="w-[16px] h-[16px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playTap();
-              onResetZoom();
-            }}
-            aria-label="Tüm akvaryumu göster"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-sky-100 hover:bg-white/10 active:scale-[0.94] transition-transform cursor-pointer"
-          >
-            <Maximize2 className="w-[15px] h-[15px]" />
+            {quickMenuOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <SlidersHorizontal className="w-5 h-5" />
+            )}
+            {feedMode && !quickMenuOpen && (
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#051828]" />
+            )}
           </button>
         </div>
       )}
@@ -692,8 +740,8 @@ export function HudAndDock({
           className="fixed left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full text-xs font-extrabold text-[#041824] border border-[#fef08a] pointer-events-none whitespace-nowrap"
           style={{
             bottom: dockHidden
-              ? 'max(48px, calc(env(safe-area-inset-bottom) + 42px))'
-              : 'max(118px, calc(env(safe-area-inset-bottom) + 110px))',
+              ? 'max(72px, calc(env(safe-area-inset-bottom) + 64px))'
+              : 'max(146px, calc(env(safe-area-inset-bottom) + 138px))',
             background: 'linear-gradient(180deg, #fde047 0%, #f59e0b 100%)',
             boxShadow: '0 8px 22px rgba(245, 183, 39, 0.45)',
           }}

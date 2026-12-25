@@ -16,6 +16,7 @@ import {
   Shield,
   UserPlus,
   Users,
+  Utensils,
   Wallet,
   X,
 } from 'lucide-react';
@@ -262,6 +263,7 @@ export default function App() {
   const [inboxEvents, setInboxEvents] = useState<InboxEventDoc[]>([]);
   const [unreadInboxCount, setUnreadInboxCount] = useState(0);
   const [liveNotification, setLiveNotification] = useState<InboxEventDoc | null>(null);
+  const [hungerAlert, setHungerAlert] = useState<{ id: number; text: string } | null>(null);
   const [sentPopup, setSentPopup] = useState<{ id: number; title: string; detail: string } | null>(null);
 
   const isAdmin = useMemo(() => isAdminProfile(save.profile), [save.profile]);
@@ -284,6 +286,8 @@ export default function App() {
   const didFreshResetPendingRef = useRef<boolean>(DID_FRESH_RESET_ON_BOOT);
   const seenInboxIdsRef = useRef<Set<string>>(new Set());
   const inboxInitializedRef = useRef<boolean>(false);
+  const prevHungryCountRef = useRef<number>(0);
+  const lastHungerAlertAtRef = useRef<number>(0);
   saveRef.current = save;
   screenRef.current = screenState;
   feedModeRef.current = feedMode;
@@ -309,6 +313,43 @@ export default function App() {
     const timer = window.setTimeout(() => setLiveNotification(null), 6500);
     return () => window.clearTimeout(timer);
   }, [liveNotification]);
+
+  useEffect(() => {
+    if (!hungerAlert) return;
+    const timer = window.setTimeout(() => setHungerAlert(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [hungerAlert]);
+
+  // 5-second alert whenever fish get hungry (< 35%) with cooldown to prevent spam
+  useEffect(() => {
+    if (screenState !== 'playing' || visitingSave) return;
+    const hungryFish = save.fish.filter((f) => f.hunger > 0 && f.hunger < 35);
+    const count = hungryFish.length;
+    const prev = prevHungryCountRef.current;
+    const now = Date.now();
+    prevHungryCountRef.current = count;
+    if (count === 0) return;
+
+    const shouldNotify =
+      prev === 0 || count > prev || now - lastHungerAlertAtRef.current >= 120_000;
+    if (!shouldNotify) return;
+
+    lastHungerAlertAtRef.current = now;
+    const name = getSpeciesById(hungryFish[0].speciesId).name;
+    const text =
+      count === 1
+        ? lang === 'en'
+          ? `${name} is hungry! Feed now.`
+          : lang === 'az'
+            ? `${name} acdı! Dərhal yem ver.`
+            : `${name} acıktı! Hemen yem ver.`
+        : lang === 'en'
+          ? `${count} fish are hungry! Feed now.`
+          : lang === 'az'
+            ? `${count} balığın acdı! Dərhal yem ver.`
+            : `${count} balığın acıktı! Hemen yem ver.`;
+    setHungerAlert({ id: now + Math.random(), text });
+  }, [lang, save.fish, screenState, visitingSave]);
 
   // Telegram fullscreen landscape init + permanent storage persistence + IndexedDB/Cloud hydration
   useEffect(() => {
@@ -2427,6 +2468,43 @@ export default function App() {
             }}
             className="p-1 text-rose-200/80 hover:text-white cursor-pointer shrink-0"
             aria-label={lang === 'en' ? 'Dismiss' : lang === 'az' ? 'Bağla' : 'Bildirimi kapat'}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 5-second Hungry Fish Alert Banner */}
+      {hungerAlert && screenState === 'playing' && !visitingSave && (
+        <div
+          key={hungerAlert.id}
+          onClick={() => {
+            soundEngine.playTap();
+            setHungerAlert(null);
+            setFeedMode(true);
+          }}
+          className="fixed left-1/2 -translate-x-1/2 z-[64] w-[92vw] max-w-md rounded-2xl border border-amber-400/75 bg-[#2a1508] px-4 py-2.5 flex items-center gap-3 cursor-pointer"
+          style={{
+            top: 'max(74px, calc(env(safe-area-inset-top) + 64px), calc(var(--tg-top-inset, 0px) + 58px))',
+            boxShadow: '0 14px 32px rgba(0,0,0,0.65)',
+          }}
+          role="alert"
+        >
+          <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/55 flex items-center justify-center shrink-0">
+            <Utensils className="w-4 h-4 text-amber-300" />
+          </div>
+          <div className="min-w-0 flex-1 flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 animate-pulse" aria-hidden="true" />
+            <span className="text-xs sm:text-sm font-bold text-amber-50 truncate">{hungerAlert.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setHungerAlert(null);
+            }}
+            className="p-1 text-amber-200/80 hover:text-white cursor-pointer shrink-0"
+            aria-label={lang === 'en' ? 'Dismiss' : lang === 'az' ? 'Bağla' : 'Kapat'}
           >
             <X className="w-4 h-4" />
           </button>

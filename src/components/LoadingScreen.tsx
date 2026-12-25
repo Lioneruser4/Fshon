@@ -226,7 +226,7 @@ export function LoadingScreen({ onDone, durationMs = 3000 }: LoadingScreenProps)
         background:
           'radial-gradient(ellipse 92% 82% at 50% 20%, #108cb8 0%, #074469 48%, #031a2a 100%)',
       }}
-      aria-label="AquaDrop yükleniyor"
+      aria-label="onFish yükleniyor"
     >
       {/* Real 3D Animated Swimming Fish Stage */}
       <div className="relative w-[260px] h-[165px] sm:w-[310px] sm:h-[195px] mb-1">
@@ -244,7 +244,7 @@ export function LoadingScreen({ onDone, durationMs = 3000 }: LoadingScreenProps)
           textShadow: '0 6px 26px rgba(56, 189, 248, 0.5), 0 2px 6px rgba(0, 0, 0, 0.6)',
         }}
       >
-        AquaDrop
+        onFish
       </h1>
 
       {/* Owner Credit */}

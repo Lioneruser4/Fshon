@@ -96,7 +96,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
           viewBox="0 0 460 128"
           className="w-[260px] sm:w-[360px] md:w-[420px] h-auto"
           role="img"
-          aria-label="AquaDrop Online"
+          aria-label="onFish Online"
         >
           <g transform="translate(8, 12)">
             <path d="M22 22 L4 10 L10 22 L4 34 Z" fill="#f5b727" />
@@ -117,7 +117,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
             letterSpacing="-1.5"
             style={{ paintOrder: 'stroke fill', stroke: 'rgba(3, 18, 30, 0.78)', strokeWidth: '6px' }}
           >
-            AquaDrop
+            onFish
           </text>
           <text
             x="8"

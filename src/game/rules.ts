@@ -46,7 +46,11 @@ export const MAX_TANK_FISH = 100; // Hard upper cap (level 14 eternal ocean aqua
 export const MAX_STORED_FISH = 1000; // Hard upper cap (storage level 10)
 export const MAX_TANK_EGGS = 24;
 export const MAX_TANK_CARCASSES = 18;
-export const MAX_FISH_GROWTH = 2.15;
+export const MIN_FISH_GROWTH = 0.42; // Small baby (yavru) starting scale
+export const BABY_START_GROWTH = 0.42;
+export const ADULT_FISH_GROWTH = 1.0; // Full adult scale after 3 days (72h)
+export const FULL_GROWTH_HOURS = 72; // 3 real days
+export const MAX_FISH_GROWTH = 1.35; // Slight trophy growth beyond adult
 export const ROULETTE_LENGTH = 56;
 export const ROULETTE_WINNER_INDEX = 42;
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -559,7 +563,7 @@ export function createFishInstance(
     nickname: species.name,
     acquiredAt: now,
     source,
-    growth: Number((0.92 + rng() * 0.1).toFixed(2)),
+    growth: Number((BABY_START_GROWTH + rng() * 0.04).toFixed(3)),
     hueShift: Number(((rng() - 0.5) * 0.03).toFixed(3)),
     hunger: Math.max(0, Math.min(100, initialHunger)),
     hp: species.maxHp,
@@ -755,8 +759,20 @@ export function applyRealTimeElapsed(
         ? Math.min(sp.maxHp, Number((fish.hp + elapsedHours * 18).toFixed(1)))
         : fish.hp;
 
+    // Natural 3-day (72h) growth curve from baby (0.42) to full adult (1.00) while alive & fed
+    const baseGrowthPerHour = (ADULT_FISH_GROWTH - BABY_START_GROWTH) / FULL_GROWTH_HOURS;
+    const growthBoostMult = 1 + growthBoostLvl * 0.15;
+    let nextGrowth = fish.growth;
+    if (nextHunger >= 20 && nextGrowth < ADULT_FISH_GROWTH) {
+      nextGrowth = Math.min(
+        ADULT_FISH_GROWTH,
+        Number((nextGrowth + baseGrowthPerHour * elapsedHours * growthBoostMult).toFixed(4))
+      );
+    }
+
     survivors.push({
       ...fish,
+      growth: nextGrowth,
       hunger: Number(nextHunger.toFixed(3)),
       hp: nextHp,
       lastEggAt: nextLastEggAt,
@@ -792,13 +808,13 @@ export function feedFishWithFood(
   foodId: string
 ): GameSaveData {
   const food = getFoodById(foodId);
-  const growthMult = 1 + getUpgradeLevel(state, 'growthBoost') * 0.25;
+  const growthMult = 1 + getUpgradeLevel(state, 'growthBoost') * 0.15;
   return {
     ...state,
     fish: state.fish.map((f) => {
       if (f.uid !== fishUid) return f;
       const sp = getSpeciesById(f.speciesId);
-      const nextGrowth = Math.min(MAX_FISH_GROWTH, Number((f.growth + food.growthGain * growthMult).toFixed(3)));
+      const nextGrowth = Math.min(MAX_FISH_GROWTH, Number((f.growth + food.growthGain * growthMult).toFixed(4)));
       return {
         ...f,
         hunger: Math.min(100, Number((f.hunger + food.hungerRestore).toFixed(2))),
@@ -1965,8 +1981,8 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
             ...f,
             growth:
               typeof f.growth === 'number' && Number.isFinite(f.growth)
-                ? Math.max(0.85, Math.min(MAX_FISH_GROWTH, f.growth))
-                : 1.0,
+                ? Math.max(MIN_FISH_GROWTH, Math.min(MAX_FISH_GROWTH, f.growth))
+                : BABY_START_GROWTH,
             hunger:
               typeof f.hunger === 'number' && Number.isFinite(f.hunger)
                 ? Math.max(0, Math.min(100, f.hunger))
@@ -2055,8 +2071,8 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
             ...f,
             growth:
               typeof f.growth === 'number' && Number.isFinite(f.growth)
-                ? Math.max(0.85, Math.min(MAX_FISH_GROWTH, f.growth))
-                : 1.0,
+                ? Math.max(MIN_FISH_GROWTH, Math.min(MAX_FISH_GROWTH, f.growth))
+                : BABY_START_GROWTH,
             hunger:
               typeof f.hunger === 'number' && Number.isFinite(f.hunger)
                 ? Math.max(0, Math.min(100, f.hunger))
