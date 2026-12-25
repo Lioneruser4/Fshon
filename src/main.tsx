@@ -1,14 +1,15 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { RENDER_BACKEND_URL } from './lib/renderBridge';
 import './index.css';
 
-// Keep the hosting server awake while the game is open.
+// Keep the Render server awake while the game is open (ping every 40 seconds).
 const pingServer = () => {
-  fetch('/api/health', { cache: 'no-store' }).catch(() => {});
+  fetch(`${RENDER_BACKEND_URL}/api/health`, { cache: 'no-store' }).catch(() => {});
 };
 pingServer();
-setInterval(pingServer, 4 * 60 * 1000);
+setInterval(pingServer, 40 * 1000);
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

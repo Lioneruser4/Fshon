@@ -6,7 +6,7 @@
  */
 export const RENDER_BACKEND_URL = 'https://fshon.onrender.com';
 
-const CHECK_INTERVAL_MS = 45_000;
+const CHECK_INTERVAL_MS = 40_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 
 async function pingRenderHealth(): Promise<boolean> {

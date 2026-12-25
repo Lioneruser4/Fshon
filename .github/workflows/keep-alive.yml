@@ -2,14 +2,22 @@ name: Keep server awake
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
+
+concurrency:
+  group: keep-alive-ping
+  cancel-in-progress: true
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
-      - name: Ping server health endpoint
+      - name: Ping server health endpoint every 40 seconds
         run: |
-          URL="${{ vars.APP_URL || 'https://derin-resif-online.onrender.com' }}"
-          curl -fsS --max-time 40 "$URL/api/health" || true
+          URL="${{ vars.APP_URL || 'https://fshon.onrender.com' }}"
+          for i in $(seq 1 8); do
+            curl -fsS --max-time 30 "$URL/api/health" > /dev/null || true
+            sleep 40
+          done
