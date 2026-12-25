@@ -25,6 +25,7 @@ import { GameSaveData } from '../game/types';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
   acceptFriendRequest,
+  computeFishNetWorthFromDoc,
   getCachedInboxEvents,
   getCachedIncomingFriendRequests,
   getCachedOnlinePlayer,
@@ -118,7 +119,7 @@ export function PlayersModal({
         telegramUsername: String(data.telegramUsername || ''),
         hideTelegram: Boolean(data.hideTelegram),
         balance: Number(data.balance || 0),
-        netWorth: Number(data.netWorth || 0),
+        netWorth: computeFishNetWorthFromDoc(data),
         fishCount: Number(data.fishCount || 0),
         tankLevel: Number(data.tankLevel || 1),
         rank: 0,

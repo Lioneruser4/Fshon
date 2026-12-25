@@ -728,7 +728,7 @@ export default function App() {
       telegramId: String(docData.telegramId || ''),
       telegramUsername: String(docData.telegramUsername || ''),
       balance: Number(docData.balance || 0),
-      netWorth: Number(docData.netWorth || calculateNetWorth(visitorState)),
+      netWorth: calculateNetWorth(visitorState),
       fishCount: Number(docData.fishCount || visitorState.fish.length),
       tankLevel: Number(docData.tankLevel || 1),
       rank: 0,

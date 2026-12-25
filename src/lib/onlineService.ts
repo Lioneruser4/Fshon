@@ -36,14 +36,23 @@ function cleanTelegramId(raw?: string | null): string {
 }
 
 function computeDocNetWorth(
-  balance: number,
+  _balance: number,
   fish: OwnedFish[],
   storedFish: OwnedFish[],
-  ownedDecorIds: string[]
+  _ownedDecorIds: string[]
 ): number {
+  // Wealth counts fish value only (no cash, no decor).
   const fishVal = [...fish, ...storedFish].reduce((sum, f) => sum + getFishSellValue(f), 0);
-  const decorVal = ownedDecorIds.reduce((sum, id) => sum + Math.round(getDecorById(id).price * 0.5), 0);
-  return Math.max(0, Math.round(balance + fishVal + decorVal));
+  return Math.max(0, Math.round(fishVal));
+}
+
+// Computes fish-only wealth from a Firestore player document (works with old docs
+// whose stored netWorth still included cash and decor).
+export function computeFishNetWorthFromDoc(data: Record<string, unknown>): number {
+  const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
+  const stored = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
+  const fishVal = [...fish, ...stored].reduce((sum, f) => sum + getFishSellValue(f), 0);
+  return Math.max(0, Math.round(fishVal));
 }
 
 export const MARKET_LISTING_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 gün (1 hafta)
@@ -294,7 +303,7 @@ export async function loadOnlinePlayersBatch(uids: string[]): Promise<Leaderboar
           telegramUsername: String(data.telegramUsername || ''),
           hideTelegram: Boolean(data.hideTelegram),
           balance: Number(data.balance || 0),
-          netWorth: Number(data.netWorth || 0),
+          netWorth: computeFishNetWorthFromDoc(data),
           fishCount: Number(data.fishCount || 0),
           tankLevel: Number(data.tankLevel || 1),
           rank: 0,
@@ -501,6 +510,21 @@ export async function updateTelegramVisibility(
   }
 }
 
+let leaderboardCache: {
+  uid: string | null;
+  top10: LeaderboardEntry[];
+  me: LeaderboardEntry | null;
+  fetchedAt: number;
+} | null = null;
+
+export function getCachedLeaderboard(
+  currentUid?: string | null
+): { top10: LeaderboardEntry[]; me: LeaderboardEntry | null } | null {
+  if (!leaderboardCache) return null;
+  if ((leaderboardCache.uid ?? null) !== (currentUid ?? null)) return null;
+  return { top10: leaderboardCache.top10, me: leaderboardCache.me };
+}
+
 export async function loadLeaderboard(
   currentUid?: string | null,
   localFallback?: {
@@ -519,9 +543,10 @@ export async function loadLeaderboard(
 }> {
   const path = 'players';
   try {
-    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(10));
-    const snap = await getDocs(q);
-    const top10: LeaderboardEntry[] = snap.docs.map((d, idx) => {
+    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(60));
+    const myDocPromise = currentUid ? getDoc(doc(db, 'players', currentUid)) : Promise.resolve(null);
+    const [snap, mySnap] = await Promise.all([getDocs(q), myDocPromise]);
+    const allEntries: LeaderboardEntry[] = snap.docs.map((d) => {
       const data = d.data();
       return {
         uid: String(data.uid || d.id),
@@ -530,18 +555,25 @@ export async function loadLeaderboard(
         telegramUsername: String(data.telegramUsername || ''),
         hideTelegram: Boolean(data.hideTelegram),
         balance: Number(data.balance || 0),
-        netWorth: Number(data.netWorth || 0),
+        netWorth: computeFishNetWorthFromDoc(data),
         fishCount: Number(data.fishCount || 0),
         tankLevel: Number(data.tankLevel || 1),
-        rank: idx + 1,
+        rank: 0,
       };
     });
+    allEntries.sort((a, b) => b.netWorth - a.netWorth);
+    const ranked = allEntries.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+    const top10 = ranked.slice(0, 10);
+    const finish = (res: { top10: LeaderboardEntry[]; me: LeaderboardEntry | null }) => {
+      leaderboardCache = { uid: currentUid ?? null, top10: res.top10, me: res.me, fetchedAt: Date.now() };
+      return res;
+    };
 
     if (!currentUid) {
-      if (!localFallback) return { top10, me: null };
+      if (!localFallback) return finish({ top10, me: null });
       const higherQ = query(collection(db, 'players'), where('netWorth', '>', localFallback.netWorth));
       const countSnap = await getCountFromServer(higherQ);
-      return {
+      return finish({
         top10,
         me: {
           uid: 'local',
@@ -555,23 +587,22 @@ export async function loadLeaderboard(
           tankLevel: localFallback.tankLevel,
           rank: Number(countSnap.data().count) + 1,
         },
-      };
+      });
     }
 
-    const inTop = top10.find((e) => e.uid === currentUid);
-    if (inTop) return { top10, me: inTop };
+    const myFetched = ranked.find((e) => e.uid === currentUid);
+    if (myFetched) return finish({ top10, me: myFetched });
 
-    const mySnap = await getDoc(doc(db, 'players', currentUid));
-    if (!mySnap.exists()) return { top10, me: null };
+    if (!mySnap || !mySnap.exists()) return finish({ top10, me: null });
     const myData = mySnap.data();
-    const myNetWorth = Number(myData.netWorth || 0);
+    const myNetWorth = computeFishNetWorthFromDoc(myData);
 
     // Count how many players strictly exceed myNetWorth -> rank = count + 1
     const higherQ = query(collection(db, 'players'), where('netWorth', '>', myNetWorth));
     const countSnap = await getCountFromServer(higherQ);
     const myRank = Number(countSnap.data().count) + 1;
 
-    return {
+    return finish({
       top10,
       me: {
         uid: currentUid,
@@ -585,7 +616,7 @@ export async function loadLeaderboard(
         tankLevel: Number(myData.tankLevel || 1),
         rank: myRank,
       },
-    };
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -634,7 +665,7 @@ export async function searchPlayersByTelegram(
             telegramUsername: String(data.telegramUsername || ''),
             hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
-            netWorth: Number(data.netWorth || 0),
+            netWorth: computeFishNetWorthFromDoc(data),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -661,7 +692,7 @@ export async function searchPlayersByTelegram(
             telegramUsername: String(data.telegramUsername || ''),
             hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
-            netWorth: Number(data.netWorth || 0),
+            netWorth: computeFishNetWorthFromDoc(data),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -682,7 +713,7 @@ export async function searchPlayersByTelegram(
             telegramUsername: String(data.telegramUsername || ''),
             hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
-            netWorth: Number(data.netWorth || 0),
+            netWorth: computeFishNetWorthFromDoc(data),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -701,7 +732,7 @@ export async function searchPlayersByTelegram(
             telegramId: String(data.telegramId || ''),
             telegramUsername: String(data.telegramUsername || ''),
             balance: Number(data.balance || 0),
-            netWorth: Number(data.netWorth || 0),
+            netWorth: computeFishNetWorthFromDoc(data),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -1976,7 +2007,7 @@ export async function adminLoadAllPlayers(maxCount = 50): Promise<LeaderboardEnt
         telegramId: String(data.telegramId || ''),
         telegramUsername: String(data.telegramUsername || ''),
         balance: Number(data.balance || 0),
-        netWorth: Number(data.netWorth || 0),
+        netWorth: computeFishNetWorthFromDoc(data),
         fishCount: Number(data.fishCount || 0),
         tankLevel: Number(data.tankLevel || 1),
         rank: idx + 1,

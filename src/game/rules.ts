@@ -210,10 +210,10 @@ export function isMarketOnlySpecies(speciesId: string, _source?: OwnedFish['sour
 }
 
 export function calculateNetWorth(state: GameSaveData): number {
+  // Leaderboard wealth counts fish value only (no cash, no decor).
   const allFish = [...state.fish, ...(state.storedFish ?? [])];
   const fishVal = allFish.reduce((sum, f) => sum + getFishSellValue(f), 0);
-  const decorVal = state.ownedDecorIds.reduce((sum, id) => sum + Math.round(getDecorById(id).price * 0.5), 0);
-  return Math.max(0, Math.round(state.balance + fishVal + decorVal));
+  return Math.max(0, Math.round(fishVal));
 }
 
 let uidCounter = 0;
@@ -430,6 +430,23 @@ export function getSpeciesDropChanceInCase(caseDef: CaseDefinition, speciesId: s
   if (pool.length === 0) return 0;
   const rarityPct = Math.max(0, caseDef.odds[sp.rarity] ?? 0);
   return rarityPct / pool.length;
+}
+
+export function getSpeciesDropChanceAnyCase(speciesId: string): number {
+  const sp = getSpeciesById(speciesId);
+  const fishCases = CASE_CATALOG.filter(
+    (c) =>
+      c.kind === 'fish' &&
+      (c.goldDropWeights?.[speciesId] !== undefined || c.dropPool.includes(speciesId))
+  );
+  if (fishCases.length === 0) return 0;
+  const preferred = sp.exclusiveCaseId ? fishCases.find((c) => c.id === sp.exclusiveCaseId) : undefined;
+  const ordered = preferred ? [preferred, ...fishCases.filter((c) => c !== preferred)] : fishCases;
+  for (const c of ordered) {
+    const pct = getSpeciesDropChanceInCase(c, speciesId);
+    if (pct > 0) return pct;
+  }
+  return 0;
 }
 
 export function formatDropChance(percent: number): string {

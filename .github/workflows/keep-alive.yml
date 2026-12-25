@@ -1,0 +1,15 @@
+name: Keep server awake
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping server health endpoint
+        run: |
+          URL="${{ vars.APP_URL || 'https://derin-resif-online.onrender.com' }}"
+          curl -fsS --max-time 40 "$URL/api/health" || true

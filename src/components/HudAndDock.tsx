@@ -59,10 +59,12 @@ import {
 } from '../game/catalog';
 import { LangCode, formatHoursLoc, getText, rarityLabel, temperamentLabel } from '../game/i18n';
 import {
+  formatDropChance,
   formatSpeciesPriceRange,
   getCaseMinReturnValue,
   getEggIntervalMsForSpecies,
   getFishSellValue,
+  getSpeciesDropChanceAnyCase,
   getUpgradeLevel,
   getUpgradeNextPrice,
   hasVariableCasePrice,
@@ -518,6 +520,16 @@ export function HudAndDock({
                 )}
               </div>
               <div>{t.hp}: {Math.round(selectedFish.hp)}/{activeSpecies.maxHp}</div>
+              {(() => {
+                const dropPct = getSpeciesDropChanceAnyCase(activeSpecies.id);
+                if (dropPct <= 0) return null;
+                return (
+                  <div className="font-sans font-bold text-[11px] text-amber-300">
+                    {lang === 'en' ? 'Drop chance' : lang === 'az' ? 'Çıxma ehtimalı' : 'Çıkma olasılığı'}:{' '}
+                    {formatDropChance(dropPct)}
+                  </div>
+                );
+              })()}
               {(() => {
                 const pKey = getFishPersonality(activeSpecies);
                 const pm = PERSONALITY_META[pKey];

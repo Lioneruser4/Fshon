@@ -6,7 +6,7 @@ import { LeaderboardEntry } from '../game/onlineTypes';
 import { calculateNetWorth } from '../game/rules';
 import { GameSaveData } from '../game/types';
 import { getFriendlyErrorMessage } from '../lib/firebase';
-import { loadLeaderboard } from '../lib/onlineService';
+import { getCachedLeaderboard, loadLeaderboard } from '../lib/onlineService';
 
 interface LeaderboardModalProps {
   uid: string | null;
@@ -32,15 +32,16 @@ export function LeaderboardModal({
   onClose,
 }: LeaderboardModalProps) {
   const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
-  const [top10, setTop10] = useState<LeaderboardEntry[]>([]);
-  const [me, setMe] = useState<LeaderboardEntry | null>(null);
+  const cachedBoard = getCachedLeaderboard(uid);
+  const [top10, setTop10] = useState<LeaderboardEntry[]>(() => cachedBoard?.top10 ?? []);
+  const [me, setMe] = useState<LeaderboardEntry | null>(() => cachedBoard?.me ?? null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const friendSet = new Set(save.friendUids ?? []);
 
   const fetchBoard = async () => {
-    setLoading(true);
+    if (top10.length === 0) setLoading(true);
     setErrorMsg('');
     try {
       const localFallback = {
