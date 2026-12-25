@@ -6,6 +6,7 @@ import {
   Gift,
   Heart,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Shield,
@@ -16,7 +17,15 @@ import {
   X,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { CASE_CATALOG, FISH_CATALOG, RARITIES, formatCoins } from '../game/catalog';
+import {
+  CASE_CATALOG,
+  DECOR_CATALOG,
+  FISH_CATALOG,
+  PRODUCTION_UNITS,
+  RARITIES,
+  formatCoins,
+  getSpeciesById,
+} from '../game/catalog';
 import { LeaderboardEntry } from '../game/onlineTypes';
 import { GameSaveData, RarityId } from '../game/types';
 import {
@@ -28,6 +37,18 @@ import {
   searchPlayersByTelegram,
 } from '../lib/onlineService';
 
+export type AdminResetScope =
+  | 'production'
+  | 'upgrades'
+  | 'tank_storage_themes'
+  | 'decor'
+  | 'foods'
+  | 'tank_fish'
+  | 'stored_fish'
+  | 'missions_collections'
+  | 'balance'
+  | 'full_account';
+
 interface AdminPanelModalProps {
   adminUid: string;
   save: GameSaveData;
@@ -38,6 +59,9 @@ interface AdminPanelModalProps {
   onHealAndFeedAll: () => void;
   onUnlockAllMax: () => void;
   onTestFreeCase: (caseId: string) => void;
+  onResetSelf: (scope: AdminResetScope) => void;
+  onRemoveSelfFish: (fishUid: string, fromStorage: boolean) => void;
+  onRemoveSelfDecor: (decorId: string) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
 }
@@ -61,10 +85,14 @@ export function AdminPanelModal({
   onHealAndFeedAll,
   onUnlockAllMax,
   onTestFreeCase,
+  onResetSelf,
+  onRemoveSelfFish,
+  onRemoveSelfDecor,
   onToast,
   onClose,
 }: AdminPanelModalProps) {
-  const [tab, setTab] = useState<'self' | 'fish' | 'cases' | 'players'>('self');
+  const [tab, setTab] = useState<'self' | 'fish' | 'cases' | 'reset' | 'players'>('self');
+  const [confirmResetScope, setConfirmResetScope] = useState<AdminResetScope | null>(null);
   const [customMoney, setCustomMoney] = useState('1000000');
   const [fishSearch, setFishSearch] = useState('');
   const [fishRarity, setFishRarity] = useState<'all' | RarityId>('all');
@@ -217,11 +245,12 @@ export function AdminPanelModal({
         </div>
 
         {/* Tabs */}
-        <div className="shrink-0 px-3.5 pt-3 pb-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        <div className="shrink-0 px-3.5 pt-3 pb-2 grid grid-cols-2 sm:grid-cols-5 gap-1.5">
           {[
             { id: 'self', label: 'Kendim', icon: Crown },
             { id: 'fish', label: 'Balık Ekle', icon: Fish },
             { id: 'cases', label: 'Kasa Dene', icon: Box },
+            { id: 'reset', label: 'Sıfırla / Sil', icon: RotateCcw },
             { id: 'players', label: 'Oyuncular', icon: Users },
           ].map((t) => {
             const Icon = t.icon;
@@ -419,6 +448,228 @@ export function AdminPanelModal({
               </div>
             </div>
           )}
+
+          {tab === 'reset' && (() => {
+            const activeProdCount = Object.values(save.productionLevels ?? {}).filter((v) => (v ?? 0) > 0).length;
+            const activeUpgradeCount = Object.values(save.upgrades ?? {}).filter((v) => (v ?? 0) > 0).length;
+            const totalFoodQty = Object.values(save.foodInventory ?? {}).reduce((a, b) => a + Math.max(0, b || 0), 0);
+            const resetItems: Array<{
+              scope: AdminResetScope;
+              title: string;
+              detail: string;
+              danger?: boolean;
+            }> = [
+              {
+                scope: 'production',
+                title: 'Para Üretimini Sıfırla',
+                detail: `${activeProdCount} / ${PRODUCTION_UNITS.length} üretim tesisi (istiridye, mercan, yosun, lab) sıfırlanır.`,
+              },
+              {
+                scope: 'upgrades',
+                title: 'Yükseltmeleri Sıfırla',
+                detail: `${activeUpgradeCount} aktif geliştirme (filtre, yumurta, inci, büyüme, otomatik yem) 0 yapılır.`,
+              },
+              {
+                scope: 'tank_storage_themes',
+                title: 'Tank, Depo ve Temaları Sıfırla',
+                detail: `Tank Lv.${save.tankLevel}, Depo Lv.${save.storageLevel ?? 1} ve ${(save.ownedThemeIds ?? []).length} tema başlangıca döner.`,
+              },
+              {
+                scope: 'decor',
+                title: 'Tüm Akvaryum Dekorlarını Sil',
+                detail: `${save.ownedDecorIds.length} sahip olunan eşya / dekor kaldırılır.`,
+              },
+              {
+                scope: 'foods',
+                title: 'Tüm Yemleri Sıfırla',
+                detail: `Envanterdeki toplam ${totalFoodQty} yem silinir.`,
+              },
+              {
+                scope: 'tank_fish',
+                title: 'Akvaryumdaki Tüm Balıkları Sil',
+                detail: `${save.fish.length} balık, ${save.eggs.length} yumurta ve ${save.carcasses.length} kalıntı silinir.`,
+              },
+              {
+                scope: 'stored_fish',
+                title: 'Depodaki Tüm Balıkları Sil',
+                detail: `Depodaki ${(save.storedFish ?? []).length} balık silinir.`,
+              },
+              {
+                scope: 'missions_collections',
+                title: 'Görev, Günlük Ödül ve Koleksiyonu Sıfırla',
+                detail: `${(save.missionClaimed ?? []).length} görev, ${(save.claimedCollectionIds ?? []).length} koleksiyon ödülü ve seri sıfırlanır.`,
+              },
+              {
+                scope: 'balance',
+                title: 'Bakiyeyi $0 Yap',
+                detail: `Mevcut bakiye: ${formatCoins(save.balance)}`,
+              },
+              {
+                scope: 'full_account',
+                title: 'TÜM HESABI SIFIRLA (Baştan Başlat)',
+                detail: 'Tüm balık, para, yükseltme, üretim, dekor, görev ve istatistikleri ilk günkü haline döndürür.',
+                danger: true,
+              },
+            ];
+
+            return (
+              <div className="space-y-3">
+                <p className="text-xs text-rose-200/85">
+                  İstediğin bölümü tek tek sıfırlayabilir veya aşağıdan tekil balık/dekor silebilirsin.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {resetItems.map((item) => {
+                    const isConfirming = confirmResetScope === item.scope;
+                    return (
+                      <div
+                        key={item.scope}
+                        className={`rounded-2xl p-3 border flex flex-col justify-between gap-2 ${
+                          item.danger
+                            ? 'border-red-400/70 bg-red-950/50 sm:col-span-2'
+                            : 'border-rose-400/30 bg-white/5'
+                        }`}
+                      >
+                        <div>
+                          <div className={`text-xs font-extrabold ${item.danger ? 'text-red-200' : 'text-white'}`}>
+                            {item.title}
+                          </div>
+                          <div className="text-[11px] text-sky-200/75 mt-0.5">{item.detail}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {isConfirming ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundEngine.playTap();
+                                  onResetSelf(item.scope);
+                                  setConfirmResetScope(null);
+                                }}
+                                className="flex-1 py-1.5 rounded-lg bg-red-500 hover:bg-red-400 text-white text-[11px] font-extrabold cursor-pointer"
+                              >
+                                Emin misin? Sıfırla
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmResetScope(null)}
+                                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                Vazgeç
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playTap();
+                                setConfirmResetScope(item.scope);
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                                item.danger
+                                  ? 'bg-red-500/30 hover:bg-red-500/45 border border-red-400/70 text-red-100'
+                                  : 'bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-100'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Sıfırla
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Single fish remove */}
+                {(save.fish.length > 0 || (save.storedFish ?? []).length > 0) && (
+                  <div className="rounded-2xl p-3 border border-white/12 bg-white/5 space-y-2">
+                    <div className="text-xs font-extrabold text-sky-200">
+                      Tekil Balık Sil ({save.fish.length} tank · {(save.storedFish ?? []).length} depo)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                      {save.fish.map((f) => {
+                        const sp = getSpeciesById(f.speciesId);
+                        return (
+                          <div
+                            key={f.uid}
+                            className="rounded-lg px-2.5 py-1.5 bg-[#051828] border border-white/10 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-white truncate">{sp.name}</div>
+                              <div className="text-[10px] text-sky-300/75">Akvaryum · Boyut x{f.growth.toFixed(2)}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveSelfFish(f.uid, false)}
+                              className="p-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/45 text-rose-200 cursor-pointer shrink-0"
+                              aria-label="Balığı sil"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {(save.storedFish ?? []).map((f) => {
+                        const sp = getSpeciesById(f.speciesId);
+                        return (
+                          <div
+                            key={f.uid}
+                            className="rounded-lg px-2.5 py-1.5 bg-[#051828] border border-white/10 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-white truncate">{sp.name}</div>
+                              <div className="text-[10px] text-amber-300/75">Depo · Boyut x{f.growth.toFixed(2)}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveSelfFish(f.uid, true)}
+                              className="p-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/45 text-rose-200 cursor-pointer shrink-0"
+                              aria-label="Balığı sil"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Single decor remove */}
+                {save.ownedDecorIds.length > 0 && (
+                  <div className="rounded-2xl p-3 border border-white/12 bg-white/5 space-y-2">
+                    <div className="text-xs font-extrabold text-sky-200">
+                      Tekil Eşya / Dekor Sil ({save.ownedDecorIds.length})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                      {save.ownedDecorIds.map((decorId) => {
+                        const d = DECOR_CATALOG.find((x) => x.id === decorId);
+                        return (
+                          <div
+                            key={decorId}
+                            className="rounded-lg px-2.5 py-1.5 bg-[#051828] border border-white/10 flex items-center justify-between gap-2"
+                          >
+                            <span className="text-[11px] font-bold text-white truncate">
+                              {d ? d.name : decorId}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveSelfDecor(decorId)}
+                              className="p-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/45 text-rose-200 cursor-pointer shrink-0"
+                              aria-label="Eşyayı sil"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {tab === 'players' && (
             <div className="space-y-3">

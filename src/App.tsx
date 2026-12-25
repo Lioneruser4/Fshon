@@ -20,7 +20,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AdminPanelModal } from './components/AdminPanelModal';
+import { AdminPanelModal, AdminResetScope } from './components/AdminPanelModal';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { HudAndDock } from './components/HudAndDock';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -1374,6 +1374,133 @@ export default function App() {
     [isAdmin, showToast]
   );
 
+  const handleAdminResetSelf = useCallback(
+    (scope: AdminResetScope) => {
+      if (!isAdmin) return;
+      const now = Date.now();
+      setSave((prev) => {
+        switch (scope) {
+          case 'production':
+            return { ...prev, productionLevels: {}, productionLastClaimAt: now };
+          case 'upgrades':
+            return { ...prev, upgrades: {} };
+          case 'tank_storage_themes':
+            return {
+              ...prev,
+              tankLevel: 1,
+              storageLevel: 1,
+              ownedThemeIds: ['ocean_blue'],
+              activeThemeId: 'ocean_blue',
+            };
+          case 'decor':
+            return {
+              ...prev,
+              ownedDecorIds: [],
+              activeDecorIds: [],
+              decorTransforms: {},
+            };
+          case 'foods':
+            return {
+              ...prev,
+              foodInventory: {},
+              selectedFoodId: 'food_basic',
+            };
+          case 'tank_fish':
+            return {
+              ...prev,
+              fish: [],
+              eggs: [],
+              carcasses: [],
+            };
+          case 'stored_fish':
+            return {
+              ...prev,
+              storedFish: [],
+            };
+          case 'missions_collections':
+            return {
+              ...prev,
+              missionDay: null,
+              missionProgress: {},
+              missionClaimed: [],
+              lastDailyRewardDay: null,
+              dailyRewardStreak: 0,
+              discoveredSpeciesIds: [],
+              claimedCollectionIds: [],
+            };
+          case 'balance':
+            return { ...prev, balance: 0 };
+          case 'full_account': {
+            const fresh = createInitialSaveState(prev.profile);
+            return {
+              ...fresh,
+              language: prev.language,
+              muted: prev.muted,
+              qualityMode: prev.qualityMode,
+              lastTickAt: now,
+              lastIncomeClaimAt: now,
+              productionLastClaimAt: now,
+            };
+          }
+          default:
+            return prev;
+        }
+      });
+      soundEngine.playTap();
+      const labels: Record<AdminResetScope, string> = {
+        production: 'Para üretimi sıfırlandı.',
+        upgrades: 'Yükseltmeler sıfırlandı.',
+        tank_storage_themes: 'Tank, depo ve temalar sıfırlandı.',
+        decor: 'Tüm akvaryum dekorları silindi.',
+        foods: 'Tüm yemler sıfırlandı.',
+        tank_fish: 'Akvaryumdaki tüm balıklar silindi.',
+        stored_fish: 'Depodaki tüm balıklar silindi.',
+        missions_collections: 'Görev ve koleksiyonlar sıfırlandı.',
+        balance: 'Bakiye $0 yapıldı.',
+        full_account: 'Hesap tamamen baştan başlatıldı.',
+      };
+      showToast(`God Mode: ${labels[scope]}`);
+    },
+    [isAdmin, showToast]
+  );
+
+  const handleAdminRemoveSelfFish = useCallback(
+    (fishUid: string, fromStorage: boolean) => {
+      if (!isAdmin) return;
+      setSave((prev) =>
+        fromStorage
+          ? { ...prev, storedFish: (prev.storedFish ?? []).filter((f) => f.uid !== fishUid) }
+          : {
+              ...prev,
+              fish: prev.fish.filter((f) => f.uid !== fishUid),
+              eggs: prev.eggs.filter((e) => e.parentFishUid !== fishUid),
+            }
+      );
+      soundEngine.playTap();
+      showToast('God Mode: Balık silindi.');
+    },
+    [isAdmin, showToast]
+  );
+
+  const handleAdminRemoveSelfDecor = useCallback(
+    (decorId: string) => {
+      if (!isAdmin) return;
+      setSave((prev) => {
+        const nextTransforms = { ...(prev.decorTransforms ?? {}) };
+        delete nextTransforms[decorId];
+        return {
+          ...prev,
+          ownedDecorIds: prev.ownedDecorIds.filter((id) => id !== decorId),
+          activeDecorIds: prev.activeDecorIds.filter((id) => id !== decorId),
+          decorTransforms: nextTransforms,
+        };
+      });
+      soundEngine.playTap();
+      showToast('God Mode: Eşya/dekor silindi.');
+    },
+    [isAdmin, showToast]
+  );
+
   const startGame = useCallback(() => {
     requestLandscapeLock();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -2179,6 +2306,9 @@ export default function App() {
           onHealAndFeedAll={handleAdminHealAndFeedAll}
           onUnlockAllMax={handleAdminUnlockAllMax}
           onTestFreeCase={handleAdminTestFreeCase}
+          onResetSelf={handleAdminResetSelf}
+          onRemoveSelfFish={handleAdminRemoveSelfFish}
+          onRemoveSelfDecor={handleAdminRemoveSelfDecor}
           onToast={showToast}
           onClose={() => setAdminOpen(false)}
         />
