@@ -64,11 +64,9 @@ export function RewardsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center px-3 sm:px-5 overflow-y-auto tg-modal-safe"
       style={{
         backgroundColor: 'rgba(2, 12, 22, 0.82)',
-        paddingTop: 'max(18px, calc(env(safe-area-inset-top) + 10px))',
-        paddingBottom: 'max(22px, calc(env(safe-area-inset-bottom) + 12px))',
       }}
       role="dialog"
       aria-modal="true"

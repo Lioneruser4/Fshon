@@ -9,6 +9,7 @@ import {
   Crown,
   Disc3,
   Fish,
+  Gamepad2,
   Gift,
   Home,
   Maximize2,
@@ -16,6 +17,7 @@ import {
   Move,
   Palette,
   Pause,
+  Shield,
   ShoppingBag,
   Sparkles,
   Sun,
@@ -117,6 +119,9 @@ interface HudAndDockProps {
   onOpenMarket: () => void;
   onOpenLeaderboard: () => void;
   onOpenPlayers: () => void;
+  onOpenMiniGame?: () => void;
+  isAdmin?: boolean;
+  onOpenAdmin?: () => void;
   unreadNotificationsCount?: number;
 }
 
@@ -173,6 +178,9 @@ export function HudAndDock({
   onOpenMarket,
   onOpenLeaderboard,
   onOpenPlayers,
+  onOpenMiniGame,
+  isAdmin = false,
+  onOpenAdmin,
   unreadNotificationsCount = 0,
 }: HudAndDockProps) {
   const [inventoryView, setInventoryView] = useState<'tank' | 'storage'>('tank');
@@ -303,6 +311,38 @@ export function HudAndDock({
               </span>
             )}
           </button>
+
+          {onOpenMiniGame && (
+            <button
+              type="button"
+              data-testid="hud-minigame-btn"
+              onClick={() => {
+                soundEngine.playTap();
+                onOpenMiniGame();
+              }}
+              className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-cyan-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-cyan-200 active:scale-[0.96] transition-transform"
+              title="Yem & Yıldız Mini Oyunu"
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0 text-cyan-300" />
+              <span className="hidden lg:inline">Oyun</span>
+            </button>
+          )}
+
+          {isAdmin && onOpenAdmin && (
+            <button
+              type="button"
+              data-testid="hud-admin-btn"
+              onClick={() => {
+                soundEngine.playTap();
+                onOpenAdmin();
+              }}
+              className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-amber-300/75 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 active:scale-[0.96] transition-transform"
+              title="Admin Paneli (God Mode)"
+            >
+              <Shield className="w-4 h-4 shrink-0 text-amber-300" />
+              <span className="hidden md:inline">Admin</span>
+            </button>
+          )}
 
           <button
             type="button"

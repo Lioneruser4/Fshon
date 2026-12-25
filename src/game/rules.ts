@@ -50,8 +50,21 @@ export const MAX_FISH_GROWTH = 2.15;
 export const ROULETTE_LENGTH = 56;
 export const ROULETTE_WINNER_INDEX = 42;
 export const DAY_MS = 24 * 60 * 60 * 1000;
-export const WHEEL_MAX_SPINS = 10;
-export const WHEEL_FREE_SPINS = 5;
+export const WHEEL_MAX_SPINS = 999999; // Unlimited paid spins
+export const WHEEL_FREE_SPINS = 10; // 10 free spins every 12 hours
+export const ADMIN_TELEGRAM_ID = '976640409';
+export const ADMIN_TELEGRAM_USERNAME = 'xaliqmustafayev';
+
+export function isAdminProfile(profile?: PlayerProfile | null): boolean {
+  if (!profile) return false;
+  const tgId = (profile.telegramId ?? '').replace(/^tg_/i, '').replace(/[^\d]/g, '');
+  const idMatch = profile.id === `tg_${ADMIN_TELEGRAM_ID}` || tgId === ADMIN_TELEGRAM_ID;
+  const userClean = (profile.telegramUsername ?? profile.username ?? '')
+    .replace(/^@+/, '')
+    .trim()
+    .toLowerCase();
+  return idMatch || userClean === ADMIN_TELEGRAM_USERNAME;
+}
 export const WHEEL_FREE_SPIN_BET = 250;
 export const WHEEL_MAX_BET = 500_000;
 export const WHEEL_RESET_WINDOW_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -157,14 +170,13 @@ export function getWheelSpinStatus(state: GameSaveData, nowMs = Date.now()): Whe
       windowStartAt: 0,
     };
   }
-  const remaining = Math.max(0, WHEEL_MAX_SPINS - rawUsed);
   const rawFree =
     typeof state.wheelFreeSpins === 'number' && Number.isFinite(state.wheelFreeSpins)
       ? Math.max(0, Math.min(WHEEL_FREE_SPINS, Math.floor(state.wheelFreeSpins)))
       : WHEEL_FREE_SPINS;
   return {
     used: rawUsed,
-    remaining,
+    remaining: WHEEL_MAX_SPINS,
     max: WHEEL_MAX_SPINS,
     freeRemaining: rawFree,
     freeMax: WHEEL_FREE_SPINS,
@@ -174,9 +186,8 @@ export function getWheelSpinStatus(state: GameSaveData, nowMs = Date.now()): Whe
   };
 }
 
-export function getWheelCooldownLeftMs(state: GameSaveData, nowMs = Date.now()): number {
-  const status = getWheelSpinStatus(state, nowMs);
-  return status.remaining > 0 ? 0 : status.resetInMs;
+export function getWheelCooldownLeftMs(_state: GameSaveData, _nowMs = Date.now()): number {
+  return 0;
 }
 
 export function isMarketOnlyFish(fish: OwnedFish): boolean {
@@ -1305,12 +1316,8 @@ export function spinMoneyWheel(
   const spinStatus = getWheelSpinStatus(state, nowMs);
   const wantFree = Boolean(useFreeSpin && spinStatus.freeRemaining > 0);
 
-  if (wantFree) {
-    if (spinStatus.freeRemaining <= 0) {
-      return { ok: false, error: 'Ücretsiz çevirme hakkın kalmadı!' };
-    }
-  } else if (spinStatus.remaining <= 0) {
-    return { ok: false, error: '12 saatte en fazla 10 bahisli çark çevirebilirsin!' };
+  if (wantFree && spinStatus.freeRemaining <= 0) {
+    return { ok: false, error: 'Ücretsiz çevirme hakkın kalmadı!' };
   }
 
   const effectiveBet = wantFree ? WHEEL_FREE_SPIN_BET : Math.min(WHEEL_MAX_BET, Math.round(bet));
@@ -2123,7 +2130,7 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
         : 0,
     wheelSpinsUsedInWindow:
       typeof obj.wheelSpinsUsedInWindow === 'number' && Number.isFinite(obj.wheelSpinsUsedInWindow)
-        ? Math.max(0, Math.min(WHEEL_MAX_SPINS, Math.floor(obj.wheelSpinsUsedInWindow)))
+        ? Math.max(0, Math.floor(obj.wheelSpinsUsedInWindow))
         : 0,
     wheelFreeSpins:
       typeof obj.wheelFreeSpins === 'number' && Number.isFinite(obj.wheelFreeSpins)

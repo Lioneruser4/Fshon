@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Play, User } from 'lucide-react';
+import { Link2, Play, User } from 'lucide-react';
 import { LangCode, getText } from '../game/i18n';
 import { PlayerProfile } from '../game/types';
 
@@ -9,6 +9,7 @@ interface TitleScreenProps {
   lang: LangCode;
   onSetLang: (lang: LangCode) => void;
   onLogin: (name: string) => void;
+  onLinkTelegram?: (telegramId: string) => Promise<boolean>;
   onStart: () => void;
 }
 
@@ -18,8 +19,11 @@ const LANG_OPTIONS: { code: LangCode; label: string }[] = [
   { code: 'en', label: 'EN' },
 ];
 
-export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onStart }: TitleScreenProps) {
+export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onLinkTelegram, onStart }: TitleScreenProps) {
   const [nameInput, setNameInput] = useState('');
+  const [tgIdInput, setTgIdInput] = useState('');
+  const [showTgLink, setShowTgLink] = useState(false);
+  const [linking, setLinking] = useState(false);
   const t = getText(lang);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -29,11 +33,27 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onS
     onLogin(cleaned);
   };
 
+  const handleLinkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = tgIdInput.replace(/\D/g, '');
+    if (!digits || !onLinkTelegram) return;
+    setLinking(true);
+    try {
+      const ok = await onLinkTelegram(digits);
+      if (ok) {
+        setTgIdInput('');
+        setShowTgLink(false);
+      }
+    } finally {
+      setLinking(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between px-6 md:px-12"
       style={{
-        paddingTop: 'max(24px, calc(env(safe-area-inset-top) + 18px))',
+        paddingTop: 'max(24px, calc(env(safe-area-inset-top) + 18px), calc(var(--tg-top-inset, 0px) + 14px))',
         paddingBottom: 'max(32px, calc(env(safe-area-inset-bottom) + 22px))',
       }}
     >
@@ -49,7 +69,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onS
       <div
         className="fixed right-4 z-30 pointer-events-auto flex items-center gap-1 p-1 rounded-2xl border border-sky-200/24"
         style={{
-          top: 'max(18px, calc(env(safe-area-inset-top) + 12px))',
+          top: 'max(18px, calc(env(safe-area-inset-top) + 12px), calc(var(--tg-top-inset, 0px) + 10px))',
           background: 'linear-gradient(180deg, rgba(10, 40, 62, 0.94) 0%, rgba(5, 22, 36, 0.94) 100%)',
           boxShadow: '0 8px 20px rgba(0,0,0,0.36)',
         }}
@@ -112,39 +132,94 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onS
         </svg>
 
         {needsLogin ? (
-          <form
-            onSubmit={handleSubmit}
-            className="mt-5 pointer-events-auto max-w-sm rounded-2xl p-4 border border-sky-200/25 flex flex-col gap-3"
-            style={{ backgroundColor: 'rgba(6, 26, 40, 0.92)' }}
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-200">
-              <User className="w-4 h-4 text-[#f5b727]" />
-              {t.loginTitle}
-            </div>
-            <input
-              type="text"
-              value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-              placeholder={t.loginPlaceholder}
-              maxLength={24}
-              autoFocus
-              className="w-full px-3.5 py-2.5 rounded-xl text-sm text-white placeholder-sky-200/45 bg-white/10 border border-sky-200/25 focus:outline-none focus:border-[#f5b727]"
-            />
-            <button
-              type="submit"
-              data-start="true"
-              disabled={!nameInput.trim()}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-base text-[#062030] bg-[#f5b727] hover:bg-[#fbcc50] disabled:opacity-45 transition-all cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              {t.loginBtn}
-            </button>
-            <p className="text-[11px] text-sky-200/70 leading-snug">
-              {t.loginHint}
-            </p>
-          </form>
+          <div className="mt-5 pointer-events-auto max-w-sm space-y-2.5">
+            {showTgLink && onLinkTelegram ? (
+              <form
+                onSubmit={handleLinkSubmit}
+                className="rounded-2xl p-4 border border-sky-400/40 flex flex-col gap-3"
+                style={{ backgroundColor: 'rgba(6, 26, 40, 0.94)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-sky-200">
+                  <Link2 className="w-4 h-4 text-sky-300" />
+                  Telegram ID ile Mevcut Hesabına Bağlan
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={tgIdInput}
+                  onChange={(e) => setTgIdInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Telegram ID (ör: 976640409)"
+                  maxLength={20}
+                  autoFocus
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-num text-white placeholder-sky-200/45 bg-white/10 border border-sky-200/25 focus:outline-none focus:border-sky-300"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={linking || tgIdInput.length < 4}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-display font-bold text-sm text-[#041824] bg-sky-400 hover:bg-sky-300 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Link2 className="w-4 h-4" />
+                    {linking ? 'Bağlanıyor...' : 'Bağlan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTgLink(false)}
+                    className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-sky-200 cursor-pointer"
+                  >
+                    Geri
+                  </button>
+                </div>
+                <p className="text-[11px] text-sky-200/75 leading-snug">
+                  Telefondaki Telegram hesabınla aynı ID&apos;yi gir; PC ve mobilde tek veritabanı hesabın açılır.
+                </p>
+              </form>
+            ) : (
+              <form
+                onSubmit={handleSubmit}
+                className="rounded-2xl p-4 border border-sky-200/25 flex flex-col gap-3"
+                style={{ backgroundColor: 'rgba(6, 26, 40, 0.92)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-sky-200">
+                  <User className="w-4 h-4 text-[#f5b727]" />
+                  {t.loginTitle}
+                </div>
+                <input
+                  type="text"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder={t.loginPlaceholder}
+                  maxLength={24}
+                  autoFocus
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm text-white placeholder-sky-200/45 bg-white/10 border border-sky-200/25 focus:outline-none focus:border-[#f5b727]"
+                />
+                <button
+                  type="submit"
+                  data-start="true"
+                  disabled={!nameInput.trim()}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-display font-bold text-base text-[#062030] bg-[#f5b727] hover:bg-[#fbcc50] disabled:opacity-45 transition-all cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  {t.loginBtn}
+                </button>
+                {onLinkTelegram && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTgLink(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/35 text-xs font-bold text-sky-100 cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-sky-300" />
+                    Telegram ID ile Hesaba Bağlan
+                  </button>
+                )}
+                <p className="text-[11px] text-sky-200/70 leading-snug">
+                  {t.loginHint}
+                </p>
+              </form>
+            )}
+          </div>
         ) : (
-          <div className="mt-6 pointer-events-auto flex flex-wrap items-center gap-4">
+          <div className="mt-6 pointer-events-auto flex flex-wrap items-center gap-3">
             <button
               type="button"
               data-start="true"
@@ -166,6 +241,39 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onS
                 <User className="w-3.5 h-3.5 text-[#38bdf8]" />
                 <span>{profile.name}</span>
               </div>
+            )}
+            {onLinkTelegram && !profile?.id.startsWith('tg_') && (
+              <button
+                type="button"
+                onClick={() => setShowTgLink((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-300/40 text-xs font-bold text-sky-100 cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5 text-sky-300" />
+                TG Bağla
+              </button>
+            )}
+            {showTgLink && onLinkTelegram && !profile?.id.startsWith('tg_') && (
+              <form
+                onSubmit={handleLinkSubmit}
+                className="w-full max-w-xs flex items-center gap-1.5 rounded-xl p-2 bg-[#061a28]/95 border border-sky-300/35"
+              >
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={tgIdInput}
+                  onChange={(e) => setTgIdInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Telegram ID"
+                  maxLength={20}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/10 border border-sky-200/20 text-xs font-mono-num text-white placeholder-sky-200/45 focus:outline-none focus:border-sky-300"
+                />
+                <button
+                  type="submit"
+                  disabled={linking || tgIdInput.length < 4}
+                  className="px-3 py-1.5 rounded-lg bg-sky-400 text-[#041824] text-xs font-bold disabled:opacity-45 cursor-pointer shrink-0"
+                >
+                  {linking ? '...' : 'Bağla'}
+                </button>
+              </form>
             )}
           </div>
         )}

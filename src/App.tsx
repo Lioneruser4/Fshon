@@ -10,13 +10,16 @@ import {
   Clock,
   Eye,
   Gift,
+  Link2,
   RotateCcw,
   RotateCw,
+  Shield,
   UserPlus,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
+import { AdminPanelModal } from './components/AdminPanelModal';
 import { CaseOpeningModal } from './components/CaseOpeningModal';
 import { HudAndDock } from './components/HudAndDock';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -25,10 +28,15 @@ import { MarketplaceModal } from './components/MarketplaceModal';
 import { MoneyWheelModal, WheelSpinTicket } from './components/MoneyWheelModal';
 import { LocalTransferPatch, PlayersModal } from './components/PlayersModal';
 import { RewardsModal } from './components/RewardsModal';
+import { StarCatchModal } from './components/StarCatchModal';
 import { TitleScreen } from './components/TitleScreen';
 import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './game/aquarium3d';
 import { soundEngine } from './game/audio';
 import {
+  DECOR_CATALOG,
+  STORAGE_UPGRADES,
+  TANK_THEMES,
+  TANK_UPGRADES,
   formatCoins,
   getCaseById,
   getDecorById,
@@ -69,6 +77,7 @@ import {
   getTreasurePearlValue,
   getWheelSpinStatus,
   hatchEgg,
+  isAdminProfile,
   isMarketOnlyFish,
   moveFishFromStorageToTank,
   moveFishToStorage,
@@ -98,10 +107,12 @@ import {
   saveOnlinePlayerState,
   sendFriendRequest,
   subscribeInboxNotifications,
+  subscribeOnlinePlayer,
 } from './lib/onlineService';
 import { startSilentRenderBridge } from './lib/renderBridge';
 import {
   createLocalProfile,
+  createTelegramLinkProfile,
   flushSaveSync,
   loadBestStoredSave,
   loadGameSync,
@@ -146,7 +157,7 @@ function computeSyncFingerprint(s: GameSaveData): string {
     u: s.upgrades ?? {},
     ww: s.wheelWindowStartAt ?? 0,
     wu: s.wheelSpinsUsedInWindow ?? 0,
-    wf: s.wheelFreeSpins ?? 5,
+    wf: s.wheelFreeSpins ?? 10,
     fr: s.friendUids ?? [],
     fs: s.friendSlotUpgrades ?? 0,
     tc: s.totalCasesOpened,
@@ -225,6 +236,10 @@ export default function App() {
   const [activeCase, setActiveCase] = useState<CaseOpeningResult | null>(null);
   const [wheelOpen, setWheelOpen] = useState(false);
   const [rewardsOpen, setRewardsOpen] = useState(false);
+  const [miniGameOpen, setMiniGameOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [pauseTgInput, setPauseTgInput] = useState('');
+  const [pauseTgLinking, setPauseTgLinking] = useState(false);
   const [showLoading, setShowLoading] = useState(true);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
@@ -247,6 +262,8 @@ export default function App() {
   const [unreadInboxCount, setUnreadInboxCount] = useState(0);
   const [liveNotification, setLiveNotification] = useState<InboxEventDoc | null>(null);
   const [sentPopup, setSentPopup] = useState<{ id: number; title: string; detail: string } | null>(null);
+
+  const isAdmin = useMemo(() => isAdminProfile(save.profile), [save.profile]);
 
   const lang: LangCode = useMemo(
     () => save.language ?? detectLanguage(getTelegramLanguageCode()),
@@ -375,7 +392,7 @@ export default function App() {
     }
   }, [onlineUid]);
 
-  // Direct Firestore hydration on boot (zero popup, works inside iOS Telegram WebView)
+  // Direct Firestore hydration on boot (zero popup, single source of truth across PC & mobile!)
   useEffect(() => {
     void testFirestoreConnection();
     if (!onlineUid) {
@@ -385,17 +402,8 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        if (didFreshResetPendingRef.current) {
-          // One-time clean reset: overwrite this player's old test cloud doc with fresh starter state
-          didFreshResetPendingRef.current = false;
-          await saveOnlinePlayerState(onlineUid, saveRef.current);
-          if (cancelled) return;
-          lastSyncedFingerprintRef.current = computeSyncFingerprint(saveRef.current);
-          cloudReadyRef.current = true;
-          void refreshFriendRequestsMeta(onlineUid);
-          void loadOpenMarketListings().catch(() => {});
-          return;
-        }
+        // NEVER blindly overwrite an existing cloud Telegram account during fresh device reset!
+        didFreshResetPendingRef.current = false;
         const docData = await ensureAndSyncPlayer(onlineUid, saveRef.current);
         if (cancelled) return;
         if (docData) {
@@ -404,6 +412,8 @@ export default function App() {
             lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
             return merged;
           });
+        } else {
+          lastSyncedFingerprintRef.current = computeSyncFingerprint(saveRef.current);
         }
         cloudReadyRef.current = true;
         void refreshFriendRequestsMeta(onlineUid);
@@ -417,6 +427,22 @@ export default function App() {
       cancelled = true;
     };
   }, [onlineUid, refreshFriendRequestsMeta]);
+
+  // Real-time cross-device player document sync (mobile & PC share the exact same Telegram doc!)
+  useEffect(() => {
+    if (!onlineUid) return;
+    const unsub = subscribeOnlinePlayer(onlineUid, (docData, hasPendingWrites) => {
+      if (hasPendingWrites || visitingRef.current || !cloudReadyRef.current) return;
+      setSave((prev) => {
+        const merged = mergeOnlineDocIntoSave(prev, docData);
+        const fp = computeSyncFingerprint(merged);
+        if (fp === lastSyncedFingerprintRef.current) return prev;
+        lastSyncedFingerprintRef.current = fp;
+        return merged;
+      });
+    });
+    return () => unsub();
+  }, [onlineUid]);
 
   // Real-time recipient notifications (money, gifts, friend requests, accepted requests, market sales)
   useEffect(() => {
@@ -1013,9 +1039,11 @@ export default function App() {
   // Pause 3D WebGL loop while fullscreen modals are open so phones stay silky smooth!
   useEffect(() => {
     sceneRef.current?.setSuspended(
-      Boolean(activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen)
+      Boolean(
+        activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || miniGameOpen || adminOpen
+      )
     );
-  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen]);
+  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, miniGameOpen, adminOpen]);
 
   useEffect(() => {
     sceneRef.current?.setQualityMode(save.qualityMode ?? 'auto');
@@ -1140,6 +1168,168 @@ export default function App() {
       showToast(`Hoş geldin, ${prof.name}! Akvaryumun kalıcı kaydedildi.`);
     },
     [showToast]
+  );
+
+  const handleLinkTelegramAccount = useCallback(
+    async (telegramIdRaw: string): Promise<boolean> => {
+      const cleanId = telegramIdRaw.replace(/^tg_/i, '').replace(/[^\d]/g, '').slice(0, 24);
+      if (!cleanId || cleanId.length < 4) {
+        showToast('Geçerli bir Telegram ID gir (en az 4 rakam).');
+        return false;
+      }
+      const targetUid = `tg_${cleanId}`;
+      try {
+        const cloudDoc = await loadOnlinePlayer(targetUid);
+        const prof = createTelegramLinkProfile(
+          cleanId,
+          cloudDoc ? String(cloudDoc.displayName || '') : undefined,
+          cloudDoc ? String(cloudDoc.telegramUsername || '') : undefined
+        );
+        if (!prof) {
+          showToast('Geçersiz Telegram ID.');
+          return false;
+        }
+        saveProfilePermanent(prof);
+        setOnlineUid(targetUid);
+        if (cloudDoc) {
+          const merged = mergeOnlineDocIntoSave(createInitialSaveState(prof), cloudDoc);
+          merged.profile = prof;
+          lastSyncedFingerprintRef.current = computeSyncFingerprint(merged);
+          setSave(merged);
+          showToast(`Telegram hesabına bağlanıldı! (${prof.name})`);
+        } else {
+          const next = { ...createInitialSaveState(prof), profile: prof, lastTickAt: Date.now() };
+          lastSyncedFingerprintRef.current = '';
+          setSave(next);
+          await saveOnlinePlayerState(targetUid, next);
+          lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+          showToast('Telegram ID kaydedildi ve yeni bulut hesabı oluşturuldu!');
+        }
+        cloudReadyRef.current = true;
+        setScreenState('playing');
+        soundEngine.playCoin();
+        return true;
+      } catch (err) {
+        showToast(getFriendlyErrorMessage(err, 'Telegram hesabına bağlanılamadı.'));
+        return false;
+      }
+    },
+    [showToast]
+  );
+
+  const handleStarCatchComplete = useCallback(
+    (rewardCash: number, bonusFoodQty: number, score: number) => {
+      setSave((prev) => ({
+        ...prev,
+        balance: prev.balance + Math.max(0, Math.round(rewardCash)),
+        foodInventory: {
+          ...prev.foodInventory,
+          ...(bonusFoodQty > 0
+            ? { food_krill: (prev.foodInventory.food_krill ?? 0) + bonusFoodQty }
+            : {}),
+        },
+      }));
+      soundEngine.playCoin();
+      showToast(
+        `Mini Oyun (${score} puan): +${formatCoins(rewardCash)}${bonusFoodQty > 0 ? ` · Krill x${bonusFoodQty}` : ''}`
+      );
+    },
+    [showToast]
+  );
+
+  // Admin God Mode Handlers (strictly gated behind isAdmin!)
+  const handleAdminAddSelfMoney = useCallback(
+    (amount: number) => {
+      if (!isAdmin) return;
+      const safe = Math.max(0, Math.round(amount));
+      setSave((prev) => ({ ...prev, balance: Math.max(0, prev.balance + safe) }));
+      soundEngine.playCoin();
+      showToast(`God Mode: +${formatCoins(safe)} eklendi.`);
+    },
+    [isAdmin, showToast]
+  );
+
+  const handleAdminSetSelfMoney = useCallback(
+    (amount: number) => {
+      if (!isAdmin) return;
+      const safe = Math.max(0, Math.round(amount));
+      setSave((prev) => ({ ...prev, balance: safe }));
+      soundEngine.playCoin();
+      showToast(`God Mode: Bakiye ${formatCoins(safe)} yapıldı.`);
+    },
+    [isAdmin, showToast]
+  );
+
+  const handleAdminAddSelfFish = useCallback(
+    (speciesId: string) => {
+      if (!isAdmin) return;
+      const res = addCaseFishWithAutoStorage(saveRef.current, speciesId);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+      soundEngine.playHatch();
+      showToast(`God Mode: ${getSpeciesById(speciesId).name} eklendi!`);
+    },
+    [isAdmin, showToast]
+  );
+
+  const handleAdminRefillFreeSpins = useCallback(() => {
+    if (!isAdmin) return;
+    setSave((prev) => ({
+      ...prev,
+      wheelFreeSpins: 10,
+      wheelSpinsUsedInWindow: 0,
+      wheelWindowStartAt: Date.now(),
+    }));
+    soundEngine.playCoin();
+    showToast('God Mode: 10 bedava çark hakkı dolduruldu!');
+  }, [isAdmin, showToast]);
+
+  const handleAdminHealAndFeedAll = useCallback(() => {
+    if (!isAdmin) return;
+    setSave((prev) => ({
+      ...prev,
+      carcasses: [],
+      fish: prev.fish.map((f) => ({
+        ...f,
+        hunger: 100,
+        hp: getSpeciesById(f.speciesId).maxHp,
+      })),
+    }));
+    soundEngine.playBubble(1.3);
+    showToast('God Mode: Tüm balıklar iyileştirildi ve doyuruldu!');
+  }, [isAdmin, showToast]);
+
+  const handleAdminUnlockAllMax = useCallback(() => {
+    if (!isAdmin) return;
+    const maxTank = TANK_UPGRADES[TANK_UPGRADES.length - 1]?.level ?? 5;
+    const maxStorage = STORAGE_UPGRADES[STORAGE_UPGRADES.length - 1]?.level ?? 5;
+    const allThemes = TANK_THEMES.map((th) => th.id);
+    const allDecorIds = DECOR_CATALOG.map((d) => d.id);
+    setSave((prev) => ({
+      ...prev,
+      tankLevel: maxTank,
+      storageLevel: maxStorage,
+      ownedThemeIds: Array.from(new Set([...(prev.ownedThemeIds ?? []), ...allThemes])),
+      ownedDecorIds: Array.from(new Set([...prev.ownedDecorIds, ...allDecorIds])),
+    }));
+    soundEngine.playCaseReveal('gold');
+    showToast('God Mode: Maks tank, depo, tema ve dekorlar açıldı!');
+  }, [isAdmin, showToast]);
+
+  const handleAdminTestFreeCase = useCallback(
+    (caseId: string) => {
+      if (!isAdmin) return;
+      const result = createCaseOpening(caseId);
+      lastCaseFishUidRef.current = null;
+      setAdminOpen(false);
+      setActiveCase(result);
+      soundEngine.playClick();
+      showToast(`God Mode: ${getCaseById(caseId).name} ücretsiz açılıyor!`);
+    },
+    [isAdmin, showToast]
   );
 
   const startGame = useCallback(() => {
@@ -1573,7 +1763,7 @@ export default function App() {
         <div
           className="fixed left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full text-[11px] font-bold text-[#fde047] border border-[#f5b727]/50 flex items-center gap-1.5 pointer-events-none whitespace-nowrap"
           style={{
-            top: 'max(10px, calc(env(safe-area-inset-top) + 4px))',
+            top: 'max(10px, calc(env(safe-area-inset-top) + 4px), calc(var(--tg-top-inset, 0px) + 6px))',
             backgroundColor: 'rgba(6, 26, 40, 0.94)',
             boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
           }}
@@ -1590,6 +1780,7 @@ export default function App() {
           lang={lang}
           onSetLang={handleSetLang}
           onLogin={handleLogin}
+          onLinkTelegram={handleLinkTelegramAccount}
           onStart={startGame}
         />
       )}
@@ -1598,7 +1789,7 @@ export default function App() {
         <div
           className="fixed left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-4 py-2.5 rounded-2xl border border-sky-300/45 max-w-[96vw]"
           style={{
-            top: 'max(12px, calc(env(safe-area-inset-top) + 8px))',
+            top: 'max(12px, calc(env(safe-area-inset-top) + 8px), calc(var(--tg-top-inset, 0px) + 8px))',
             backgroundColor: 'rgba(5, 22, 36, 0.96)',
             boxShadow: '0 14px 32px rgba(0,0,0,0.55)',
           }}
@@ -1751,6 +1942,9 @@ export default function App() {
             setPlayersModalTab('friends');
             setPlayersOpen(true);
           }}
+          onOpenMiniGame={() => setMiniGameOpen(true)}
+          isAdmin={isAdmin}
+          onOpenAdmin={() => setAdminOpen(true)}
         />
       )}
 
@@ -1921,13 +2115,34 @@ export default function App() {
         />
       )}
 
+      {miniGameOpen && (
+        <StarCatchModal
+          onComplete={handleStarCatchComplete}
+          onClose={() => setMiniGameOpen(false)}
+        />
+      )}
+
+      {isAdmin && adminOpen && onlineUid && (
+        <AdminPanelModal
+          adminUid={onlineUid}
+          save={save}
+          onAddSelfMoney={handleAdminAddSelfMoney}
+          onSetSelfMoney={handleAdminSetSelfMoney}
+          onAddSelfFish={handleAdminAddSelfFish}
+          onRefillFreeSpins={handleAdminRefillFreeSpins}
+          onHealAndFeedAll={handleAdminHealAndFeedAll}
+          onUnlockAllMax={handleAdminUnlockAllMax}
+          onTestFreeCase={handleAdminTestFreeCase}
+          onToast={showToast}
+          onClose={() => setAdminOpen(false)}
+        />
+      )}
+
       {screenState === 'paused' && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center px-4 overflow-y-auto"
+          className="fixed inset-0 z-40 flex items-center justify-center px-4 overflow-y-auto tg-modal-safe"
           style={{
             backgroundColor: 'rgba(2, 12, 22, 0.84)',
-            paddingTop: 'max(20px, calc(env(safe-area-inset-top) + 12px))',
-            paddingBottom: 'max(28px, calc(env(safe-area-inset-bottom) + 18px))',
           }}
           role="dialog"
           aria-modal="true"
@@ -2030,7 +2245,67 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Cross-device Telegram ID link (PC / secondary browsers) */}
+              <div className="rounded-2xl p-2.5 bg-sky-500/10 border border-sky-300/25 text-left space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-sky-200 inline-flex items-center gap-1">
+                    <Link2 className="w-3.5 h-3.5 text-sky-300" />
+                    Telegram Hesabı
+                  </span>
+                  {save.profile?.id.startsWith('tg_') && (
+                    <span className="text-[10px] font-mono-num font-bold text-emerald-300">
+                      Bağlı: {save.profile.telegramId || save.profile.id.replace('tg_', '')}
+                    </span>
+                  )}
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!pauseTgInput.trim() || pauseTgLinking) return;
+                    setPauseTgLinking(true);
+                    try {
+                      const ok = await handleLinkTelegramAccount(pauseTgInput);
+                      if (ok) setPauseTgInput('');
+                    } finally {
+                      setPauseTgLinking(false);
+                    }
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={pauseTgInput}
+                    onChange={(e) => setPauseTgInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Telegram ID (ör: 976640409)"
+                    maxLength={20}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#051828] border border-sky-200/20 text-xs font-mono-num text-white placeholder-sky-200/40 focus:outline-none focus:border-sky-300"
+                  />
+                  <button
+                    type="submit"
+                    disabled={pauseTgLinking || pauseTgInput.length < 4}
+                    className="px-3 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-[#041824] text-xs font-extrabold disabled:opacity-45 cursor-pointer shrink-0"
+                  >
+                    {pauseTgLinking ? '...' : 'Bağla'}
+                  </button>
+                </form>
+              </div>
+
               <div className="flex flex-col gap-2 pt-1">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTap();
+                      setScreenState('playing');
+                      setAdminOpen(true);
+                    }}
+                    className="w-full min-h-[42px] py-2 rounded-2xl font-display font-extrabold text-sm text-amber-100 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Shield className="w-4 h-4 text-amber-300" />
+                    Admin Paneli (God Mode)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -2066,7 +2341,7 @@ export default function App() {
           key={toast.id}
           className="toast-anim fixed left-1/2 z-50 pointer-events-none px-4 py-2 rounded-2xl text-xs sm:text-sm font-bold text-white border border-sky-200/32 whitespace-nowrap"
           style={{
-            top: 'max(78px, calc(env(safe-area-inset-top) + 68px))',
+            top: 'max(78px, calc(env(safe-area-inset-top) + 68px), calc(var(--tg-top-inset, 0px) + 56px))',
             backgroundColor: 'rgba(6, 26, 40, 0.96)',
             boxShadow: '0 10px 26px rgba(0,0,0,0.5)',
           }}
@@ -2081,7 +2356,7 @@ export default function App() {
           key={liveNotification.id}
           className="fixed left-1/2 -translate-x-1/2 z-[65] w-[92vw] max-w-md rounded-2xl border border-amber-300/60 bg-[#072236] px-4 py-3 flex items-center gap-3"
           style={{
-            top: 'max(14px, calc(env(safe-area-inset-top) + 10px))',
+            top: 'max(14px, calc(env(safe-area-inset-top) + 10px), calc(var(--tg-top-inset, 0px) + 10px))',
             boxShadow: '0 16px 38px rgba(0,0,0,0.65)',
           }}
           role="status"

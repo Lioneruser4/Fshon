@@ -67,7 +67,7 @@ export function LeaderboardModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center px-2.5 sm:px-4 tg-modal-safe"
       style={{ backgroundColor: 'rgba(2, 12, 22, 0.9)' }}
       role="dialog"
       aria-modal="true"

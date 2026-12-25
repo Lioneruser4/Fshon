@@ -73,8 +73,8 @@ function applyTelegramInsets(wa: TelegramWebApp): void {
     const contentBottom = Math.max(0, wa.contentSafeAreaInset?.bottom ?? 0);
     const isLandscape = window.innerWidth > window.innerHeight;
     const inTg = isRunningInTelegram();
-    const minTgTop = inTg ? (isLandscape ? 46 : 62) : 0;
-    const minTgBottom = inTg ? (isLandscape ? 8 : 12) : 0;
+    const minTgTop = inTg ? (isLandscape ? 58 : 96) : 0;
+    const minTgBottom = inTg ? (isLandscape ? 10 : 14) : 0;
     const totalTop = Math.max(minTgTop, safeTop + contentTop);
     const totalBottom = Math.max(minTgBottom, safeBottom + contentBottom);
     root.style.setProperty('--tg-top-inset', `${Math.round(totalTop)}px`);

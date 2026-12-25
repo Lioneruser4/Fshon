@@ -225,7 +225,7 @@ export function CaseOpeningModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain touch-pan-y"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center px-3 sm:px-4 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
       style={{ backgroundColor: 'rgba(3, 14, 24, 0.9)' }}
       role="dialog"
       aria-modal="true"

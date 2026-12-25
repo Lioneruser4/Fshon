@@ -117,12 +117,16 @@ function commitSaveNow(state: GameSaveData): void {
   const json = JSON.stringify(state);
   try {
     window.localStorage.setItem(key, json);
-    window.localStorage.setItem(SAVE_STORAGE_KEY, json);
+    if (!state.profile?.id) {
+      window.localStorage.setItem(SAVE_STORAGE_KEY, json);
+    }
   } catch {
     // ignore quota errors
   }
   void idbSet(key, json);
-  void idbSet(SAVE_STORAGE_KEY, json);
+  if (!state.profile?.id) {
+    void idbSet(SAVE_STORAGE_KEY, json);
+  }
 }
 
 export function flushSaveSync(): void {
@@ -172,12 +176,10 @@ export function saveGameSync(state: GameSaveData): void {
 
 export function loadGameSync(profileId?: string): string | null {
   try {
-    const key = getProfileKey(profileId);
-    return (
-      window.localStorage.getItem(key) ||
-      window.localStorage.getItem(SAVE_STORAGE_KEY) ||
-      null
-    );
+    if (profileId) {
+      return window.localStorage.getItem(getProfileKey(profileId)) || null;
+    }
+    return window.localStorage.getItem(SAVE_STORAGE_KEY) || null;
   } catch {
     return null;
   }
@@ -186,7 +188,7 @@ export function loadGameSync(profileId?: string): string | null {
 export async function loadBestStoredSave(profileId?: string): Promise<string | null> {
   const key = getProfileKey(profileId);
   const fromLocal = loadGameSync(profileId);
-  const fromIdb = (await idbGet(key)) || (await idbGet(SAVE_STORAGE_KEY));
+  const fromIdb = profileId ? await idbGet(key) : await idbGet(SAVE_STORAGE_KEY);
 
   // Prefer whichever save has the latest lastTickAt timestamp
   const pickNewest = (a: string | null, b: string | null): string | null => {
@@ -224,6 +226,25 @@ export function createLocalProfile(name: string): PlayerProfile {
     id,
     name: clean,
     source: 'local',
+    createdAt: Date.now(),
+  };
+}
+
+export function createTelegramLinkProfile(
+  telegramIdRaw: string,
+  displayName?: string,
+  telegramUsername?: string
+): PlayerProfile | null {
+  const cleanId = telegramIdRaw.replace(/^tg_/i, '').replace(/[^\d]/g, '').slice(0, 24);
+  if (!cleanId || cleanId.length < 4) return null;
+  const cleanUser = (telegramUsername ?? '').replace(/^@+/, '').trim().slice(0, 32);
+  return {
+    id: `tg_${cleanId}`,
+    name: (displayName?.trim() || cleanUser || `Oyuncu ${cleanId}`).slice(0, 40),
+    username: cleanUser || undefined,
+    telegramId: cleanId,
+    telegramUsername: cleanUser || undefined,
+    source: 'telegram',
     createdAt: Date.now(),
   };
 }

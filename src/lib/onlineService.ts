@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getCountFromServer,
   getDoc,
@@ -171,8 +172,8 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     storedFish,
     upgrades: state.upgrades ?? {},
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
-    wheelSpinsUsedInWindow: Math.max(0, Math.min(10, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
-    wheelFreeSpins: Math.max(0, Math.min(5, Math.floor(state.wheelFreeSpins ?? 5))),
+    wheelSpinsUsedInWindow: Math.max(0, Math.min(1_000_000, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
+    wheelFreeSpins: Math.max(0, Math.min(10, Math.floor(state.wheelFreeSpins ?? 10))),
     friendUids,
     friendSlotUpgrades,
     lastStarterPackAt: Math.max(0, Math.round(state.lastStarterPackAt ?? 0)),
@@ -353,7 +354,7 @@ export function mergeOnlineDocIntoSave(
         : base.wheelSpinsUsedInWindow,
     wheelFreeSpins:
       typeof onlineData.wheelFreeSpins === 'number'
-        ? Math.max(0, Math.min(5, Math.floor(onlineData.wheelFreeSpins)))
+        ? Math.max(0, Math.min(10, Math.floor(onlineData.wheelFreeSpins)))
         : base.wheelFreeSpins,
     friendUids: Array.isArray(onlineData.friendUids)
       ? Array.from(
@@ -1747,3 +1748,189 @@ export async function rejectOrCancelMarketOffer(
 export function getDisplayNetWorth(state: GameSaveData): number {
   return calculateNetWorth(state);
 }
+
+// ============================================================================
+// REAL-TIME CROSS-DEVICE PLAYER SYNC (Single Telegram Account!)
+// ============================================================================
+
+export function subscribeOnlinePlayer(
+  uid: string,
+  onUpdate: (data: Record<string, unknown>, hasPendingWrites: boolean) => void
+): () => void {
+  const ref = doc(db, 'players', uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() as Record<string, unknown>;
+      cacheOnlinePlayer(uid, data);
+      onUpdate(data, snap.metadata.hasPendingWrites);
+    },
+    (err) => {
+      console.error('Player live sync warning:', err);
+    }
+  );
+}
+
+// ============================================================================
+// ADMIN GOD MODE OPERATIONS (UI gated strictly to Telegram ID 976640409)
+// ============================================================================
+
+export async function adminLoadAllPlayers(maxCount = 50): Promise<LeaderboardEntry[]> {
+  const path = 'players';
+  try {
+    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(maxCount));
+    const snap = await getDocs(q);
+    return snap.docs.map((d, idx) => {
+      const data = d.data();
+      return {
+        uid: String(data.uid || d.id),
+        displayName: String(data.displayName || 'Kaptan'),
+        telegramId: String(data.telegramId || ''),
+        telegramUsername: String(data.telegramUsername || ''),
+        balance: Number(data.balance || 0),
+        netWorth: Number(data.netWorth || 0),
+        fishCount: Number(data.fishCount || 0),
+        tankLevel: Number(data.tankLevel || 1),
+        rank: idx + 1,
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function adminSendMoney(
+  targetUid: string,
+  amountRaw: number,
+  adminUid: string,
+  note = 'Yönetici hediyesi'
+): Promise<number> {
+  const amount = Math.round(amountRaw);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Geçerli bir tutar gir.');
+  const targetRef = doc(db, 'players', targetUid);
+  let nextBal = 0;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(targetRef);
+      if (!snap.exists()) throw new Error('Oyuncu bulunamadı.');
+      const data = snap.data();
+      const curBal = Number(data.balance || 0);
+      nextBal = Math.min(1_000_000_000, curBal + amount);
+      const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
+      const stored = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
+      const decors = Array.isArray(data.ownedDecorIds) ? (data.ownedDecorIds as string[]) : [];
+      tx.update(targetRef, {
+        balance: nextBal,
+        netWorth: computeDocNetWorth(nextBal, fish, stored, decors),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    void pushInboxEventSafe(targetUid, {
+      type: 'money_received',
+      fromUid: adminUid,
+      fromName: 'Yönetici',
+      fromUsername: 'xaliqmustafayev',
+      title: `+$${amount.toLocaleString('en-US')} gönderildi`,
+      detail: note.slice(0, 120),
+      amount,
+    });
+    return nextBal;
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `players/${targetUid}`);
+  }
+}
+
+export async function adminSetPlayerBalance(targetUid: string, balanceRaw: number): Promise<number> {
+  const nextBal = Math.max(0, Math.min(1_000_000_000, Math.round(balanceRaw)));
+  const targetRef = doc(db, 'players', targetUid);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(targetRef);
+      if (!snap.exists()) throw new Error('Oyuncu bulunamadı.');
+      const data = snap.data();
+      const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
+      const stored = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
+      const decors = Array.isArray(data.ownedDecorIds) ? (data.ownedDecorIds as string[]) : [];
+      tx.update(targetRef, {
+        balance: nextBal,
+        netWorth: computeDocNetWorth(nextBal, fish, stored, decors),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return nextBal;
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `players/${targetUid}`);
+  }
+}
+
+export async function adminSendFish(
+  targetUid: string,
+  speciesId: string,
+  adminUid: string
+): Promise<{ speciesName: string }> {
+  const sp = getSpeciesById(speciesId);
+  const targetRef = doc(db, 'players', targetUid);
+  const newFish: OwnedFish = {
+    uid: makeUid('admfish'),
+    speciesId: sp.id,
+    nickname: sp.name,
+    acquiredAt: Date.now(),
+    source: 'case',
+    growth: 1.05,
+    hueShift: 0,
+    hunger: 100,
+    hp: sp.maxHp,
+    lastEggAt: Date.now(),
+  };
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(targetRef);
+      if (!snap.exists()) throw new Error('Oyuncu bulunamadı.');
+      const data = snap.data();
+      const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
+      const stored = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
+      const tankLevel = Number(data.tankLevel || 1);
+      const bal = Number(data.balance || 0);
+      const decors = Array.isArray(data.ownedDecorIds) ? (data.ownedDecorIds as string[]) : [];
+      const placed = placeFishIntoPlayerArrays(fish, stored, tankLevel, newFish);
+      tx.update(targetRef, {
+        fish: placed.fish,
+        storedFish: placed.storedFish,
+        fishCount: placed.fish.length + placed.storedFish.length,
+        netWorth: computeDocNetWorth(bal, placed.fish, placed.storedFish, decors),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    void pushInboxEventSafe(targetUid, {
+      type: 'fish_gift',
+      fromUid: adminUid,
+      fromName: 'Yönetici',
+      fromUsername: 'xaliqmustafayev',
+      title: `Hediye balık: ${sp.name}`,
+      detail: `Yönetici sana ${sp.name} gönderdi!`,
+      amount: 0,
+    });
+    return { speciesName: sp.name };
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('permission') && err.message.length < 90) throw err;
+    handleFirestoreError(err, OperationType.WRITE, `players/${targetUid}`);
+  }
+}
+
+export async function adminDeletePlayer(targetUid: string): Promise<void> {
+  const path = `players/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'players', targetUid));
+    playerDocCache.delete(targetUid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+

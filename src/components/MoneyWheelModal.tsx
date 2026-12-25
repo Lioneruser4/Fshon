@@ -93,10 +93,10 @@ export function MoneyWheelModal({
   }, [spinStatus.freeRemaining, useFreeMode]);
 
   useEffect(() => {
-    if (spinStatus.remaining > 0 || spinStatus.freeRemaining > 0) return;
+    if (spinStatus.freeRemaining >= spinStatus.freeMax) return;
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [spinStatus.remaining, spinStatus.freeRemaining]);
+  }, [spinStatus.freeRemaining, spinStatus.freeMax]);
 
   const flushActiveTicket = (ticket: WheelSpinTicket | null) => {
     if (!ticket) return;
@@ -134,8 +134,8 @@ export function MoneyWheelModal({
   const safeBet = Math.max(0, Math.min(Math.round(bet), maxAllowedBet));
   const activeFree = useFreeMode && spinStatus.freeRemaining > 0;
   const displayStake = activeFree ? spinStatus.freeSpinBet : safeBet;
-  const canSpin = !spinning && (activeFree ? spinStatus.freeRemaining > 0 : spinStatus.remaining > 0 && safeBet > 0);
-  const allSpinsSpent = spinStatus.remaining <= 0 && spinStatus.freeRemaining <= 0;
+  const canSpin = !spinning && (activeFree ? spinStatus.freeRemaining > 0 : safeBet > 0);
+  const allSpinsSpent = false;
 
   const slices = useMemo(() => {
     const cx = 160;
@@ -242,11 +242,9 @@ export function MoneyWheelModal({
     <div
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center px-2.5 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center px-2.5 sm:px-5 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
       style={{
         backgroundColor: 'rgba(2, 12, 22, 0.9)',
-        paddingTop: 'max(14px, calc(env(safe-area-inset-top) + 10px))',
-        paddingBottom: 'max(24px, calc(env(safe-area-inset-bottom) + 14px))',
       }}
       role="dialog"
       aria-modal="true"
@@ -273,7 +271,7 @@ export function MoneyWheelModal({
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/80 font-mono-num">
                 Bedava: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · Bahisli:{' '}
-                <strong className="text-amber-300">{spinStatus.remaining}/{spinStatus.max}</strong> · 12 saatte yenilenir
+                <strong className="text-amber-300">Sınırsız</strong> · Bedava 12 saatte yenilenir
               </p>
             </div>
           </div>
@@ -357,7 +355,7 @@ export function MoneyWheelModal({
               </button>
               <button
                 type="button"
-                disabled={spinning || spinStatus.remaining <= 0}
+                disabled={spinning}
                 onClick={() => {
                   soundEngine.playTap();
                   setUseFreeMode(false);
@@ -369,7 +367,7 @@ export function MoneyWheelModal({
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                Bahisli ({spinStatus.remaining}/{spinStatus.max})
+                Bahisli (Sınırsız)
               </button>
             </div>
 
@@ -391,7 +389,7 @@ export function MoneyWheelModal({
                       <button
                         key={amt}
                         type="button"
-                        disabled={spinning || spinStatus.remaining <= 0 || !affordable}
+                        disabled={spinning || !affordable}
                         onClick={() => {
                           soundEngine.playTap();
                           setBet(amt);
@@ -412,7 +410,7 @@ export function MoneyWheelModal({
                 </div>
                 <button
                   type="button"
-                  disabled={spinning || spinStatus.remaining <= 0 || maxAllowedBet <= 0}
+                  disabled={spinning || maxAllowedBet <= 0}
                   onClick={() => {
                     soundEngine.playTap();
                     setBet(maxAllowedBet);
@@ -443,10 +441,10 @@ export function MoneyWheelModal({
               <span className="text-[#fde047] font-extrabold">50x★ = {formatCoins(displayStake * 50)}</span>
             </div>
 
-            {allSpinsSpent && (
-              <div className="rounded-xl px-3.5 py-2.5 border border-amber-400/45 bg-amber-950/60 text-amber-200 text-xs flex items-center justify-center gap-2 font-mono-num">
-                <Clock className="w-4 h-4 shrink-0" />
-                <span>Hakların doldu · Yenilenme: {formatCountdown(liveResetMs)}</span>
+            {spinStatus.freeRemaining < spinStatus.freeMax && (
+              <div className="rounded-xl px-3.5 py-2 border border-emerald-400/35 bg-emerald-950/45 text-emerald-200 text-xs flex items-center justify-center gap-2 font-mono-num">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>Bedava dönüş yenilenme: {formatCountdown(liveResetMs)}</span>
               </div>
             )}
 
@@ -502,7 +500,7 @@ export function MoneyWheelModal({
             )}
 
             <p className="text-[11px] text-sky-200/70 text-center leading-snug">
-              12 saatte 5 bedava + 10 bahisli dönüş. Çarpanlar: 0x (%34), 0.5x (%21.8), 1x (%22), 1.5x (%15), 2x (%4.2), 3x (%2.3), 10x (%0.6), 50x★ (%0.1).
+              12 saatte 10 bedava · Bahisli sınırsız. Çarpanlar: 0x (%30), 0.5x (%22), 1x (%24), 1.5x (%16), 2x (%4.8), 3x (%2.5), 10x (%0.6), 50x★ (%0.1).
             </p>
           </div>
         </div>

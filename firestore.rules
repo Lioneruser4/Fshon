@@ -58,8 +58,8 @@ service cloud.firestore {
         && (!('productionLevels' in data) || data.productionLevels is map)
         && (!('discoveredSpeciesIds' in data) || (data.discoveredSpeciesIds is list && data.discoveredSpeciesIds.size() <= 300))
         && (!('claimedCollectionIds' in data) || (data.claimedCollectionIds is list && data.claimedCollectionIds.size() <= 60))
-        && (!('wheelSpinsUsedInWindow' in data) || (data.wheelSpinsUsedInWindow is number && data.wheelSpinsUsedInWindow >= 0 && data.wheelSpinsUsedInWindow <= 10))
-        && (!('wheelFreeSpins' in data) || (data.wheelFreeSpins is number && data.wheelFreeSpins >= 0 && data.wheelFreeSpins <= 5));
+        && (!('wheelSpinsUsedInWindow' in data) || (data.wheelSpinsUsedInWindow is number && data.wheelSpinsUsedInWindow >= 0 && data.wheelSpinsUsedInWindow <= 1000000))
+        && (!('wheelFreeSpins' in data) || (data.wheelFreeSpins is number && data.wheelFreeSpins >= 0 && data.wheelFreeSpins <= 10));
     }
 
     function isValidListing(data) {
@@ -174,7 +174,7 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isValidId(uid);
     }
 
     // /marketListings/{listingId}
