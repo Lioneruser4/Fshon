@@ -429,9 +429,7 @@ export function CaseOpeningModal({
                       >
                         <div className="text-[11px] font-semibold text-white truncate">{sp.name}</div>
                         <div className="text-[10px] font-mono-num" style={{ color: r.color }}>
-                          {isMarketOnlySpecies(sp.id, 'case')
-                            ? `Çıkma: ${formatDropChance(getSpeciesDropChanceInCase(caseDef, sp.id))}`
-                            : hasVariableCasePrice(sp)
+                          {hasVariableCasePrice(sp)
                             ? formatSpeciesPriceRange(sp, lang)
                             : formatCoins(sp.sellPrice)}
                         </div>

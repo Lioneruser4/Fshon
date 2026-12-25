@@ -61,7 +61,6 @@ import { LangCode, formatHoursLoc, getText, rarityLabel, temperamentLabel } from
 import {
   formatDropChance,
   formatSpeciesPriceRange,
-  getCaseMinReturnValue,
   getEggIntervalMsForSpecies,
   getFishSellValue,
   getSpeciesDropChanceAnyCase,
@@ -1408,18 +1407,6 @@ export function HudAndDock({
                           </div>
                           <div className="font-display font-bold text-sm text-white">{caseDef.name}</div>
                           <div className="text-[11px] text-sky-200/70">{caseDef.subtitle}</div>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono-num text-sky-100/85">
-                            <span className="text-sky-300">{lang === 'en' ? 'Blue' : lang === 'az' ? 'Mavi' : 'Mavi'} %{caseDef.odds.common}</span>
-                            <span className="text-white/30">·</span>
-                            <span className="text-purple-300">{lang === 'en' ? 'Purple' : lang === 'az' ? 'Bənövşəyi' : 'Mor'} %{caseDef.odds.rare + caseDef.odds.epic}</span>
-                            <span className="text-white/30">·</span>
-                            <span className="text-rose-300">{lang === 'en' ? 'Red' : lang === 'az' ? 'Qırmızı' : 'Kırmızı'} %{caseDef.odds.legendary}</span>
-                            <span className="text-white/30">·</span>
-                            <span className="text-amber-300 font-bold">{lang === 'en' ? 'Yellow' : 'Sarı'} %{caseDef.odds.gold}</span>
-                          </div>
-                          <div className="mt-1.5 text-[10px] font-mono-num text-emerald-300">
-                            {lang === 'en' ? 'Min. value' : lang === 'az' ? 'Min. dəyər' : 'Min. değer'} {formatCoins(getCaseMinReturnValue(caseDef))}
-                          </div>
                         </div>
 
                         <button
