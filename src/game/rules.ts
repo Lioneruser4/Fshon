@@ -434,7 +434,7 @@ export function getSpeciesDropChanceInCase(caseDef: CaseDefinition, speciesId: s
 
 export function formatDropChance(percent: number): string {
   if (percent <= 0) return '0%';
-  if (percent < 0.1) return `${percent.toFixed(2)}%`;
+  if (percent < 0.01) return `${percent.toFixed(3)}%`;
   if (percent < 1) return `${percent.toFixed(2)}%`;
   const rounded = Number(percent.toFixed(2));
   return `${rounded}%`;

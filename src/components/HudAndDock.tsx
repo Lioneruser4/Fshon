@@ -59,13 +59,10 @@ import {
 } from '../game/catalog';
 import { LangCode, formatHoursLoc, getText, rarityLabel, temperamentLabel } from '../game/i18n';
 import {
-  formatDropChance,
   formatSpeciesPriceRange,
-  getCaseGoldBreakdown,
   getCaseMinReturnValue,
   getEggIntervalMsForSpecies,
   getFishSellValue,
-  getSpeciesDropChanceInCase,
   getUpgradeLevel,
   getUpgradeNextPrice,
   hasVariableCasePrice,
@@ -970,21 +967,9 @@ export function HudAndDock({
 
                             <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-sky-100/80 font-mono-num">
                               {isMarketOnlySpecies(species.id, 'case') ? (
-                                (() => {
-                                  const srcCase = exCase ?? CASE_CATALOG.find((c) => c.kind === 'fish' && c.dropPool.includes(species.id));
-                                  const pct = srcCase ? getSpeciesDropChanceInCase(srcCase, species.id) : 0;
-                                  return (
-                                    <>
-                                      <span className="text-amber-300 font-bold">
-                                        {lang === 'en' ? 'Odds' : lang === 'az' ? 'Çıxma' : 'Çıkma'}: {pct > 0 ? formatDropChance(pct) : '—'}
-                                      </span>
-                                      <span className="text-white/30">·</span>
-                                      <span className="text-sky-200/80">
-                                        {lang === 'en' ? 'Seller sets price' : lang === 'az' ? 'Qiyməti satıcı təyin edir' : 'Fiyatı satıcı belirler'}
-                                      </span>
-                                    </>
-                                  );
-                                })()
+                                <span className="text-sky-200/80">
+                                  {lang === 'en' ? 'Seller sets price' : lang === 'az' ? 'Qiyməti satıcı təyin edir' : 'Fiyatı satıcı belirler'}
+                                </span>
                               ) : (
                                 <>
                                   {hasVariableCasePrice(species) ? (
@@ -1420,16 +1405,6 @@ export function HudAndDock({
                             <span className="text-white/30">·</span>
                             <span className="text-amber-300 font-bold">{lang === 'en' ? 'Yellow' : 'Sarı'} %{caseDef.odds.gold}</span>
                           </div>
-                          {caseDef.kind === 'fish' && (
-                            <div className="mt-1 text-[10px] text-amber-200/80 font-mono-num truncate">
-                              {(() => {
-                                const top = getCaseGoldBreakdown(caseDef)[0];
-                                return top
-                                  ? `${lang === 'en' ? 'Rarest' : lang === 'az' ? 'Ən nadir' : 'En nadir'}: ${top.species.name} (${(top.chance * 100).toFixed(2)}%)`
-                                  : '';
-                              })()}
-                            </div>
-                          )}
                           <div className="mt-1.5 text-[10px] font-mono-num text-emerald-300">
                             {lang === 'en' ? 'Min. value' : lang === 'az' ? 'Min. dəyər' : 'Min. değer'} {formatCoins(getCaseMinReturnValue(caseDef))}
                           </div>
