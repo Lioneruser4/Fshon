@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Gamepad2, Heart, Play, RotateCcw, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { formatCoins } from '../game/catalog';
+import { LangCode } from '../game/i18n';
 
 interface StarCatchModalProps {
+  lang?: LangCode;
   onComplete: (rewardCash: number, bonusFoodQty: number, score: number) => void;
   onClose: () => void;
 }
@@ -44,13 +46,14 @@ interface FloatText {
 
 const GAME_DURATION_SEC = 35;
 
-export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
+export function StarCatchModal({ lang = 'tr', onComplete, onClose }: StarCatchModalProps) {
+  const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
   const [phase, setPhase] = useState<'ready' | 'playing' | 'done'>('ready');
   const [hudScore, setHudScore] = useState(0);
   const [hudTime, setHudTime] = useState(GAME_DURATION_SEC);
   const [hudLives, setHudLives] = useState(3);
   const [hudCombo, setHudCombo] = useState(1);
-  const [hudWaveLabel, setHudWaveLabel] = useState('Sakin Başlangıç');
+  const [hudWaveLabel, setHudWaveLabel] = useState(() => L('Sakin Başlangıç', 'Sakit Başlanğıc', 'Calm Start'));
   const [finalResult, setFinalResult] = useState<{ score: number; cash: number; food: number; caught: number } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -86,8 +89,8 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
 
   const endGame = () => {
     const s = stateRef.current;
-    const cash = Math.max(25, Math.min(2500, Math.round(s.score * 0.85)));
-    const food = s.score >= 350 ? 3 : s.score >= 180 ? 2 : s.score >= 80 ? 1 : 0;
+    const cash = Math.max(40, Math.min(3200, Math.round(s.score * 1.1)));
+    const food = s.score >= 300 ? 4 : s.score >= 160 ? 2 : s.score >= 70 ? 1 : 0;
     setFinalResult({ score: s.score, cash, food, caught: s.caught });
     setPhase('done');
     if (s.score >= 120) soundEngine.playWheelWin('epic');
@@ -119,7 +122,7 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
     setHudTime(GAME_DURATION_SEC);
     setHudLives(3);
     setHudCombo(1);
-    setHudWaveLabel('Sakin Başlangıç');
+    setHudWaveLabel(L('Sakin Başlangıç', 'Sakit Başlanğıc', 'Calm Start'));
     setFinalResult(null);
     setPhase('playing');
   };
@@ -281,27 +284,27 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
         let speedMul = 1.0;
         let spawnInterval = 0.72;
         let mineChance = 0.14;
-        let waveLabel = 'Sakin Başlangıç';
+        let waveLabel = L('Sakin Başlangıç', 'Sakit Başlanğıc', 'Calm Start');
         if (sec >= 7 && sec < 15) {
           speedMul = 1.48;
           spawnInterval = 0.48;
           mineChance = 0.24;
-          waveLabel = 'Hızlı Dalga!';
+          waveLabel = L('Hızlı Dalga!', 'Sürətli Dalğa!', 'Fast Wave!');
         } else if (sec >= 15 && sec < 22) {
           speedMul = 0.95;
           spawnInterval = 0.42;
           mineChance = 0.08;
-          waveLabel = 'Bonus Yağmuru ★';
+          waveLabel = L('Bonus Yağmuru ★', 'Bonus Yağışı ★', 'Bonus Rain ★');
         } else if (sec >= 22 && sec < 30) {
           speedMul = 1.72;
           spawnInterval = 0.39;
           mineChance = 0.27;
-          waveLabel = 'Usta Modu!';
+          waveLabel = L('Usta Modu!', 'Usta Rejimi!', 'Pro Mode!');
         } else if (sec >= 30) {
           speedMul = 1.92;
           spawnInterval = 0.34;
           mineChance = 0.22;
-          waveLabel = 'Altın Final!';
+          waveLabel = L('Altın Final!', 'Qızıl Final!', 'Gold Finale!');
         }
 
         // Player movement (keyboard + smooth pointer follow)
@@ -592,7 +595,7 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
             </div>
             <div className="min-w-0">
               <h2 className="font-display font-extrabold text-base text-white leading-tight truncate">
-                Yem & Yıldız Yağmuru
+                {L('Yem & Yıldız Yağmuru', 'Yem & Ulduz Yağışı', 'Feed & Star Rain')}
               </h2>
               <p className="text-[11px] text-sky-200/80 truncate">{hudWaveLabel}</p>
             </div>
@@ -600,7 +603,7 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Kapat"
+            aria-label={L('Kapat', 'Bağla', 'Close')}
             className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
@@ -609,8 +612,8 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
 
         {/* Live HUD strip */}
         <div className="shrink-0 px-4 py-2 bg-[#07263d] border-b border-white/10 flex items-center justify-between gap-2 text-xs font-mono-num">
-          <span className="font-extrabold text-[#fde047]">Skor: {hudScore}</span>
-          <span className="font-extrabold text-sky-200">Süre: {hudTime}s</span>
+          <span className="font-extrabold text-[#fde047]">{L('Skor', 'Xal', 'Score')}: {hudScore}</span>
+          <span className="font-extrabold text-sky-200">{L('Süre', 'Vaxt', 'Time')}: {hudTime}s</span>
           <span className="font-extrabold text-emerald-300">x{hudCombo}</span>
           <span className="inline-flex items-center gap-0.5">
             {[0, 1, 2].map((i) => (
@@ -639,11 +642,15 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
           {phase === 'ready' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center bg-[#041824]/70">
               <Sparkles className="w-10 h-10 text-amber-300 mb-2" />
-              <h3 className="font-display font-extrabold text-xl text-white">Yıldızları Yakala!</h3>
+              <h3 className="font-display font-extrabold text-xl text-white">
+                {L('Yıldızları Yakala!', 'Ulduzları Tut!', 'Catch the Stars!')}
+              </h3>
               <p className="text-xs text-sky-100/90 mt-1.5 max-w-xs leading-relaxed">
-                Parmağınla sepeti sağa-sola kaydır. <strong>Yıldız, İnci, Yem ve Elmasları</strong> topla; kırmızı dikenli <strong>mayından kaç!</strong>
-                <br />
-                Dalgalar bazen sakinleşir, bazen hızlanır!
+                {L(
+                  'Parmağınla sepeti sağa-sola kaydır. Yıldız, İnci, Yem ve Elmasları topla; kırmızı dikenli mayından kaç! Dalgalar bazen sakinleşir, bazen hızlanır!',
+                  'Barmağınla səbəti sağa-sola sürüşdür. Ulduz, Mirvari, Yem və Almazları topla; qırmızı tikanlı minadan qaç! Dalğalar bəzən sakitləşir, bəzən sürətlənir!',
+                  'Slide the basket left & right. Catch stars, pearls, food & gems; dodge red mines! Waves alternate calm and fast!'
+                )}
               </p>
               <button
                 type="button"
@@ -651,7 +658,7 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
                 className="mt-4 px-8 py-3 rounded-2xl bg-gradient-to-b from-[#fde047] to-[#f59e0b] text-[#041824] font-display font-extrabold text-base inline-flex items-center gap-2 cursor-pointer shadow-lg active:scale-[0.96]"
               >
                 <Play className="w-5 h-5 fill-current" />
-                Başla
+                {L('Başla', 'Başla', 'Start')}
               </button>
             </div>
           )}
@@ -662,11 +669,11 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
                 +{formatCoins(finalResult.cash)}
               </div>
               <div className="text-sm font-bold text-white mt-1">
-                Skor: {finalResult.score} · Yakalanan: {finalResult.caught}
+                {L('Skor', 'Xal', 'Score')}: {finalResult.score} · {L('Yakalanan', 'Tutulan', 'Caught')}: {finalResult.caught}
               </div>
               {finalResult.food > 0 && (
                 <div className="text-xs font-bold text-emerald-300 mt-1">
-                  Bonus: +{finalResult.food} Karides Yemi!
+                  Bonus: +{finalResult.food} {L('Karides Yemi!', 'Krevet Yemi!', 'Shrimp Feed!')}
                 </div>
               )}
               <div className="flex gap-2.5 mt-4">
@@ -676,14 +683,14 @@ export function StarCatchModal({ onComplete, onClose }: StarCatchModalProps) {
                   className="px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#fde047] to-[#f59e0b] text-[#041824] font-display font-extrabold text-sm inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  Tekrar Oyna
+                  {L('Tekrar Oyna', 'Yenidən Oyna', 'Play Again')}
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
                   className="px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-sm cursor-pointer"
                 >
-                  Çık
+                  {L('Çık', 'Çıx', 'Exit')}
                 </button>
               </div>
             </div>

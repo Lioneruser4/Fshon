@@ -1592,8 +1592,8 @@ export function getAquariumIncomePerMinute(state: GameSaveData): number {
   if (state.fish.length === 0) return 0;
   const fishValue = state.fish.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const filterMult = 1 + getUpgradeLevel(state, 'filter') * 0.35;
-  // Sınırlı pasif gelir: filtre yükseltmesi yine kazancı artırır ancak eski düzeyin altında tutulur.
-  return Math.max(8, Math.round(fishValue * 0.006 * filterMult));
+  // Dengeli pasif gelir: oyunculara keyifli kazanç sağlar, filtre yükseltmesiyle büyür.
+  return Math.max(14, Math.round(fishValue * 0.011 * filterMult));
 }
 
 export function getPendingPassiveIncome(state: GameSaveData, nowMs = Date.now()): number {
@@ -1781,9 +1781,9 @@ export function claimDailyMission(
 export function getTreasurePearlValue(state: GameSaveData, rng: () => number = Math.random): number {
   const fishValue = state.fish.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const pearlMult = 1 + getUpgradeLevel(state, 'pearlBoost') * 0.5;
-  const base = Math.max(85, Math.min(2_500_000, Math.round((fishValue * 0.025 + state.tankLevel * 60) * pearlMult)));
-  const roll = 0.75 + rng() * 0.85;
-  return Math.max(60, Math.round(base * roll));
+  const base = Math.max(120, Math.min(2_500_000, Math.round((fishValue * 0.036 + state.tankLevel * 85) * pearlMult)));
+  const roll = 0.8 + rng() * 0.9;
+  return Math.max(90, Math.round(base * roll));
 }
 
 // ============================================================================

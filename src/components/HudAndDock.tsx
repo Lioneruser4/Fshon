@@ -270,7 +270,7 @@ export function HudAndDock({
                 type="button"
                 onClick={onClaimIncome}
                 className="px-2.5 py-1 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#042416] text-xs font-extrabold font-mono-num inline-flex items-center gap-1 cursor-pointer active:scale-[0.95] transition shadow-[0_0_12px_rgba(52,211,153,0.45)]"
-                title="Akvaryum gelirini topla"
+                title={lang === 'en' ? 'Collect aquarium income' : lang === 'az' ? 'Akvarium gəlirini topla' : 'Akvaryum gelirini topla'}
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 +{formatCoins(pendingIncome)}
@@ -301,7 +301,7 @@ export function HudAndDock({
                   ? '0 0 18px rgba(245,183,39,0.52)'
                   : '0 8px 20px rgba(0,0,0,0.34)',
             }}
-            title="Günlük Ödül & Görevler"
+            title={lang === 'en' ? 'Daily Rewards & Missions' : lang === 'az' ? 'Gündəlik Mükafat və Tapşırıqlar' : 'Günlük Ödül & Görevler'}
           >
             <Gift className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">{lang === 'en' ? 'Rewards' : lang === 'az' ? 'Mükafat' : 'Ödül'}</span>
@@ -321,10 +321,10 @@ export function HudAndDock({
                 onOpenMiniGame();
               }}
               className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-cyan-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-cyan-200 active:scale-[0.96] transition-transform"
-              title="Yem & Yıldız Mini Oyunu"
+              title={lang === 'en' ? 'Feed & Star Mini Game' : lang === 'az' ? 'Yem & Ulduz Mini Oyunu' : 'Yem & Yıldız Mini Oyunu'}
             >
               <Gamepad2 className="w-4 h-4 shrink-0 text-cyan-300" />
-              <span className="hidden lg:inline">Oyun</span>
+              <span className="hidden lg:inline">{lang === 'en' ? 'Game' : 'Oyun'}</span>
             </button>
           )}
 
@@ -352,10 +352,10 @@ export function HudAndDock({
               onOpenMarket();
             }}
             className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-amber-300/45 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-amber-200 active:scale-[0.96] transition-transform"
-            title="Online Pazar"
+            title={lang === 'en' ? 'Online Market' : lang === 'az' ? 'Onlayn Bazar' : 'Online Pazar'}
           >
             <Tag className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Pazar</span>
+            <span className="hidden sm:inline">{lang === 'en' ? 'Market' : lang === 'az' ? 'Bazar' : 'Pazar'}</span>
           </button>
 
           <button
@@ -366,10 +366,10 @@ export function HudAndDock({
               onOpenLeaderboard();
             }}
             className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-sky-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-sky-100 active:scale-[0.96] transition-transform"
-            title="Liderlik Tablosu"
+            title={lang === 'en' ? 'Leaderboard' : lang === 'az' ? 'Liderlik Cədvəli' : 'Liderlik Tablosu'}
           >
             <Trophy className="w-4 h-4 shrink-0 text-amber-300" />
-            <span className="hidden lg:inline">Liderlik</span>
+            <span className="hidden lg:inline">{lang === 'en' ? 'Ranks' : 'Liderlik'}</span>
           </button>
 
           <button
@@ -380,14 +380,15 @@ export function HudAndDock({
               onOpenPlayers();
             }}
             className="relative h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border border-emerald-300/35 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap bg-[#0b2a42] hover:bg-[#103857] text-emerald-200 active:scale-[0.96] transition-transform"
-            title="Arkadaşlar, İstekler & Hediye"
+            title={lang === 'en' ? 'Friends, Requests & Gifts' : lang === 'az' ? 'Dostlar, İstəklər və Hədiyyə' : 'Arkadaşlar, İstekler & Hediye'}
           >
             <Users className="w-4 h-4 shrink-0" />
-            <span className="hidden lg:inline">Arkadaşlar</span>
+            <span className="hidden lg:inline">{lang === 'en' ? 'Friends' : lang === 'az' ? 'Dostlar' : 'Arkadaşlar'}</span>
             {unreadNotificationsCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white font-mono-num text-[10px] font-extrabold flex items-center justify-center border border-[#051828]">
-                {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
-              </span>
+              <span
+                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-[#051828]"
+                aria-label="unread"
+              />
             )}
           </button>
 
@@ -404,7 +405,7 @@ export function HudAndDock({
               color: '#f0f9ff',
               boxShadow: '0 8px 20px rgba(0,0,0,0.34), inset 0 1px 0 rgba(186,230,253,0.16)',
             }}
-            title="Ekrana dokunduğunda bu yem atılır"
+            title={lang === 'en' ? 'Tap water to drop this food' : lang === 'az' ? 'Ekrana toxunduqda bu yem atılır' : 'Ekrana dokunduğunda bu yem atılır'}
           >
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-white/25"
@@ -504,7 +505,7 @@ export function HudAndDock({
                 const pm = PERSONALITY_META[pKey];
                 return (
                   <div className="font-sans font-bold text-[10px]" style={{ color: pm.color }}>
-                    Kişilik: {pm.label[lang]}
+                    {lang === 'en' ? 'Trait' : lang === 'az' ? 'Xasiyyət' : 'Kişilik'}: {pm.label[lang]}
                   </div>
                 );
               })()}
@@ -581,13 +582,13 @@ export function HudAndDock({
             type="button"
             onClick={onCycleLightMode}
             data-testid="light-mode-toggle-btn"
-            aria-label="Akvaryum ışığı"
+            aria-label={lang === 'en' ? 'Aquarium light' : lang === 'az' ? 'Akvarium işığı' : 'Akvaryum ışığı'}
             title={
               lightMode === 'day'
-                ? 'Akvaryum Işığı: Günışığı'
+                ? lang === 'en' ? 'Light: Daylight' : lang === 'az' ? 'Akvarium İşığı: Gün işığı' : 'Akvaryum Işığı: Günışığı'
                 : lightMode === 'reef'
-                ? 'Akvaryum Işığı: Resif Mavisi LED'
-                : 'Akvaryum Işığı: Gece LED'
+                ? lang === 'en' ? 'Light: Reef Blue LED' : lang === 'az' ? 'Akvarium İşığı: Resif Mavi LED' : 'Akvaryum Işığı: Resif Mavisi LED'
+                : lang === 'en' ? 'Light: Night LED' : lang === 'az' ? 'Akvarium İşığı: Gecə LED' : 'Akvaryum Işığı: Gece LED'
             }
             className="w-9 h-9 rounded-xl flex items-center justify-center border active:scale-[0.94] transition-all cursor-pointer"
             style={{
@@ -697,7 +698,7 @@ export function HudAndDock({
             boxShadow: '0 8px 22px rgba(245, 183, 39, 0.45)',
           }}
         >
-          Yemlemek için suya dokun · ({activeFood.name} x{activeFoodCount})
+          {lang === 'en' ? 'Tap water to feed' : lang === 'az' ? 'Yemləmək üçün suya toxun' : 'Yemlemek için suya dokun'} · ({activeFood.name} x{activeFoodCount})
         </div>
       )}
 
@@ -843,7 +844,11 @@ export function HudAndDock({
                     <div className="flex items-center justify-between border-t border-sky-200/15 pt-3">
                       <div className="text-xs font-display font-extrabold text-[#fde047] flex items-center gap-1.5">
                         <Box className="w-3.5 h-3.5" />
-                        Sadece Kasalardan Çıkan Özel Balıklar ({CASE_ONLY_FISH_CATALOG.length})
+                        {lang === 'en'
+                          ? `Case-Exclusive Fish (${CASE_ONLY_FISH_CATALOG.length})`
+                          : lang === 'az'
+                          ? `Yalnız Qutulardan Çıxan Xüsusi Balıqlar (${CASE_ONLY_FISH_CATALOG.length})`
+                          : `Sadece Kasalardan Çıkan Özel Balıklar (${CASE_ONLY_FISH_CATALOG.length})`}
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -853,7 +858,17 @@ export function HudAndDock({
                         const exCase = species.exclusiveCaseId
                           ? CASE_CATALOG.find((c) => c.id === species.exclusiveCaseId)
                           : null;
-                        const labelText = exCase ? `Sadece ${exCase.name}` : 'Sadece Kasada';
+                        const labelText = exCase
+                          ? lang === 'en'
+                            ? `Only in ${exCase.name}`
+                            : lang === 'az'
+                            ? `Yalnız ${exCase.name}`
+                            : `Sadece ${exCase.name}`
+                          : lang === 'en'
+                          ? 'Case Exclusive'
+                          : lang === 'az'
+                          ? 'Yalnız Qutuda'
+                          : 'Sadece Kasada';
                         return (
                           <div
                             key={species.id}
@@ -890,10 +905,12 @@ export function HudAndDock({
                                   return (
                                     <>
                                       <span className="text-amber-300 font-bold">
-                                        Çıkma: {pct > 0 ? formatDropChance(pct) : '—'}
+                                        {lang === 'en' ? 'Odds' : lang === 'az' ? 'Çıxma' : 'Çıkma'}: {pct > 0 ? formatDropChance(pct) : '—'}
                                       </span>
                                       <span className="text-white/30">·</span>
-                                      <span className="text-sky-200/80">Fiyatı satıcı belirler</span>
+                                      <span className="text-sky-200/80">
+                                        {lang === 'en' ? 'Seller sets price' : lang === 'az' ? 'Qiyməti satıcı təyin edir' : 'Fiyatı satıcı belirler'}
+                                      </span>
                                     </>
                                   );
                                 })()
@@ -963,9 +980,9 @@ export function HudAndDock({
                         </div>
 
                         <div className="text-[10px] font-mono-num text-sky-100/85 flex items-center gap-2">
-                          <span className="text-[#4ade80]">+{food.hungerRestore} Tokluk</span>
+                          <span className="text-[#4ade80]">+{food.hungerRestore} {lang === 'en' ? 'Fullness' : lang === 'az' ? 'Toxluq' : 'Tokluk'}</span>
                           <span className="text-white/30">·</span>
-                          <span className="text-[#fde047]">+{Math.round(food.growthGain * 100)}% Büyüme</span>
+                          <span className="text-[#fde047]">+{Math.round(food.growthGain * 100)}% {lang === 'en' ? 'Growth' : lang === 'az' ? 'Böyümə' : 'Büyüme'}</span>
                         </div>
 
                         <div className="grid grid-cols-2 gap-1.5">
@@ -979,7 +996,7 @@ export function HudAndDock({
                               color: selected ? '#041824' : '#e2f4ff',
                             }}
                           >
-                            {selected ? 'Seçili' : 'Seç'}
+                            {selected ? (lang === 'en' ? 'Selected' : lang === 'az' ? 'Seçilib' : 'Seçili') : (lang === 'en' ? 'Select' : 'Seç')}
                           </button>
                           <button
                             type="button"
@@ -1035,7 +1052,7 @@ export function HudAndDock({
                           className="px-3.5 py-2 rounded-xl text-xs font-display font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 border border-[#38bdf8]/50 text-[#e0f2fe] bg-[#0ea5e9]/20 hover:bg-[#0ea5e9]/35"
                         >
                           <Move className="w-3.5 h-3.5 text-[#38bdf8]" />
-                          Eşyaları Taşı
+                          {lang === 'en' ? 'Move Decor' : lang === 'az' ? 'Əşyaları Daşı' : 'Eşyaları Taşı'}
                         </button>
                       )}
                       {nextTankTier ? (
@@ -1198,9 +1215,9 @@ export function HudAndDock({
                               }}
                             >
                               {active
-                                ? lang === 'en' ? 'Active' : 'Aktif'
+                                ? lang === 'en' ? 'Active' : lang === 'az' ? 'Aktiv' : 'Aktif'
                                 : owned
-                                ? lang === 'en' ? 'Equip' : 'Kullan'
+                                ? lang === 'en' ? 'Equip' : lang === 'az' ? 'İstifadə et' : 'Kullan'
                                 : formatCoins(theme.price)}
                             </div>
                           </button>
@@ -1259,7 +1276,7 @@ export function HudAndDock({
                                     className="px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1 border border-[#38bdf8]/45 text-[#7dd3fc] bg-[#0ea5e9]/20 hover:bg-[#0ea5e9]/35 shrink-0"
                                   >
                                     <Move className="w-3.5 h-3.5" />
-                                    Taşı
+                                    {lang === 'en' ? 'Move' : lang === 'az' ? 'Daşı' : 'Taşı'}
                                   </button>
                                 )}
                               </div>
@@ -1320,22 +1337,26 @@ export function HudAndDock({
                           <div className="font-display font-bold text-sm text-white">{caseDef.name}</div>
                           <div className="text-[11px] text-sky-200/70">{caseDef.subtitle}</div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono-num text-sky-100/85">
-                            <span className="text-purple-300">Mor %{caseDef.odds.epic}</span>
+                            <span className="text-sky-300">{lang === 'en' ? 'Blue' : lang === 'az' ? 'Mavi' : 'Mavi'} %{caseDef.odds.common + caseDef.odds.rare}</span>
                             <span className="text-white/30">·</span>
-                            <span className="text-rose-300">Kırmızı %{caseDef.odds.legendary}</span>
+                            <span className="text-purple-300">{lang === 'en' ? 'Purple' : lang === 'az' ? 'Bənövşəyi' : 'Mor'} %{caseDef.odds.epic}</span>
                             <span className="text-white/30">·</span>
-                            <span className="text-amber-300 font-bold">Sarı %{caseDef.odds.gold}</span>
+                            <span className="text-rose-300">{lang === 'en' ? 'Red' : lang === 'az' ? 'Qırmızı' : 'Kırmızı'} %{caseDef.odds.legendary}</span>
+                            <span className="text-white/30">·</span>
+                            <span className="text-amber-300 font-bold">{lang === 'en' ? 'Yellow' : 'Sarı'} %{caseDef.odds.gold}</span>
                           </div>
                           {caseDef.kind === 'fish' && (
                             <div className="mt-1 text-[10px] text-amber-200/80 font-mono-num truncate">
                               {(() => {
                                 const top = getCaseGoldBreakdown(caseDef)[0];
-                                return top ? `En nadir: ${top.species.name} (${(top.chance * 100).toFixed(2)}%)` : '';
+                                return top
+                                  ? `${lang === 'en' ? 'Rarest' : lang === 'az' ? 'Ən nadir' : 'En nadir'}: ${top.species.name} (${(top.chance * 100).toFixed(2)}%)`
+                                  : '';
                               })()}
                             </div>
                           )}
                           <div className="mt-1.5 text-[10px] font-mono-num text-emerald-300">
-                            Min. değer {formatCoins(getCaseMinReturnValue(caseDef))}
+                            {lang === 'en' ? 'Min. value' : lang === 'az' ? 'Min. dəyər' : 'Min. değer'} {formatCoins(getCaseMinReturnValue(caseDef))}
                           </div>
                         </div>
 
@@ -1360,7 +1381,11 @@ export function HudAndDock({
               {activeTab === 'eggs' && (
                 save.eggs.length === 0 ? (
                   <div className="py-8 text-center text-sky-200/75 text-sm">
-                    Henüz yumurta yok. Balıklar beslendikçe zamanla yumurta bırakır.
+                    {lang === 'en'
+                      ? 'No eggs yet. Fed fish lay eggs over time.'
+                      : lang === 'az'
+                      ? 'Hələ yumurta yoxdur. Balıqlar yemləndikcə vaxtla yumurta qoyur.'
+                      : 'Henüz yumurta yok. Balıklar beslendikçe zamanla yumurta bırakır.'}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1515,7 +1540,7 @@ export function HudAndDock({
                                         <span className="text-[#38bdf8]">{fish.growth.toFixed(2)}x</span>
                                         <span className="text-white/30">·</span>
                                         <span className={isMarketOnlyFish(fish) ? 'text-amber-300 font-semibold' : 'text-[#4ade80]'}>
-                                          {isMarketOnlyFish(fish) ? 'Pazar Ürünü' : formatCoins(sellVal)}
+                                          {isMarketOnlyFish(fish) ? (lang === 'en' ? 'Market Only' : lang === 'az' ? 'Bazar Məhsulu' : 'Pazar Ürünü') : formatCoins(sellVal)}
                                         </span>
                                       </div>
                                     </div>
@@ -1537,7 +1562,7 @@ export function HudAndDock({
                                         }}
                                         className="py-1.5 rounded-lg text-[11px] font-bold text-[#041824] bg-amber-400 hover:bg-amber-300 cursor-pointer"
                                       >
-                                        Pazarda Sat
+                                        {lang === 'en' ? 'Sell on Market' : lang === 'az' ? 'Bazarda Sat' : 'Pazarda Sat'}
                                       </button>
                                     ) : (
                                       <button
@@ -1618,7 +1643,7 @@ export function HudAndDock({
                                     <span className="text-[#38bdf8]">{fish.growth.toFixed(2)}x</span>
                                     <span className="text-white/30">·</span>
                                     <span className={isMarketOnlyFish(fish) ? 'text-amber-300 font-semibold' : 'text-[#4ade80]'}>
-                                      {isMarketOnlyFish(fish) ? 'Pazar Ürünü' : formatCoins(sellVal)}
+                                      {isMarketOnlyFish(fish) ? (lang === 'en' ? 'Market Only' : lang === 'az' ? 'Bazar Məhsulu' : 'Pazar Ürünü') : formatCoins(sellVal)}
                                     </span>
                                   </div>
                                 </div>
@@ -1659,7 +1684,7 @@ export function HudAndDock({
                                     }}
                                     className="py-1.5 rounded-lg text-[11px] font-bold text-[#041824] bg-amber-400 hover:bg-amber-300 cursor-pointer"
                                   >
-                                    Pazarda Sat
+                                    {lang === 'en' ? 'Sell on Market' : lang === 'az' ? 'Bazarda Sat' : 'Pazarda Sat'}
                                   </button>
                                 ) : (
                                   <button
@@ -1687,7 +1712,7 @@ export function HudAndDock({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div className="rounded-xl p-3 border border-emerald-400/40 bg-emerald-950/45">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-200/80">
-                        Balık Değeri
+                        {lang === 'en' ? 'Fish Value' : lang === 'az' ? 'Balıq Dəyəri' : 'Balık Değeri'}
                       </div>
                       <div className="font-mono-num font-extrabold text-base sm:text-lg text-emerald-300 mt-0.5">
                         {formatCoins(totalFishValue)}
@@ -1695,7 +1720,7 @@ export function HudAndDock({
                     </div>
                     <div className="rounded-xl p-3 border border-violet-400/40 bg-violet-950/45">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-violet-200/80">
-                        Eşya Değeri
+                        {lang === 'en' ? 'Decor Value' : lang === 'az' ? 'Əşya Dəyəri' : 'Eşya Değeri'}
                       </div>
                       <div className="font-mono-num font-extrabold text-base sm:text-lg text-violet-300 mt-0.5">
                         {formatCoins(totalDecorValue)}
@@ -1703,7 +1728,7 @@ export function HudAndDock({
                     </div>
                     <div className="rounded-xl p-3 border border-amber-400/45 bg-amber-950/45">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-amber-200/85">
-                        Bakiye
+                        {t.balance}
                       </div>
                       <div className="font-mono-num font-extrabold text-base sm:text-lg text-[#fde047] mt-0.5">
                         {formatCoins(save.balance)}
@@ -1711,7 +1736,7 @@ export function HudAndDock({
                     </div>
                     <div className="rounded-xl p-3 border border-cyan-300/50 bg-cyan-950/50">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-200/85">
-                        Toplam Servet
+                        {lang === 'en' ? 'Net Worth' : lang === 'az' ? 'Ümumi Sərvət' : 'Toplam Servet'}
                       </div>
                       <div className="font-mono-num font-extrabold text-base sm:text-lg text-[#67e8f9] mt-0.5">
                         {formatCoins(totalNetWorth)}
@@ -1722,22 +1747,22 @@ export function HudAndDock({
                   {/* Quick Composition Strip */}
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
                     <span className="px-2.5 py-1 rounded-lg bg-white/8 border border-white/12 text-sky-100">
-                      Balık: <strong>{save.fish.length}/{tankTier.maxFish}</strong>
+                      {lang === 'en' ? 'Fish' : lang === 'az' ? 'Balıq' : 'Balık'}: <strong>{save.fish.length}/{tankTier.maxFish}</strong>
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-violet-500/18 border border-violet-400/40 text-violet-200">
-                      Depo: <strong>{storedFishList.length}/{storageTier.capacity} ({formatCoins(totalStoredFishValue)})</strong>
+                      {lang === 'en' ? 'Storage' : lang === 'az' ? 'Anbar' : 'Depo'}: <strong>{storedFishList.length}/{storageTier.capacity} ({formatCoins(totalStoredFishValue)})</strong>
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-200">
-                      Nadir / Özel ★: <strong>{rarePlusCount}</strong>
+                      {lang === 'en' ? 'Rare / Special ★' : lang === 'az' ? 'Nadir / Xüsusi ★' : 'Nadir / Özel ★'}: <strong>{rarePlusCount}</strong>
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-400/35 text-red-200">
-                      Yırtıcı: <strong>{sharkCount}</strong>
+                      {lang === 'en' ? 'Predator' : 'Yırtıcı'}: <strong>{sharkCount}</strong>
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-200">
-                      Yumurta: <strong>{save.eggs.length} ({formatCoins(totalEggValue)})</strong>
+                      {t.eggs}: <strong>{save.eggs.length} ({formatCoins(totalEggValue)})</strong>
                     </span>
                     <span className="px-2.5 py-1 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/35 text-fuchsia-200">
-                      Eşya: <strong>{ownedDecors.length}</strong>
+                      {lang === 'en' ? 'Decor' : lang === 'az' ? 'Əşya' : 'Eşya'}: <strong>{ownedDecors.length}</strong>
                     </span>
                   </div>
 
@@ -1757,7 +1782,7 @@ export function HudAndDock({
                         <div className="min-w-0">
                           <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#fde047] flex items-center gap-1">
                             <Crown className="w-3.5 h-3.5" />
-                            En Pahalı Balık
+                            {lang === 'en' ? 'Most Valuable Fish' : lang === 'az' ? 'Ən Bahalı Balıq' : 'En Pahalı Balık'}
                           </div>
                           <div className="font-display font-extrabold text-base text-white truncate">
                             {mostExpensive.species.name}
@@ -1774,7 +1799,7 @@ export function HudAndDock({
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="text-[10px] text-emerald-200/80 font-bold">Güncel Değer</div>
+                        <div className="text-[10px] text-emerald-200/80 font-bold">{lang === 'en' ? 'Current Value' : lang === 'az' ? 'Cari Dəyər' : 'Güncel Değer'}</div>
                         <div className="font-mono-num font-extrabold text-xl text-[#4ade80]">
                           {formatCoins(mostExpensive.value)}
                         </div>
@@ -1785,12 +1810,12 @@ export function HudAndDock({
                   {/* Sorted Fish Table */}
                   <div className="rounded-xl border border-sky-200/18 overflow-hidden bg-[#071f31]/80">
                     <div className="px-3 py-2 border-b border-sky-200/12 flex items-center justify-between text-xs font-display font-bold text-sky-100">
-                      <span>Akvaryumdaki Tüm Balıklar (Pahalıdan Ucuza)</span>
+                      <span>{lang === 'en' ? 'All Aquarium Fish (High to Low)' : lang === 'az' ? 'Akvariumdakı Bütün Balıqlar (Bahadan Ucuza)' : 'Akvaryumdaki Tüm Balıklar (Pahalıdan Ucuza)'}</span>
                       <span className="font-mono-num text-sky-300">{sortedFishByValue.length}</span>
                     </div>
                     {sortedFishByValue.length === 0 ? (
                       <div className="p-4 text-center text-xs text-sky-200/70">
-                        Akvaryumda henüz balık yok.
+                        {lang === 'en' ? 'No fish in aquarium yet.' : lang === 'az' ? 'Akvariumda hələ balıq yoxdur.' : 'Akvaryumda henüz balık yok.'}
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
@@ -1798,11 +1823,11 @@ export function HudAndDock({
                           <thead>
                             <tr className="bg-white/5 text-sky-200/75 text-[10px] uppercase tracking-wider">
                               <th className="py-2 px-2.5">#</th>
-                              <th className="py-2 px-2">Balık</th>
-                              <th className="py-2 px-2 hidden sm:table-cell">Nadirlik</th>
-                              <th className="py-2 px-2 text-center">Boy</th>
-                              <th className="py-2 px-2 text-center">Yumurta</th>
-                              <th className="py-2 px-2.5 text-right">Değer</th>
+                              <th className="py-2 px-2">{lang === 'en' ? 'Fish' : lang === 'az' ? 'Balıq' : 'Balık'}</th>
+                              <th className="py-2 px-2 hidden sm:table-cell">{lang === 'en' ? 'Rarity' : 'Nadirlik'}</th>
+                              <th className="py-2 px-2 text-center">{lang === 'en' ? 'Size' : lang === 'az' ? 'Ölçü' : 'Boy'}</th>
+                              <th className="py-2 px-2 text-center">{t.eggs}</th>
+                              <th className="py-2 px-2.5 text-right">{lang === 'en' ? 'Value' : lang === 'az' ? 'Dəyər' : 'Değer'}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-white/8 font-mono-num">
@@ -1846,7 +1871,7 @@ export function HudAndDock({
                   {ownedDecors.length > 0 && (
                     <div className="rounded-xl border border-violet-300/20 bg-[#0b1f34]/80 p-3">
                       <div className="flex items-center justify-between text-xs font-display font-bold text-violet-200 mb-2">
-                        <span>Sahip Olunan Eşyalar ({ownedDecors.length})</span>
+                        <span>{lang === 'en' ? `Owned Decor (${ownedDecors.length})` : lang === 'az' ? `Sahib Olunan Əşyalar (${ownedDecors.length})` : `Sahip Olunan Eşyalar (${ownedDecors.length})`}</span>
                         <span className="font-mono-num text-violet-300">{formatCoins(totalDecorValue)}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">

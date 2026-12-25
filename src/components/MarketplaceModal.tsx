@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { RARITIES, formatCoins, getSpeciesById } from '../game/catalog';
+import { LangCode } from '../game/i18n';
 import { MarketListingDoc, MarketOfferDoc } from '../game/onlineTypes';
 import { getFishSellValue, isMarketOnlyFish } from '../game/rules';
 import { GameSaveData, OwnedFish, RarityId } from '../game/types';
@@ -38,6 +39,7 @@ import { FishPreviewIcon } from './FishPreviewIcon';
 interface MarketplaceModalProps {
   uid: string | null;
   save: GameSaveData;
+  lang?: LangCode;
   onEnsurePlayerReady: () => Promise<string | null>;
   onRefreshOnlineState: () => Promise<void>;
   onVisitPlayer: (targetUid: string) => void;
@@ -49,24 +51,26 @@ type MarketTab = 'browse' | 'sell' | 'my_listings' | 'offers';
 type RarityFilter = 'all' | RarityId;
 type SortMode = 'newest' | 'price_asc' | 'price_desc';
 
-const RARITY_FILTERS: Array<{ id: RarityFilter; label: string }> = [
-  { id: 'all', label: 'Tümü' },
-  { id: 'gold', label: 'Sarı' },
-  { id: 'legendary', label: 'Kırmızı' },
-  { id: 'epic', label: 'Mor' },
-  { id: 'rare', label: 'Nadir' },
-  { id: 'common', label: 'Sıradan' },
+const RARITY_FILTERS: Array<{ id: RarityFilter; tr: string; az: string; en: string }> = [
+  { id: 'all', tr: 'Tümü', az: 'Hamısı', en: 'All' },
+  { id: 'gold', tr: 'Sarı', az: 'Sarı', en: 'Gold' },
+  { id: 'legendary', tr: 'Kırmızı', az: 'Qırmızı', en: 'Red' },
+  { id: 'epic', tr: 'Mor', az: 'Bənövşəyi', en: 'Purple' },
+  { id: 'rare', tr: 'Nadir', az: 'Nadir', en: 'Rare' },
+  { id: 'common', tr: 'Sıradan', az: 'Adi', en: 'Common' },
 ];
 
 export function MarketplaceModal({
   uid,
   save,
+  lang = 'tr',
   onEnsurePlayerReady,
   onRefreshOnlineState,
   onVisitPlayer,
   onToast,
   onClose,
 }: MarketplaceModalProps) {
+  const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
   const [tab, setTab] = useState<MarketTab>('browse');
   const [loading, setLoading] = useState(() => !getCachedOpenMarketListings());
   const [refreshing, setRefreshing] = useState(false);
@@ -334,7 +338,7 @@ export function MarketplaceModal({
       style={{ backgroundColor: 'rgba(2, 12, 22, 0.9)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="Online Pazar"
+      aria-label={L('Online Pazar', 'Onlayn Bazar', 'Online Market')}
     >
       <div className="w-full max-w-5xl max-h-[92dvh] rounded-2xl border border-sky-300/25 bg-[#072034] flex flex-col overflow-hidden">
         {/* Header */}
@@ -343,10 +347,10 @@ export function MarketplaceModal({
             <ShoppingBag className="w-5 h-5 text-amber-300 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display font-bold text-base sm:text-lg text-white leading-tight truncate">
-                Online Pazar
+                {L('Online Pazar', 'Onlayn Bazar', 'Online Market')}
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/75 truncate">
-                Bakiye: <span className="font-mono-num text-amber-300 font-bold">{formatCoins(save.balance)}</span> · Doğrudan sunucu üzerinden alım satım
+                {L('Bakiye', 'Balans', 'Balance')}: <span className="font-mono-num text-amber-300 font-bold">{formatCoins(save.balance)}</span> · {L('Doğrudan sunucu üzerinden alım satım', 'Birbaşa server üzərindən alqı-satqı', 'Direct server-backed trading')}
               </p>
             </div>
           </div>
@@ -357,7 +361,7 @@ export function MarketplaceModal({
               onClick={() => void loadAll()}
               disabled={refreshing}
               className="p-2 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 cursor-pointer"
-              aria-label="Yenile"
+              aria-label={L('Yenile', 'Yenilə', 'Refresh')}
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -365,7 +369,7 @@ export function MarketplaceModal({
               type="button"
               onClick={onClose}
               className="p-2 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 cursor-pointer"
-              aria-label="Kapat"
+              aria-label={L('Kapat', 'Bağla', 'Close')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -375,10 +379,16 @@ export function MarketplaceModal({
         {/* Navigation Tabs */}
         <div className="shrink-0 flex items-center gap-1.5 px-3 sm:px-4 py-2 border-b border-white/10 bg-[#061b2c] overflow-x-auto">
           {[
-            { id: 'browse', label: `İlanlar (${listings.length})` },
-            { id: 'sell', label: 'Balık Sat' },
-            { id: 'my_listings', label: `İlanlarım (${myListings.filter((l) => l.status === 'open').length})` },
-            { id: 'offers', label: pendingIncomingCount > 0 ? `Teklifler (${pendingIncomingCount} yeni)` : 'Teklifler' },
+            { id: 'browse', label: `${L('İlanlar', 'Elanlar', 'Listings')} (${listings.length})` },
+            { id: 'sell', label: L('Balık Sat', 'Balıq Sat', 'Sell Fish') },
+            { id: 'my_listings', label: `${L('İlanlarım', 'Elanlarım', 'My Listings')} (${myListings.filter((l) => l.status === 'open').length})` },
+            {
+              id: 'offers',
+              label:
+                pendingIncomingCount > 0
+                  ? `${L('Teklifler', 'Təkliflər', 'Offers')} (${pendingIncomingCount} ${L('yeni', 'yeni', 'new')})`
+                  : L('Teklifler', 'Təkliflər', 'Offers'),
+            },
           ].map((t) => (
             <button
               key={t.id}
@@ -448,7 +458,11 @@ export function MarketplaceModal({
                     className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#092438] border border-white/10 text-xs text-sky-100 hover:border-sky-400 cursor-pointer whitespace-nowrap"
                   >
                     <ArrowDownUp className="w-3.5 h-3.5" />
-                    {sortMode === 'newest' ? 'En Yeni' : sortMode === 'price_asc' ? 'En Ucuz' : 'En Pahalı'}
+                    {sortMode === 'newest'
+                      ? L('En Yeni', 'Ən Yeni', 'Newest')
+                      : sortMode === 'price_asc'
+                      ? L('En Ucuz', 'Ən Ucuz', 'Cheapest')
+                      : L('En Pahalı', 'Ən Bahalı', 'Highest')}
                   </button>
                   <button
                     type="button"
@@ -459,7 +473,7 @@ export function MarketplaceModal({
                         : 'bg-[#092438] border-white/10 text-sky-200'
                     }`}
                   >
-                    Kasa Özel
+                    {L('Kasa Özel', 'Qutu Xüsusi', 'Case Only')}
                   </button>
                 </div>
                 <div className="md:col-span-12 flex flex-wrap items-center gap-1.5 pt-1">
@@ -472,7 +486,7 @@ export function MarketplaceModal({
                         rarityFilter === rf.id ? 'bg-white text-[#041824]' : 'bg-[#092438] text-sky-200 hover:bg-white/10'
                       }`}
                     >
-                      {rf.label}
+                      {L(rf.tr, rf.az, rf.en)}
                     </button>
                   ))}
                 </div>
@@ -519,7 +533,7 @@ export function MarketplaceModal({
                         </div>
 
                         <div className="flex items-center justify-between text-xs font-mono-num border-t border-white/10 pt-2">
-                          <span className="text-sky-200/75">Satış Fiyatı</span>
+                          <span className="text-sky-200/75">{L('Satış Fiyatı', 'Satış Qiyməti', 'Price')}</span>
                           <span className="text-amber-300 font-bold text-sm">{formatCoins(item.askPrice)}</span>
                         </div>
 
@@ -530,7 +544,7 @@ export function MarketplaceModal({
                             onClick={() => handleCancelListing(item.id)}
                             className="w-full py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold cursor-pointer"
                           >
-                            İlanı İptal Et
+                            {L('İlanı İptal Et', 'Elanı Ləğv Et', 'Cancel Listing')}
                           </button>
                         ) : isOffering ? (
                           <div className="space-y-2 bg-[#051828] p-2.5 rounded-lg border border-white/10">
@@ -539,7 +553,7 @@ export function MarketplaceModal({
                               min={1}
                               value={offerAmount}
                               onChange={(e) => setOfferAmount(e.target.value)}
-                              placeholder="Teklif ($)"
+                              placeholder={L('Teklif ($)', 'Təklif ($)', 'Offer ($)')}
                               className="w-full px-2.5 py-1.5 rounded bg-[#092438] border border-white/15 text-xs text-white font-mono-num"
                             />
                             <input
@@ -547,7 +561,7 @@ export function MarketplaceModal({
                               maxLength={120}
                               value={offerMessage}
                               onChange={(e) => setOfferMessage(e.target.value)}
-                              placeholder="Kısa not (isteğe bağlı)"
+                              placeholder={L('Kısa not (isteğe bağlı)', 'Qısa qeyd (istəyə bağlı)', 'Short note (optional)')}
                               className="w-full px-2.5 py-1.5 rounded bg-[#092438] border border-white/15 text-xs text-white"
                             />
                             <div className="flex gap-1.5">
@@ -557,14 +571,14 @@ export function MarketplaceModal({
                                 onClick={() => handleSendOffer(item)}
                                 className="flex-1 py-1.5 rounded bg-sky-400 text-[#041824] text-xs font-bold cursor-pointer"
                               >
-                                {busyId === item.id ? 'Gönderiliyor...' : 'Gönder'}
+                                {busyId === item.id ? L('Gönderiliyor...', 'Göndərilir...', 'Sending...') : L('Gönder', 'Göndər', 'Send')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setOfferingListingId(null)}
                                 className="px-3 py-1.5 rounded bg-white/10 text-sky-200 text-xs cursor-pointer"
                               >
-                                Vazgeç
+                                {L('Vazgeç', 'İmtina', 'Cancel')}
                               </button>
                             </div>
                           </div>
@@ -576,7 +590,7 @@ export function MarketplaceModal({
                               onClick={() => handleBuyNow(item)}
                               className="flex-1 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:bg-slate-700 disabled:text-slate-400 text-[#041824] text-xs font-bold cursor-pointer"
                             >
-                              Hemen Al
+                              {L('Hemen Al', 'Dərhal Al', 'Buy Now')}
                             </button>
                             <button
                               type="button"
@@ -587,7 +601,7 @@ export function MarketplaceModal({
                               className="px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
                             >
                               <Handshake className="w-3.5 h-3.5" />
-                              Teklif
+                              {L('Teklif', 'Təklif', 'Offer')}
                             </button>
                           </div>
                         )}
@@ -663,7 +677,7 @@ export function MarketplaceModal({
                           className="w-full py-2 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5"
                         >
                           <Tag className="w-3.5 h-3.5" />
-                          Pazara Koy
+                          {L('Pazara Koy', 'Bazara Qoy', 'List for Sale')}
                         </button>
                       )}
                     </div>

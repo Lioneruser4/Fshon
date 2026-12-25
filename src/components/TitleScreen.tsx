@@ -25,6 +25,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
   const [showTgLink, setShowTgLink] = useState(false);
   const [linking, setLinking] = useState(false);
   const t = getText(lang);
+  const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +96,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
           viewBox="0 0 460 128"
           className="w-[260px] sm:w-[360px] md:w-[420px] h-auto"
           role="img"
-          aria-label="Derin Resif Online"
+          aria-label="AquaDrop Online"
         >
           <g transform="translate(8, 12)">
             <path d="M22 22 L4 10 L10 22 L4 34 Z" fill="#f5b727" />
@@ -116,7 +117,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
             letterSpacing="-1.5"
             style={{ paintOrder: 'stroke fill', stroke: 'rgba(3, 18, 30, 0.78)', strokeWidth: '6px' }}
           >
-            Derin Resif
+            AquaDrop
           </text>
           <text
             x="8"
@@ -141,14 +142,14 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
               >
                 <div className="flex items-center gap-2 text-xs font-semibold text-sky-200">
                   <Link2 className="w-4 h-4 text-sky-300" />
-                  Telegram ID ile Mevcut Hesabına Bağlan
+                  {L('Telegram ID ile Mevcut Hesabına Bağlan', 'Telegram ID ilə Mövcud Hesabına Qoşul', 'Link Existing Account via Telegram ID')}
                 </div>
                 <input
                   type="text"
                   inputMode="numeric"
                   value={tgIdInput}
                   onChange={(e) => setTgIdInput(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Telegram ID (ör: 976640409)"
+                  placeholder={L('Telegram ID (ör: 976640409)', 'Telegram ID (məs: 976640409)', 'Telegram ID (e.g. 976640409)')}
                   maxLength={20}
                   autoFocus
                   className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-num text-white placeholder-sky-200/45 bg-white/10 border border-sky-200/25 focus:outline-none focus:border-sky-300"
@@ -160,18 +161,22 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-display font-bold text-sm text-[#041824] bg-sky-400 hover:bg-sky-300 disabled:opacity-45 cursor-pointer"
                   >
                     <Link2 className="w-4 h-4" />
-                    {linking ? 'Bağlanıyor...' : 'Bağlan'}
+                    {linking ? L('Bağlanıyor...', 'Qoşulur...', 'Linking...') : L('Bağlan', 'Qoşul', 'Link')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowTgLink(false)}
                     className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-sky-200 cursor-pointer"
                   >
-                    Geri
+                    {L('Geri', 'Geri', 'Back')}
                   </button>
                 </div>
                 <p className="text-[11px] text-sky-200/75 leading-snug">
-                  Telefondaki Telegram hesabınla aynı ID&apos;yi gir; PC ve mobilde tek veritabanı hesabın açılır.
+                  {L(
+                    'Telefondaki Telegram hesabınla aynı ID\'yi gir; PC ve mobilde tek veritabanı hesabın açılır.',
+                    'Telefondakı Telegram hesabınla eyni ID-ni daxil et; PC və mobildə tək hesabın açılar.',
+                    'Enter your phone Telegram ID to sync the exact same account across PC and mobile.'
+                  )}
                 </p>
               </form>
             ) : (
@@ -209,7 +214,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/35 text-xs font-bold text-sky-100 cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5 text-sky-300" />
-                    Telegram ID ile Hesaba Bağlan
+                    {L('Telegram ID ile Hesaba Bağlan', 'Telegram ID ilə Hesaba Qoşul', 'Link via Telegram ID')}
                   </button>
                 )}
                 <p className="text-[11px] text-sky-200/70 leading-snug">
@@ -249,7 +254,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-300/40 text-xs font-bold text-sky-100 cursor-pointer"
               >
                 <Link2 className="w-3.5 h-3.5 text-sky-300" />
-                TG Bağla
+                {L('TG Bağla', 'TG Qoş', 'Link TG')}
               </button>
             )}
             {showTgLink && onLinkTelegram && !profile?.id.startsWith('tg_') && (
@@ -271,7 +276,7 @@ export function TitleScreen({ profile, needsLogin, lang, onSetLang, onLogin, onL
                   disabled={linking || tgIdInput.length < 4}
                   className="px-3 py-1.5 rounded-lg bg-sky-400 text-[#041824] text-xs font-bold disabled:opacity-45 cursor-pointer shrink-0"
                 >
-                  {linking ? '...' : 'Bağla'}
+                  {linking ? '...' : L('Bağla', 'Qoş', 'Link')}
                 </button>
               </form>
             )}

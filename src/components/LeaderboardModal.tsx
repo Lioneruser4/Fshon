@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock, Eye, Loader2, RefreshCw, Trophy, UserPlus, X } from 'lucide-react';
 import { formatCoins } from '../game/catalog';
+import { LangCode } from '../game/i18n';
 import { LeaderboardEntry } from '../game/onlineTypes';
 import { calculateNetWorth } from '../game/rules';
 import { GameSaveData } from '../game/types';
@@ -10,6 +11,7 @@ import { loadLeaderboard } from '../lib/onlineService';
 interface LeaderboardModalProps {
   uid: string | null;
   save: GameSaveData;
+  lang?: LangCode;
   pendingSentFriendUids?: Set<string>;
   onSendFriendRequest?: (target: {
     uid: string;
@@ -23,11 +25,13 @@ interface LeaderboardModalProps {
 export function LeaderboardModal({
   uid,
   save,
+  lang = 'tr',
   pendingSentFriendUids,
   onSendFriendRequest,
   onVisitPlayer,
   onClose,
 }: LeaderboardModalProps) {
+  const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
   const [top10, setTop10] = useState<LeaderboardEntry[]>([]);
   const [me, setMe] = useState<LeaderboardEntry | null>(null);
   const [loading, setLoading] = useState(false);
@@ -79,9 +83,11 @@ export function LeaderboardModal({
             <Trophy className="w-5 h-5 text-amber-300 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display font-bold text-base sm:text-lg text-white leading-tight truncate">
-                Liderlik Tablosu
+                {L('Liderlik Tablosu', 'Liderlik Cədvəli', 'Leaderboard')}
               </h2>
-              <p className="text-xs text-sky-200/75 truncate">İlk 10 oyuncu ve senin sıralaman</p>
+              <p className="text-xs text-sky-200/75 truncate">
+                {L('İlk 10 oyuncu ve senin sıralaman', 'İlk 10 oyunçu və sənin sıran', 'Top 10 players and your rank')}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -90,7 +96,7 @@ export function LeaderboardModal({
               onClick={fetchBoard}
               disabled={loading}
               className="p-2 rounded-lg text-sky-200 hover:bg-white/10 cursor-pointer"
-              aria-label="Yenile"
+              aria-label={L('Yenile', 'Yenilə', 'Refresh')}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -98,7 +104,7 @@ export function LeaderboardModal({
               type="button"
               onClick={onClose}
               className="p-2 rounded-lg text-sky-200 hover:bg-white/10 cursor-pointer"
-              aria-label="Kapat"
+              aria-label={L('Kapat', 'Bağla', 'Close')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -110,7 +116,7 @@ export function LeaderboardModal({
             {loading && (
               <div className="py-10 flex items-center justify-center gap-2 text-sky-200 text-sm">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Yükleniyor...
+                {L('Yükleniyor...', 'Yüklənir...', 'Loading...')}
               </div>
             )}
             {errorMsg && (
@@ -119,7 +125,9 @@ export function LeaderboardModal({
               </div>
             )}
             {!loading && top10.length === 0 && (
-              <div className="py-10 text-center text-sky-200/70 text-sm">Henüz sıralamada oyuncu yok.</div>
+              <div className="py-10 text-center text-sky-200/70 text-sm">
+                {L('Henüz sıralamada oyuncu yok.', 'Hələ sıralamada oyunçu yoxdur.', 'No ranked players yet.')}
+              </div>
             )}
             {!loading &&
               top10.map((entry) => {
@@ -148,10 +156,10 @@ export function LeaderboardModal({
                       </span>
                       <div className="min-w-0">
                         <div className="font-display font-bold text-sm text-white truncate">
-                          {entry.displayName} {isMe ? '(Sen)' : ''}
+                          {entry.displayName} {isMe ? L('(Sen)', '(Sən)', '(You)') : ''}
                         </div>
                         <div className="text-[11px] text-sky-200/70 truncate">
-                          {entry.telegramUsername ? `@${entry.telegramUsername}` : entry.telegramId ? `TG ${entry.telegramId}` : 'Oyuncu'} · {entry.fishCount} balık
+                          {entry.telegramUsername ? `@${entry.telegramUsername}` : entry.telegramId ? `TG ${entry.telegramId}` : L('Oyuncu', 'Oyunçu', 'Player')} · {entry.fishCount} {L('balık', 'balıq', 'fish')}
                         </div>
                       </div>
                     </div>
@@ -204,7 +212,7 @@ export function LeaderboardModal({
             <div className="shrink-0 border-t border-amber-300/35 bg-[#051828] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="font-mono-num font-extrabold text-sm text-amber-300 whitespace-nowrap">
-                  {me.rank} sıra
+                  {me.rank} {L('sıra', 'yer', 'rank')}
                 </span>
                 <div className="min-w-0">
                   <div className="font-display font-bold text-sm text-white truncate">{me.displayName}</div>
@@ -213,7 +221,7 @@ export function LeaderboardModal({
                       ? `@${me.telegramUsername}`
                       : me.telegramId
                       ? `TG ${me.telegramId}`
-                      : 'Senin sıran'}
+                      : L('Senin sıran', 'Sənin yerin', 'Your rank')}
                   </div>
                 </div>
               </div>

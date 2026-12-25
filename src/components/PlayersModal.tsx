@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatCoins, getFoodById, getSpeciesById } from '../game/catalog';
+import { LangCode } from '../game/i18n';
 import { FriendRequestDoc, InboxEventDoc, LeaderboardEntry } from '../game/onlineTypes';
 import { getFriendCapacity, getNextFriendSlotPrice } from '../game/rules';
 import { GameSaveData } from '../game/types';
@@ -46,6 +47,7 @@ export type LocalTransferPatch =
 interface PlayersModalProps {
   uid: string | null;
   save: GameSaveData;
+  lang?: LangCode;
   initialTargetPlayer?: LeaderboardEntry | null;
   initialGiftMode?: 'money' | 'fish' | 'food';
   initialTab?: 'friends' | 'search' | 'profile' | 'inbox';
@@ -72,6 +74,7 @@ interface PlayersModalProps {
 export function PlayersModal({
   uid,
   save,
+  lang = 'tr',
   initialTargetPlayer = null,
   initialGiftMode = 'money',
   initialTab = 'friends',
@@ -90,6 +93,9 @@ export function PlayersModal({
   onToast,
   onClose,
 }: PlayersModalProps) {
+  const isAz = lang === 'az';
+  const isEn = lang === 'en';
+  const L = (tr: string, az: string, en: string) => (isEn ? en : isAz ? az : tr);
   const [tab, setTab] = useState<'friends' | 'search' | 'profile' | 'inbox'>(initialTab);
   const [queryText, setQueryText] = useState('');
   const [results, setResults] = useState<LeaderboardEntry[]>([]);
@@ -329,7 +335,7 @@ export function PlayersModal({
       style={{ backgroundColor: 'rgba(2, 12, 22, 0.9)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="Arkadaşlar ve Hediye"
+      aria-label={L('Arkadaşlar ve Hediye', 'Dostlar və Hədiyyə', 'Friends & Gifts')}
     >
       <div className="w-full max-w-3xl max-h-[90dvh] rounded-2xl border border-sky-300/25 bg-[#072034] flex flex-col overflow-hidden">
         <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-white/10 bg-[#051828]">
@@ -337,10 +343,14 @@ export function PlayersModal({
             <Users className="w-5 h-5 text-sky-300 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display font-bold text-base sm:text-lg text-white leading-tight truncate">
-                Arkadaşlar & Hediye
+                {L('Arkadaşlar & Hediye', 'Dostlar & Hədiyyə', 'Friends & Gifts')}
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/75 truncate">
-                Kapasite: {friendUids.length}/{friendCapacity} · İstekler karşılıklı onayla eklenir
+                {L(
+                  `Kapasite: ${friendUids.length}/${friendCapacity} · İstekler karşılıklı onayla eklenir`,
+                  `Tutum: ${friendUids.length}/${friendCapacity} · İstəklər qarşılıqlı təsdiqlə əlavə olunur`,
+                  `Capacity: ${friendUids.length}/${friendCapacity} · Requests need mutual approval`
+                )}
               </p>
             </div>
           </div>
@@ -348,7 +358,7 @@ export function PlayersModal({
             type="button"
             onClick={onClose}
             className="p-2 rounded-lg text-sky-200 hover:bg-white/10 cursor-pointer shrink-0"
-            aria-label="Kapat"
+            aria-label={L('Kapat', 'Bağla', 'Close')}
           >
             <X className="w-5 h-5" />
           </button>
@@ -365,7 +375,7 @@ export function PlayersModal({
               tab === 'friends' ? 'bg-sky-400 text-[#041824]' : 'text-sky-200 hover:bg-white/10'
             }`}
           >
-            Arkadaşlar ({friendUids.length}/{friendCapacity})
+            {L('Arkadaşlar', 'Dostlar', 'Friends')} ({friendUids.length}/{friendCapacity})
             {incomingReqs.length > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">
                 {incomingReqs.length}
@@ -382,7 +392,7 @@ export function PlayersModal({
               tab === 'search' ? 'bg-sky-400 text-[#041824]' : 'text-sky-200 hover:bg-white/10'
             }`}
           >
-            Ara & Ekle
+            {L('Ara & Ekle', 'Axtar & Əlavə Et', 'Search & Add')}
           </button>
           <button
             type="button"
@@ -392,17 +402,20 @@ export function PlayersModal({
             }`}
           >
             <User className="w-3.5 h-3.5" />
-            Profilim
+            {L('Profilim', 'Profilim', 'Profile')}
           </button>
           <button
             type="button"
             onClick={() => setTab('inbox')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+            className={`relative px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
               tab === 'inbox' ? 'bg-sky-400 text-[#041824]' : 'text-sky-200 hover:bg-white/10'
             }`}
           >
             <Bell className="w-3.5 h-3.5" />
-            Gelen {unreadCount > 0 ? `(${unreadCount})` : ''}
+            {L('Bildirimler', 'Bildirişlər', 'Inbox')}
+            {unreadCount > 0 && (
+              <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" aria-label="unread" />
+            )}
           </button>
         </div>
 
@@ -443,7 +456,7 @@ export function PlayersModal({
                       giftMode === m ? 'bg-amber-400 text-[#041824]' : 'bg-[#092438] text-sky-200'
                     }`}
                   >
-                    {m === 'money' ? 'Para' : m === 'fish' ? 'Balık' : 'Yem'}
+                    {m === 'money' ? L('Para', 'Pul', 'Cash') : m === 'fish' ? L('Balık', 'Balıq', 'Fish') : L('Yem', 'Yem', 'Food')}
                   </button>
                 ))}
               </div>
@@ -515,7 +528,7 @@ export function PlayersModal({
                 className="w-full py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-[#041824] font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                {busy ? 'Gönderiliyor...' : 'Hediye / Para Gönder'}
+                {busy ? L('Gönderiliyor...', 'Göndərilir...', 'Sending...') : L('Hediye / Para Gönder', 'Hədiyyə / Pul Göndər', 'Send Gift / Cash')}
               </button>
             </div>
           )}
@@ -550,7 +563,7 @@ export function PlayersModal({
                             className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-[#041824] text-xs font-bold cursor-pointer inline-flex items-center gap-1"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            Kabul Et
+                            {L('Kabul Et', 'Qəbul Et', 'Accept')}
                           </button>
                           <button
                             type="button"
@@ -559,7 +572,7 @@ export function PlayersModal({
                             className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 border border-red-400/40 text-red-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                           >
                             <X className="w-3.5 h-3.5" />
-                            Reddet
+                            {L('Reddet', 'Rədd Et', 'Reject')}
                           </button>
                         </div>
                       </div>
@@ -633,7 +646,7 @@ export function PlayersModal({
                           className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          Akvaryum
+                          {L('Akvaryum', 'Akvarium', 'Tank')}
                         </button>
                         <button
                           type="button"
@@ -644,7 +657,7 @@ export function PlayersModal({
                           className="px-2.5 py-1.5 rounded-lg bg-amber-400/20 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                         >
                           <Gift className="w-3.5 h-3.5" />
-                          Gönder
+                          {L('Gönder', 'Göndər', 'Send')}
                         </button>
                         <button
                           type="button"
@@ -846,16 +859,16 @@ export function PlayersModal({
                 />
               </div>
               <div className="pt-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleSaveProfile()}
-                  className="w-full py-2.5 rounded-lg bg-emerald-400 text-[#041824] font-bold text-xs cursor-pointer"
-                >
-                  {busy ? 'Kaydediliyor...' : 'Kaydet'}
-                </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSaveProfile()}
+                    className="w-full py-2.5 rounded-lg bg-emerald-400 text-[#041824] font-bold text-xs cursor-pointer"
+                  >
+                    {busy ? L('Kaydediliyor...', 'Saxlanılır...', 'Saving...') : L('Kaydet', 'Saxla', 'Save')}
+                  </button>
+                </div>
               </div>
-            </div>
           )}
 
           {/* INBOX TAB */}
@@ -866,60 +879,76 @@ export function PlayersModal({
                   <button
                     type="button"
                     onClick={() => void handleMarkAllRead()}
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-sky-100 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-xs font-semibold text-rose-100 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <CheckCheck className="w-3.5 h-3.5" />
-                    Tümünü Okundu Yap
+                    {L('Tümünü Okundu Yap', 'Hamısını Oxundu Et', 'Mark All Read')}
                   </button>
                 </div>
               )}
               {loading ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-sky-200 text-sm">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Bildirimler yükleniyor...
+                  {L('Bildirimler yükleniyor...', 'Bildirişlər yüklənir...', 'Loading notifications...')}
                 </div>
               ) : inbox.length === 0 ? (
-                <p className="text-sm text-sky-200/70 text-center py-8">Gelen kutun boş.</p>
+                <p className="text-sm text-sky-200/70 text-center py-8">
+                  {L('Gelen kutun boş.', 'Bildiriş qutun boşdur.', 'No notifications yet.')}
+                </p>
               ) : (
-                inbox.map((evt) => (
-                  <div
-                    key={evt.id}
-                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
-                      evt.read ? 'bg-[#092438]/70 border-white/10' : 'bg-sky-500/15 border-sky-400/45'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm text-white truncate">{evt.title}</div>
-                      <div className="text-xs text-sky-200/80">{evt.detail}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                inbox.map((evt) => {
+                  const markRowRead = async () => {
+                    if (evt.read || !uid) return;
+                    const next = inbox.map((x) => (x.id === evt.id ? { ...x, read: true } : x));
+                    setInbox(next);
+                    onInboxUnreadChange?.(next.filter((x) => !x.read).length);
+                    await markInboxEventRead(uid, evt.id).catch(() => {});
+                  };
+                  return (
+                    <div
+                      key={evt.id}
+                      onClick={() => void markRowRead()}
+                      role={!evt.read ? 'button' : undefined}
+                      tabIndex={!evt.read ? 0 : undefined}
+                      onKeyDown={(e) => {
+                        if (!evt.read && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          void markRowRead();
+                        }
+                      }}
+                      className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 transition-colors ${
+                        evt.read
+                          ? 'bg-[#092438]/70 border-white/10'
+                          : 'bg-rose-500/14 border-rose-400/55 hover:bg-rose-500/20 cursor-pointer'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-sm text-white truncate flex items-center gap-2">
+                          {!evt.read && (
+                            <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="truncate">{evt.title}</span>
+                        </div>
+                        <div className={`text-xs ${evt.read ? 'text-sky-200/75' : 'text-rose-100/90'}`}>
+                          {evt.detail}
+                        </div>
+                      </div>
                       {evt.type === 'friend_request' && (
                         <button
                           type="button"
-                          onClick={() => setTab('friends')}
-                          className="px-2.5 py-1 rounded bg-rose-500/25 border border-rose-400/40 text-[11px] font-bold text-rose-100 cursor-pointer"
-                        >
-                          İsteklere Git
-                        </button>
-                      )}
-                      {!evt.read && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!uid) return;
-                            const next = inbox.map((x) => (x.id === evt.id ? { ...x, read: true } : x));
-                            setInbox(next);
-                            onInboxUnreadChange?.(next.filter((x) => !x.read).length);
-                            await markInboxEventRead(uid, evt.id).catch(() => {});
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void markRowRead();
+                            setTab('friends');
                           }}
-                          className="px-2.5 py-1 rounded bg-white/10 text-[11px] text-sky-100 cursor-pointer shrink-0"
+                          className="px-2.5 py-1 rounded bg-rose-500/30 hover:bg-rose-500/45 border border-rose-400/50 text-[11px] font-bold text-rose-50 cursor-pointer shrink-0"
                         >
-                          Okundu
+                          {L('İsteklere Git', 'İstəklərə Keç', 'View Requests')}
                         </button>
                       )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

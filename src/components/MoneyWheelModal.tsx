@@ -68,6 +68,7 @@ export function MoneyWheelModal({
   onClose,
 }: MoneyWheelModalProps) {
   const t = getText(lang);
+  const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
   const [bet, setBet] = useState<number>(() => Math.min(100, Math.max(25, Math.min(balance, WHEEL_MAX_BET))));
   const [useFreeMode, setUseFreeMode] = useState<boolean>(() => spinStatus.freeRemaining > 0);
   const [rotationDeg, setRotationDeg] = useState(0);
@@ -270,8 +271,8 @@ export function MoneyWheelModal({
                 {t.wheelTitle}
               </h2>
               <p className="text-[11px] sm:text-xs text-sky-200/80 font-mono-num">
-                Bedava: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · Bahisli:{' '}
-                <strong className="text-amber-300">Sınırsız</strong> · Bedava 12 saatte yenilenir
+                {L('Bedava', 'Pulsuz', 'Free')}: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · {L('Bahisli', 'Mərcli', 'Paid')}:{' '}
+                <strong className="text-amber-300">{L('Sınırsız', 'Limitsiz', 'Unlimited')}</strong> · {L('Bedava 12 saatte yenilenir', 'Pulsuz 12 saatdan bir yenilənir', 'Free resets every 12h')}
               </p>
             </div>
           </div>
@@ -351,7 +352,7 @@ export function MoneyWheelModal({
                 }`}
               >
                 <Gift className="w-3.5 h-3.5 shrink-0" />
-                Bedava ({spinStatus.freeRemaining}/{spinStatus.freeMax})
+                {L('Bedava', 'Pulsuz', 'Free')} ({spinStatus.freeRemaining}/{spinStatus.freeMax})
               </button>
               <button
                 type="button"
@@ -367,19 +368,24 @@ export function MoneyWheelModal({
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                Bahisli (Sınırsız)
+                {L('Bahisli (Sınırsız)', 'Mərcli (Limitsiz)', 'Paid (Unlimited)')}
               </button>
             </div>
 
             {activeFree ? (
               <div className="rounded-xl p-3 border border-emerald-400/40 bg-emerald-950/40 text-xs text-emerald-100 text-center">
-                Ücretsiz dönüş: bakiyenden <strong>$0</strong> kesilir, ödül <strong>{formatCoins(spinStatus.freeSpinBet)}</strong> üzerinden hesaplanır!
+                {L(
+                  'Ücretsiz dönüş: bakiyenden $0 kesilir, ödül şu tutar üzerinden hesaplanır:',
+                  'Pulsuz fırlatma: balansından $0 çıxılır, mükafat bu məbləğ üzərindən hesablanır:',
+                  'Free spin: $0 deducted, win calculated from:'
+                )}{' '}
+                <strong>{formatCoins(spinStatus.freeSpinBet)}</strong>!
               </div>
             ) : (
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200/80 mb-1.5 flex items-center justify-between gap-2">
                   <span>{t.wheelBet}</span>
-                  <span className="font-mono-num text-amber-300">Maks {formatCoins(WHEEL_MAX_BET)}</span>
+                  <span className="font-mono-num text-amber-300">{L('Maks', 'Maks', 'Max')} {formatCoins(WHEEL_MAX_BET)}</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {BET_PRESETS.map((amt) => {
@@ -430,11 +436,11 @@ export function MoneyWheelModal({
               <span className="text-sky-200/80">
                 {activeFree ? (
                   <>
-                    Ücret: <strong className="text-emerald-300">$0 (Bedava)</strong>
+                    {L('Ücret', 'Ödəniş', 'Cost')}: <strong className="text-emerald-300">$0 ({L('Bedava', 'Pulsuz', 'Free')})</strong>
                   </>
                 ) : (
                   <>
-                    Bahis: <strong className="text-white">{formatCoins(safeBet)}</strong>
+                    {L('Bahis', 'Mərc', 'Bet')}: <strong className="text-white">{formatCoins(safeBet)}</strong>
                   </>
                 )}
               </span>
@@ -444,7 +450,7 @@ export function MoneyWheelModal({
             {spinStatus.freeRemaining < spinStatus.freeMax && (
               <div className="rounded-xl px-3.5 py-2 border border-emerald-400/35 bg-emerald-950/45 text-emerald-200 text-xs flex items-center justify-center gap-2 font-mono-num">
                 <Clock className="w-3.5 h-3.5 shrink-0" />
-                <span>Bedava dönüş yenilenme: {formatCountdown(liveResetMs)}</span>
+                <span>{L('Bedava dönüş yenilenme', 'Pulsuz fırlatma yenilənməsi', 'Free spins reset in')}: {formatCountdown(liveResetMs)}</span>
               </div>
             )}
 
@@ -467,9 +473,9 @@ export function MoneyWheelModal({
               {spinning
                 ? t.wheelSpinning
                 : allSpinsSpent
-                ? '12 Saat Bekle'
+                ? L('12 Saat Bekle', '12 Saat Gözlə', 'Wait 12h')
                 : activeFree
-                ? 'Ücretsiz Çevir ($0)'
+                ? L('Ücretsiz Çevir ($0)', 'Pulsuz Fırlat ($0)', 'Free Spin ($0)')
                 : `${t.wheelSpin} · ${formatCoins(safeBet)}`}
             </button>
 
@@ -500,7 +506,11 @@ export function MoneyWheelModal({
             )}
 
             <p className="text-[11px] text-sky-200/70 text-center leading-snug">
-              12 saatte 10 bedava · Bahisli sınırsız. Çarpanlar: 0x (%30), 0.5x (%22), 1x (%24), 1.5x (%16), 2x (%4.8), 3x (%2.5), 10x (%0.6), 50x★ (%0.1).
+              {L(
+                '12 saatte 10 bedava · Bahisli sınırsız. Çarpanlar: 0x (%30), 0.5x (%22), 1x (%24), 1.5x (%16), 2x (%4.8), 3x (%2.5), 10x (%0.6), 50x★ (%0.1).',
+                '12 saatda 10 pulsuz · Mərcli limitsiz. Vuranlar: 0x (30%), 0.5x (22%), 1x (24%), 1.5x (16%), 2x (4.8%), 3x (2.5%), 10x (0.6%), 50x★ (0.1%).',
+                '10 free / 12h · Unlimited paid. Odds: 0x (30%), 0.5x (22%), 1x (24%), 1.5x (16%), 2x (4.8%), 3x (2.5%), 10x (0.6%), 50x★ (0.1%).'
+              )}
             </p>
           </div>
         </div>

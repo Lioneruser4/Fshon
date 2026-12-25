@@ -103,6 +103,7 @@ import {
   loadOnlinePlayer,
   loadOpenMarketListings,
   loadOutgoingFriendRequests,
+  markInboxEventRead,
   mergeOnlineDocIntoSave,
   saveOnlinePlayerState,
   sendFriendRequest,
@@ -2072,6 +2073,7 @@ export default function App() {
         <MarketplaceModal
           uid={onlineUid}
           save={save}
+          lang={lang}
           onEnsurePlayerReady={ensurePlayerReady}
           onRefreshOnlineState={refreshOnlineState}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
@@ -2084,6 +2086,7 @@ export default function App() {
         <LeaderboardModal
           uid={onlineUid}
           save={save}
+          lang={lang}
           pendingSentFriendUids={pendingSentFriendUids}
           onSendFriendRequest={(target) => void handleSendFriendRequest(target)}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
@@ -2095,6 +2098,7 @@ export default function App() {
         <PlayersModal
           uid={onlineUid}
           save={save}
+          lang={lang}
           initialTargetPlayer={playersGiftTarget}
           initialGiftMode={playersGiftMode}
           initialTab={playersModalTab}
@@ -2117,6 +2121,7 @@ export default function App() {
 
       {miniGameOpen && (
         <StarCatchModal
+          lang={lang}
           onComplete={handleStarCatchComplete}
           onClose={() => setMiniGameOpen(false)}
         />
@@ -2193,12 +2198,14 @@ export default function App() {
 
               {/* Graphics Quality Selector (Mobile Lag Relief!) */}
               <div className="flex items-center justify-between gap-2 rounded-2xl p-2 bg-white/5 border border-sky-200/12">
-                <span className="text-xs font-semibold text-sky-200/80 pl-2">Grafik</span>
+                <span className="text-xs font-semibold text-sky-200/80 pl-2">
+                  {lang === 'en' ? 'Graphics' : lang === 'az' ? 'Qrafika' : 'Grafik'}
+                </span>
                 <div className="flex items-center gap-1">
                   {([
-                    { id: 'low', label: 'Akıcı' },
-                    { id: 'auto', label: 'Oto' },
-                    { id: 'high', label: 'Yüksek' },
+                    { id: 'low', label: lang === 'en' ? 'Smooth' : lang === 'az' ? 'Axıcı' : 'Akıcı' },
+                    { id: 'auto', label: lang === 'en' ? 'Auto' : lang === 'az' ? 'Avto' : 'Oto' },
+                    { id: 'high', label: lang === 'en' ? 'High' : lang === 'az' ? 'Yüksək' : 'Yüksek' },
                   ] as const).map((opt) => {
                     const active = (save.qualityMode ?? 'auto') === opt.id;
                     return (
@@ -2226,7 +2233,9 @@ export default function App() {
                 className="rounded-2xl px-4 py-3 border border-emerald-400/35 flex items-center justify-between text-xs sm:text-sm"
                 style={{ background: 'linear-gradient(90deg, rgba(6,78,59,0.5) 0%, rgba(16,185,129,0.16) 100%)' }}
               >
-                <span className="font-semibold text-emerald-100/90">Akvaryum Değeri</span>
+                <span className="font-semibold text-emerald-100/90">
+                  {lang === 'en' ? 'Aquarium Value' : lang === 'az' ? 'Akvarium Dəyəri' : 'Akvaryum Değeri'}
+                </span>
                 <span className="font-mono-num font-extrabold text-emerald-300">{formatCoins(tankPortfolioValue)}</span>
               </div>
 
@@ -2250,11 +2259,11 @@ export default function App() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-sky-200 inline-flex items-center gap-1">
                     <Link2 className="w-3.5 h-3.5 text-sky-300" />
-                    Telegram Hesabı
+                    {lang === 'en' ? 'Telegram Account' : lang === 'az' ? 'Telegram Hesabı' : 'Telegram Hesabı'}
                   </span>
                   {save.profile?.id.startsWith('tg_') && (
                     <span className="text-[10px] font-mono-num font-bold text-emerald-300">
-                      Bağlı: {save.profile.telegramId || save.profile.id.replace('tg_', '')}
+                      {lang === 'en' ? 'Linked' : lang === 'az' ? 'Qoşulub' : 'Bağlı'}: {save.profile.telegramId || save.profile.id.replace('tg_', '')}
                     </span>
                   )}
                 </div>
@@ -2277,7 +2286,7 @@ export default function App() {
                     inputMode="numeric"
                     value={pauseTgInput}
                     onChange={(e) => setPauseTgInput(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Telegram ID (ör: 976640409)"
+                    placeholder={lang === 'en' ? 'Telegram ID (e.g. 976640409)' : lang === 'az' ? 'Telegram ID (məs: 976640409)' : 'Telegram ID (ör: 976640409)'}
                     maxLength={20}
                     className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#051828] border border-sky-200/20 text-xs font-mono-num text-white placeholder-sky-200/40 focus:outline-none focus:border-sky-300"
                   />
@@ -2286,7 +2295,7 @@ export default function App() {
                     disabled={pauseTgLinking || pauseTgInput.length < 4}
                     className="px-3 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-[#041824] text-xs font-extrabold disabled:opacity-45 cursor-pointer shrink-0"
                   >
-                    {pauseTgLinking ? '...' : 'Bağla'}
+                    {pauseTgLinking ? '...' : lang === 'en' ? 'Link' : lang === 'az' ? 'Qoş' : 'Bağla'}
                   </button>
                 </form>
               </div>
@@ -2350,44 +2359,74 @@ export default function App() {
         </div>
       )}
 
-      {/* Real-time Recipient Notification Banner */}
+      {/* Real-time Recipient Notification Banner (red until read) */}
       {liveNotification && (
         <div
           key={liveNotification.id}
-          className="fixed left-1/2 -translate-x-1/2 z-[65] w-[92vw] max-w-md rounded-2xl border border-amber-300/60 bg-[#072236] px-4 py-3 flex items-center gap-3"
+          onClick={() => {
+            const evt = liveNotification;
+            const goFriends = evt.type === 'friend_request';
+            setLiveNotification(null);
+            if (onlineUid && !evt.read) {
+              setInboxEvents((prev) => {
+                const next = prev.map((x) => (x.id === evt.id ? { ...x, read: true } : x));
+                setUnreadInboxCount(next.filter((x) => !x.read).length);
+                return next;
+              });
+              void markInboxEventRead(onlineUid, evt.id).catch(() => {});
+            }
+            setPlayersGiftTarget(null);
+            setPlayersModalTab(goFriends ? 'friends' : 'inbox');
+            setPlayersOpen(true);
+          }}
+          className="fixed left-1/2 -translate-x-1/2 z-[65] w-[92vw] max-w-md rounded-2xl border border-rose-400/75 bg-[#2a0c16] px-4 py-3 flex items-center gap-3 cursor-pointer"
           style={{
             top: 'max(14px, calc(env(safe-area-inset-top) + 10px), calc(var(--tg-top-inset, 0px) + 10px))',
-            boxShadow: '0 16px 38px rgba(0,0,0,0.65)',
+            boxShadow: '0 16px 38px rgba(0,0,0,0.68)',
           }}
           role="status"
         >
-          <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/45 flex items-center justify-center shrink-0">
-            <Bell className="w-4 h-4 text-amber-300" />
+          <div className="w-9 h-9 rounded-xl bg-rose-500/25 border border-rose-400/55 flex items-center justify-center shrink-0">
+            <Bell className="w-4 h-4 text-rose-300" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="font-display font-bold text-sm text-white truncate">
-              {liveNotification.title}
+            <div className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
+              <span className="truncate">{liveNotification.title}</span>
             </div>
-            <div className="text-xs text-sky-200/85 truncate">{liveNotification.detail}</div>
+            <div className="text-xs text-rose-100/85 truncate">{liveNotification.detail}</div>
           </div>
           <button
             type="button"
-            onClick={() => {
-              const goFriends = liveNotification.type === 'friend_request';
+            onClick={(e) => {
+              e.stopPropagation();
+              const evt = liveNotification;
+              const goFriends = evt.type === 'friend_request';
               setLiveNotification(null);
+              if (onlineUid && !evt.read) {
+                setInboxEvents((prev) => {
+                  const next = prev.map((x) => (x.id === evt.id ? { ...x, read: true } : x));
+                  setUnreadInboxCount(next.filter((x) => !x.read).length);
+                  return next;
+                });
+                void markInboxEventRead(onlineUid, evt.id).catch(() => {});
+              }
               setPlayersGiftTarget(null);
               setPlayersModalTab(goFriends ? 'friends' : 'inbox');
               setPlayersOpen(true);
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#041824] text-xs font-extrabold cursor-pointer shrink-0"
+            className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-extrabold cursor-pointer shrink-0"
           >
-            Aç
+            {lang === 'en' ? 'Open' : lang === 'az' ? 'Aç' : 'Aç'}
           </button>
           <button
             type="button"
-            onClick={() => setLiveNotification(null)}
-            className="p-1 text-sky-200/80 hover:text-white cursor-pointer shrink-0"
-            aria-label="Bildirimi kapat"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLiveNotification(null);
+            }}
+            className="p-1 text-rose-200/80 hover:text-white cursor-pointer shrink-0"
+            aria-label={lang === 'en' ? 'Dismiss' : lang === 'az' ? 'Bağla' : 'Bildirimi kapat'}
           >
             <X className="w-4 h-4" />
           </button>

@@ -118,6 +118,7 @@ function createSandTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(9, 7);
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -166,6 +167,7 @@ function createReefRockTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -540,17 +542,17 @@ export function createAquarium3D(
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
-    if (currentQualityMode === 'low') return Math.min(raw, isMobileDevice ? 0.75 : 0.85);
-    if (currentQualityMode === 'high') return Math.min(raw, isMobileDevice ? 1.35 : 1.75);
-    return Math.min(raw, isMobileDevice ? 1.0 : 1.5);
+    if (currentQualityMode === 'low') return Math.min(raw, 1.0);
+    if (currentQualityMode === 'high') return Math.min(raw, isMobileDevice ? 2.0 : 2.5);
+    return Math.min(raw, isMobileDevice ? 1.75 : 2.0);
   };
 
   let width = Math.max(320, container.clientWidth || window.innerWidth);
   let height = Math.max(240, container.clientHeight || window.innerHeight);
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl && !isMobileDevice,
-    powerPreference: isMobileDevice ? 'low-power' : 'high-performance',
+    antialias: !isSoftwareGl,
+    powerPreference: 'high-performance',
     stencil: false,
   });
   const BOUNDS = {
@@ -566,11 +568,11 @@ export function createAquarium3D(
 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.28;
   renderer.setPixelRatio(getTargetDpr());
-  // Disable dynamic shadow map on mobile / software GL for smooth FPS!
+  // Smooth soft shadows on desktop for realistic aquarium depth
   renderer.shadowMap.enabled = !isSoftwareGl && !isMobileDevice;
-  renderer.shadowMap.type = THREE.BasicShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -914,54 +916,54 @@ export function createAquarium3D(
     currentLightMode = mode;
     if (mode === 'day') {
       const sBg = customTheme ? customTheme.sceneBg : '#072236';
-      const wBg = customTheme ? customTheme.wallBg : '#0e5885';
+      const wBg = customTheme ? customTheme.wallBg : '#0e6494';
       scene.background = new THREE.Color(sBg);
       backWallMat.color.set(wBg);
-      hemiLight.color.set('#f0f9ff');
-      hemiLight.groundColor.set('#1e3a52');
-      hemiLight.intensity = 1.4;
-      sunKey.color.set('#fffdf5');
-      sunKey.intensity = 1.75;
-      frontFill.intensity = 1.25;
-      reefRim.color.set('#bae6fd');
-      reefRim.intensity = 0.85;
-      tankLedCenter.color.set('#f0f9ff');
-      tankLedCenter.intensity = 14;
+      hemiLight.color.set('#f4fbff');
+      hemiLight.groundColor.set('#1e425e');
+      hemiLight.intensity = 1.65;
+      sunKey.color.set('#fffdf2');
+      sunKey.intensity = 2.25;
+      frontFill.intensity = 1.45;
+      reefRim.color.set('#7dd3fc');
+      reefRim.intensity = 1.15;
+      tankLedCenter.color.set('#f0faff');
+      tankLedCenter.intensity = 18;
       tankLedLeft.color.set('#e0f2fe');
-      tankLedLeft.intensity = 10;
-      tankLedRight.color.set('#fffbeb');
-      tankLedRight.intensity = 10;
+      tankLedLeft.intensity = 13;
+      tankLedRight.color.set('#fef9c3');
+      tankLedRight.intensity = 13;
       hoodLedMat.color.set('#e6f9ff');
       hoodBlueLedMat.color.set('#7dd3fc');
       hoodAccentLedMat.color.set('#fef08a');
-      renderer.toneMappingExposure = 1.05;
+      renderer.toneMappingExposure = 1.28;
     } else if (mode === 'reef') {
       const sCol = new THREE.Color(customTheme ? customTheme.sceneBg : '#05142b');
-      const wCol = new THREE.Color(customTheme ? customTheme.wallBg : '#0b2f5c');
+      const wCol = new THREE.Color(customTheme ? customTheme.wallBg : '#0b3568');
       if (customTheme) {
         sCol.lerp(darkBaseColor, 0.25);
         wCol.lerp(darkBaseColor, 0.28);
       }
       scene.background = sCol;
       backWallMat.color.copy(wCol);
-      hemiLight.color.set('#bfdbfe');
-      hemiLight.groundColor.set('#172554');
-      hemiLight.intensity = 1.25;
-      sunKey.color.set('#dbeafe');
-      sunKey.intensity = 1.5;
-      frontFill.intensity = 1.05;
-      reefRim.color.set('#818cf8');
-      reefRim.intensity = 1.1;
+      hemiLight.color.set('#dbeafe');
+      hemiLight.groundColor.set('#1e3a8a');
+      hemiLight.intensity = 1.5;
+      sunKey.color.set('#e0f2fe');
+      sunKey.intensity = 1.95;
+      frontFill.intensity = 1.25;
+      reefRim.color.set('#67e8f9');
+      reefRim.intensity = 1.35;
       tankLedCenter.color.set('#38bdf8');
-      tankLedCenter.intensity = 18;
+      tankLedCenter.intensity = 22;
       tankLedLeft.color.set('#818cf8');
-      tankLedLeft.intensity = 14;
+      tankLedLeft.intensity = 17;
       tankLedRight.color.set('#22d3ee');
-      tankLedRight.intensity = 14;
+      tankLedRight.intensity = 17;
       hoodLedMat.color.set('#38bdf8');
       hoodBlueLedMat.color.set('#6366f1');
       hoodAccentLedMat.color.set('#e879f9');
-      renderer.toneMappingExposure = 1.06;
+      renderer.toneMappingExposure = 1.26;
     } else {
       // Night moonlight showcase — calm solid deep navy backdrop so glowing fish & lit decor stand out!
       const sCol = new THREE.Color(customTheme ? customTheme.sceneBg : '#030a16');
@@ -972,24 +974,24 @@ export function createAquarium3D(
       }
       scene.background = sCol;
       backWallMat.color.copy(wCol);
-      hemiLight.color.set('#93c5fd');
+      hemiLight.color.set('#bfdbfe');
       hemiLight.groundColor.set('#0f172a');
-      hemiLight.intensity = 0.95;
-      sunKey.color.set('#bfdbfe');
-      sunKey.intensity = 1.05;
-      frontFill.intensity = 0.72;
+      hemiLight.intensity = 1.15;
+      sunKey.color.set('#dbeafe');
+      sunKey.intensity = 1.35;
+      frontFill.intensity = 0.9;
       reefRim.color.set('#60a5fa');
-      reefRim.intensity = 0.9;
+      reefRim.intensity = 1.15;
       tankLedCenter.color.set('#60a5fa');
-      tankLedCenter.intensity = 12;
+      tankLedCenter.intensity = 15;
       tankLedLeft.color.set('#818cf8');
-      tankLedLeft.intensity = 9;
+      tankLedLeft.intensity = 12;
       tankLedRight.color.set('#fde68a');
-      tankLedRight.intensity = 9;
+      tankLedRight.intensity = 12;
       hoodLedMat.color.set('#60a5fa');
       hoodBlueLedMat.color.set('#3b82f6');
       hoodAccentLedMat.color.set('#fbbf24');
-      renderer.toneMappingExposure = 1.08;
+      renderer.toneMappingExposure = 1.22;
     }
   };
 
@@ -2779,8 +2781,6 @@ export function createAquarium3D(
     const targetFrameMs = isSoftwareGl
       ? 80
       : currentQualityMode === 'low'
-      ? 42
-      : isMobileDevice && currentQualityMode === 'auto'
       ? 33
       : 0;
     if (targetFrameMs > 0 && lastRenderAt > 0 && now - lastRenderAt < targetFrameMs - 2) {
@@ -2834,7 +2834,7 @@ export function createAquarium3D(
     setQualityMode(mode) {
       currentQualityMode = mode;
       renderer.setPixelRatio(getTargetDpr());
-      renderer.shadowMap.enabled = !isSoftwareGl && mode === 'high' && !isMobileDevice;
+      renderer.shadowMap.enabled = !isSoftwareGl && mode !== 'low' && !isMobileDevice;
       renderer.setSize(width, height);
     },
     setSuspended(nextSuspended) {
