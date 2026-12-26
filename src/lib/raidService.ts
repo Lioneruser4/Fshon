@@ -226,6 +226,21 @@ export async function performPlayerRaid(params: {
   delete victimUpgrades.__raidReport;
   victimUpgrades.__raidEggs = remainingEggs;
   victimUpgrades.__raidReport = res.report;
+  const prevAttackersRaw =
+    victimUpgrades.__raidAttackers && typeof victimUpgrades.__raidAttackers === 'object'
+      ? (victimUpgrades.__raidAttackers as Record<string, unknown>)
+      : {};
+  const nextAttackers: Record<string, number> = {};
+  for (const [k, v] of Object.entries(prevAttackersRaw)) {
+    if (typeof k === 'string' && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      nextAttackers[k] = v;
+    }
+  }
+  nextAttackers[attackerUid] = Math.max(nextAttackers[attackerUid] ?? 0, nowMs);
+  const attackerEntries = Object.entries(nextAttackers)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 100);
+  victimUpgrades.__raidAttackers = Object.fromEntries(attackerEntries);
 
   try {
     await updateDoc(doc(db, 'players', targetUid), {

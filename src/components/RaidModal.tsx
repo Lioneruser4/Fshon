@@ -18,7 +18,9 @@ import {
   getFishSellValue,
   getAutoRaidSquad,
   getRaidBlockReason,
+  getRaidDailyStatus,
   isRaidAggressiveFish,
+  isRevengeRaidTarget,
   isTargetOnline,
   type RaidResult,
 } from '../game/rules';
@@ -107,6 +109,8 @@ export function RaidModal({
     [save.fish, save.storedFish]
   );
 
+  const isRevenge = isRevengeRaidTarget(save, target.uid);
+  const dailyRaid = getRaidDailyStatus(save);
   const blockReason = useMemo(() => {
     if (!info) return null;
     return getRaidBlockReason(save, info.snapshot);
@@ -246,6 +250,20 @@ export function RaidModal({
                         {targetOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
                         {targetOnline ? L('Çevrimiçi', 'Onlayn', 'Online') : L('Çevrimdışı', 'Oflayn', 'Offline')}
                       </span>
+                      {isRevenge ? (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold inline-flex items-center gap-1 border bg-amber-500/20 border-amber-300/60 text-amber-200">
+                          <Swords className="w-3 h-3" />
+                          {L('Karşı Saldırı · Limitsiz', 'Əks Hücum · Limitsiz', 'Revenge · Unlimited')}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 border bg-sky-500/15 border-sky-300/40 text-sky-100">
+                          {L(
+                            `Günlük hak: ${dailyRaid.remaining}/${dailyRaid.limit}`,
+                            `Günlük haqq: ${dailyRaid.remaining}/${dailyRaid.limit}`,
+                            `Daily left: ${dailyRaid.remaining}/${dailyRaid.limit}`
+                          )}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-sky-200/65 leading-snug">
                       {L(
@@ -305,6 +323,8 @@ export function RaidModal({
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Swords className="w-4 h-4" />}
                 {busy
                   ? L('Saldırı hazırlanıyor...', 'Hücum hazırlanır...', 'Preparing attack...')
+                  : isRevenge
+                  ? L('Karşı Saldır! (Limitsiz)', 'Əks Hücum! (Limitsiz)', 'Revenge Attack! (Unlimited)')
                   : L('Saldır!', 'Hücum et!', 'Attack!')}
               </button>
             </>
@@ -445,19 +465,6 @@ export function RaidModal({
                   </div>
                 )}
               </div>
-
-              {result.richAfter && (
-                <div className="rounded-xl border border-amber-300/45 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    {L(
-                      `Çok zenginsin: ${Math.max(1, Math.round((result.cooldownUntil - Date.now()) / 3600000))} saat saldırı molası. Güç dengesi için balıkların daha zayıf savaştı.`,
-                      `Çox zənginsən: ${Math.max(1, Math.round((result.cooldownUntil - Date.now()) / 3600000))} saat hücum fasiləsi. Güc balansı üçün balıqların daha zəif döyüşdü.`,
-                      `You are very rich: ${Math.max(1, Math.round((result.cooldownUntil - Date.now()) / 3600000))} hour attack break. Your fish fought weaker for balance.`
-                    )}
-                  </span>
-                </div>
-              )}
 
               <button
                 type="button"

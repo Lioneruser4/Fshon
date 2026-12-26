@@ -260,7 +260,26 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     fish,
     storedFish,
     pendingFish: (state.pendingFish ?? []).slice(0, 50).map(compactFishForCloud),
-    upgrades: state.upgrades ?? {},
+    upgrades: (() => {
+      const baseUp = state.upgrades && typeof state.upgrades === 'object' ? { ...(state.upgrades as Record<string, unknown>) } : {};
+      if (state.raidAttackers && Object.keys(state.raidAttackers).length > 0) {
+        const prev =
+          baseUp.__raidAttackers && typeof baseUp.__raidAttackers === 'object'
+            ? (baseUp.__raidAttackers as Record<string, unknown>)
+            : {};
+        const merged: Record<string, number> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (typeof k === 'string' && typeof v === 'number' && Number.isFinite(v) && v > 0) merged[k] = v;
+        }
+        for (const [k, v] of Object.entries(state.raidAttackers)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v > 0) merged[k] = Math.max(merged[k] ?? 0, v);
+        }
+        baseUp.__raidAttackers = Object.fromEntries(
+          Object.entries(merged).sort((a, b) => b[1] - a[1]).slice(0, 100)
+        );
+      }
+      return baseUp;
+    })(),
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
     wheelSpinsUsedInWindow: Math.max(0, Math.min(1_000_000, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
     wheelFreeSpins: Math.max(0, Math.min(10, Math.floor(state.wheelFreeSpins ?? 10))),
@@ -427,6 +446,20 @@ export function mergeOnlineDocIntoSave(
     onlineUpgrades && onlineUpgrades.__raidReport && typeof onlineUpgrades.__raidReport === 'object'
       ? (onlineUpgrades.__raidReport as RaidReport)
       : undefined;
+  const mergedRaidAttackers: Record<string, number> = { ...(base.raidAttackers ?? {}) };
+  if (onlineUpgrades && onlineUpgrades.__raidAttackers && typeof onlineUpgrades.__raidAttackers === 'object') {
+    for (const [k, v] of Object.entries(onlineUpgrades.__raidAttackers as Record<string, unknown>)) {
+      if (typeof k === 'string' && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        mergedRaidAttackers[k] = Math.max(mergedRaidAttackers[k] ?? 0, v);
+      }
+    }
+  }
+  if (cloudRaidReport?.attackerUid && typeof cloudRaidReport.attackedAt === 'number' && cloudRaidReport.attackedAt > 0) {
+    mergedRaidAttackers[cloudRaidReport.attackerUid] = Math.max(
+      mergedRaidAttackers[cloudRaidReport.attackerUid] ?? 0,
+      cloudRaidReport.attackedAt
+    );
+  }
 
   return {
     ...base,
@@ -475,6 +508,7 @@ export function mergeOnlineDocIntoSave(
       ? (onlineData.pendingFish as OwnedFish[]).map(expandFishFromCloud)
       : base.pendingFish ?? [],
     pendingRaidReport: cloudRaidReport ?? base.pendingRaidReport ?? null,
+    raidAttackers: mergedRaidAttackers,
     upgrades:
       onlineUpgrades
         ? (onlineUpgrades as unknown as GameSaveData['upgrades'])

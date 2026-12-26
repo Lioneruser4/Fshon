@@ -2346,13 +2346,47 @@ export function createTradeUp(
 
 export const RAID_SQUAD_SIZE = 5;
 export const RAID_MIN_TARGET_FISH_VALUE = 100_000;
-export const RAID_SAME_TARGET_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const RAID_DAILY_ATTACK_LIMIT = 5;
+export const RAID_SAME_TARGET_COOLDOWN_MS = 0; // legacy export kept for compatibility
 export const RAID_ONLINE_WINDOW_MS = 60 * 1000;
 export const RAID_RICH_WEALTH_THRESHOLD = 800_000;
-export const RAID_RICH_DAILY_ATTACK_LIMIT = 5;
-export const RAID_RICH_COOLDOWN_MS = Math.round((24 * 60 * 60 * 1000) / RAID_RICH_DAILY_ATTACK_LIMIT);
+export const RAID_RICH_DAILY_ATTACK_LIMIT = RAID_DAILY_ATTACK_LIMIT;
+export const RAID_RICH_COOLDOWN_MS = 0; // hourly cooldown completely removed per user request
 export const RAID_EGG_LOOT_RATE = 0.5;
 export const RAID_FISH_LOOT_RATE = 0.2;
+
+export function getRaidDayKey(nowMs = Date.now()): string {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getRaidDailyStatus(
+  state: GameSaveData,
+  nowMs = Date.now()
+): { day: string; used: number; limit: number; remaining: number } {
+  const day = getRaidDayKey(nowMs);
+  const used = state.raidDailyDay === day ? Math.max(0, Math.floor(state.raidDailyCount ?? 0)) : 0;
+  return {
+    day,
+    used,
+    limit: RAID_DAILY_ATTACK_LIMIT,
+    remaining: Math.max(0, RAID_DAILY_ATTACK_LIMIT - used),
+  };
+}
+
+/**
+ * Returns true if the target attacked ME more recently than my last attack on THEM.
+ * Revenge attacks bypass the 5/day limit indefinitely (ping-pong allowed forever!).
+ */
+export function isRevengeRaidTarget(attackerState: GameSaveData, targetUid: string): boolean {
+  if (!targetUid) return false;
+  const incomingAt = attackerState.raidAttackers?.[targetUid] ?? 0;
+  const myLastAttackAt = attackerState.raidTargets?.[targetUid] ?? 0;
+  return incomingAt > 0 && incomingAt > myLastAttackAt;
+}
 const RAID_PREDATOR_RE =
   /piranha|swordfish|marlin|sailfish|lionfish|moray|eel|orca|megalodon|kraken|leviathan|viper|shark|hammerhead|barracuda/i;
 
@@ -2446,12 +2480,6 @@ export function getRaidBlockReason(
   target: Pick<RaidTargetSnapshot, 'uid' | 'onlineAt' | 'fish' | 'storedFish'>,
   nowMs = Date.now()
 ): string | null {
-  const formatLeft = (ms: number): string => {
-    const totalMin = Math.max(1, Math.floor(ms / 60000));
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    return h > 0 ? `${h} sa ${m} dk` : `${m} dk`;
-  };
   const targetValue = getOwnedFishTotalValue(target.fish, target.storedFish ?? []);
   if (targetValue < RAID_MIN_TARGET_FISH_VALUE) {
     return `Toplam balık değeri ${formatShortPrice(RAID_MIN_TARGET_FISH_VALUE).replace('$', '')}$ altındaki oyunculara saldırılamaz.`;
@@ -2462,13 +2490,13 @@ export function getRaidBlockReason(
   if (target.fish.length === 0) {
     return 'Rakibin akvaryumunda balık yok.';
   }
-  const cooldownUntil = attackerState.raidCooldownUntil ?? 0;
-  if (cooldownUntil > nowMs) {
-    return `Saldırı molası: ${formatLeft(cooldownUntil - nowMs)} sonra tekrar saldırabilirsin.`;
-  }
-  const lastAtk = attackerState.raidTargets?.[target.uid] ?? 0;
-  if (lastAtk > 0 && nowMs - lastAtk < RAID_SAME_TARGET_COOLDOWN_MS) {
-    return `Bu hesaba günde 1 kez saldırabilirsin. Kalan: ${formatLeft(RAID_SAME_TARGET_COOLDOWN_MS - (nowMs - lastAtk))}.`;
+  // No hourly cooldown! Only 5 normal attacks per day — unlimited revenge if target attacked me!
+  const isRevenge = isRevengeRaidTarget(attackerState, target.uid);
+  if (!isRevenge) {
+    const daily = getRaidDailyStatus(attackerState, nowMs);
+    if (daily.remaining <= 0) {
+      return `Günlük saldırı limitin doldu (${daily.used}/${daily.limit}). Yarın tekrar saldırabilir veya sana saldıranlara limitsiz karşı saldırı yapabilirsin.`;
+    }
   }
   const availableAttackerFish = [...attackerState.fish, ...(attackerState.storedFish ?? [])];
   if (availableAttackerFish.length === 0) {
@@ -2705,7 +2733,7 @@ export function executeRaid(
     };
   }
 
-  // Same-target cooldown (24h).
+  // Track last attack timestamp per target (used for ping-pong revenge check)
   const prevTargets = attackerState.raidTargets ?? {};
   const nextTargets: Record<string, number> = {};
   for (const [k, v] of Object.entries(prevTargets)) {
@@ -2716,13 +2744,17 @@ export function executeRaid(
   const cappedTargets: Record<string, number> = {};
   for (const k of targetKeys) cappedTargets[k] = nextTargets[k];
 
-  // Rich attacker balancing: if still rich after the raid, a 6-10 hour attack break starts.
-  const richAfter = getPlayerWealth(nextState) >= RAID_RICH_WEALTH_THRESHOLD;
-  const cooldownUntil = richAfter ? nowMs + RAID_RICH_COOLDOWN_MS : 0;
+  // Daily 5-attack counter — unlimited revenge attacks do NOT consume daily quota!
+  const isRevenge = isRevengeRaidTarget(attackerState, target.uid);
+  const daily = getRaidDailyStatus(attackerState, nowMs);
+  const nextDailyCount = isRevenge ? daily.used : daily.used + 1;
+  const cooldownUntil = 0;
   nextState = {
     ...nextState,
     raidTargets: cappedTargets,
-    raidCooldownUntil: richAfter ? cooldownUntil : 0,
+    raidDailyDay: daily.day,
+    raidDailyCount: nextDailyCount,
+    raidCooldownUntil: 0,
     raidSquad: getRaidSquadFish(nextState).map((f) => f.uid),
   };
 
@@ -2767,7 +2799,7 @@ export function executeRaid(
     lootedDefenderFish: lootedLites,
     lootedEggUids: report.lootedEggUids,
     lootedDecorIds: report.lootedDecorIds,
-    richAfter,
+    richAfter: false,
     cooldownUntil,
     report,
     newState: nextState,
@@ -2845,6 +2877,10 @@ export function applyIncomingRaidReport(state: GameSaveData, rawReport: unknown)
     )
   );
 
+  const nextAttackers: Record<string, number> = { ...(state.raidAttackers ?? {}) };
+  if (report.attackerUid && report.attackedAt > 0) {
+    nextAttackers[report.attackerUid] = Math.max(nextAttackers[report.attackerUid] ?? 0, report.attackedAt);
+  }
   return {
     ...state,
     fish: state.fish.filter((f) => !removedFishUids.has(f.uid)),
@@ -2859,6 +2895,7 @@ export function applyIncomingRaidReport(state: GameSaveData, rawReport: unknown)
       : state.decorTransforms,
     carcasses: [...state.carcasses, ...carcasses].slice(-MAX_TANK_CARCASSES),
     raidSquad: (state.raidSquad ?? []).filter((uid) => !removedFishUids.has(uid)),
+    raidAttackers: nextAttackers,
     totalFishDied: state.totalFishDied + report.deadFish.length,
     lastRaidHandledAt: report.attackedAt,
     pendingRaidReport: report,
@@ -3235,10 +3272,21 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
       }
       return out;
     })(),
-    raidCooldownUntil:
-      typeof obj.raidCooldownUntil === 'number' && Number.isFinite(obj.raidCooldownUntil)
-        ? Math.max(0, obj.raidCooldownUntil)
+    raidAttackers: (() => {
+      const out: Record<string, number> = {};
+      if (obj.raidAttackers && typeof obj.raidAttackers === 'object') {
+        for (const [k, v] of Object.entries(obj.raidAttackers as Record<string, unknown>)) {
+          if (typeof k === 'string' && typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+        }
+      }
+      return out;
+    })(),
+    raidDailyDay: typeof obj.raidDailyDay === 'string' ? obj.raidDailyDay : undefined,
+    raidDailyCount:
+      typeof obj.raidDailyCount === 'number' && Number.isFinite(obj.raidDailyCount)
+        ? Math.max(0, Math.floor(obj.raidDailyCount))
         : 0,
+    raidCooldownUntil: 0,
     lastRaidHandledAt:
       typeof obj.lastRaidHandledAt === 'number' && Number.isFinite(obj.lastRaidHandledAt)
         ? Math.max(0, obj.lastRaidHandledAt)

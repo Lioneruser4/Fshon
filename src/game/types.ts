@@ -335,10 +335,13 @@ export interface GameSaveData {
   qualityMode?: 'auto' | 'low' | 'high';
   lastIncomeClaimAt?: number;
   lastUpkeepDay?: string | null;
-  // Raid mode (local only unless noted)
+  // Raid mode
   raidSquad?: string[]; // persistent attacker squad fish uids (max 5)
-  raidTargets?: Record<string, number>; // targetUid -> last attack ms (24h same-target cooldown)
-  raidCooldownUntil?: number; // rich-player attack break (6-10h)
+  raidTargets?: Record<string, number>; // targetUid -> newest timestamp I attacked them
+  raidAttackers?: Record<string, number>; // attackerUid -> newest timestamp they attacked me (unlimited revenge!)
+  raidDailyDay?: string; // YYYY-MM-DD local calendar day for daily limit
+  raidDailyCount?: number; // non-revenge attacks used today (max 5)
+  raidCooldownUntil?: number; // legacy field (unused — hourly cooldown removed)
   lastRaidHandledAt?: number; // newest incoming report already applied
   pendingRaidReport?: RaidReport | null; // unread incoming attack banner
   pendingWheelWin?: { ticketId: string; winAmount: number; bet: number; multiplier: number } | null;
