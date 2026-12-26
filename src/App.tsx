@@ -309,6 +309,7 @@ export default function App() {
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<Aquarium3DController | null>(null);
+  const [sceneFailed, setSceneFailed] = useState(false);
   const saveRef = useRef<GameSaveData>(save);
   const screenRef = useRef<GameScreenState>(screenState);
   const feedModeRef = useRef<boolean>(feedMode);
@@ -1110,30 +1111,41 @@ export default function App() {
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
-    const ctrl = createAquarium3D(
-      container,
-      {
-        onFishClick: handleFishClickInWorld,
-        onEggClick: handleEggClickInWorld,
-        onCarcassClick: handleCarcassClick,
-        onWaterTapFeed: handleWaterTapFeed,
-        onFishFedWithFood: handleFishFedWithFood,
-        onSharkAttack: handleSharkAttack,
-        onFishFight: handleFishFight,
-        onDecorSelect: handleDecorSelectInWorld,
-        onDecorMove: handleDecorMoveInWorld,
-        onPearlClick: handlePearlClick,
-      },
-      saveRef.current.fish,
-      saveRef.current.eggs,
-      saveRef.current.carcasses,
-      saveRef.current.activeDecorIds,
-      saveRef.current.decorTransforms,
-      screenRef.current
-    );
+    let ctrl: Aquarium3DController | null = null;
+    try {
+      ctrl = createAquarium3D(
+        container,
+        {
+          onFishClick: handleFishClickInWorld,
+          onEggClick: handleEggClickInWorld,
+          onCarcassClick: handleCarcassClick,
+          onWaterTapFeed: handleWaterTapFeed,
+          onFishFedWithFood: handleFishFedWithFood,
+          onSharkAttack: handleSharkAttack,
+          onFishFight: handleFishFight,
+          onDecorSelect: handleDecorSelectInWorld,
+          onDecorMove: handleDecorMoveInWorld,
+          onPearlClick: handlePearlClick,
+        },
+        saveRef.current.fish,
+        saveRef.current.eggs,
+        saveRef.current.carcasses,
+        saveRef.current.activeDecorIds,
+        saveRef.current.decorTransforms,
+        screenRef.current
+      );
+    } catch (e) {
+      console.error('3D scene failed to init', e);
+      setSceneFailed(true);
+      return;
+    }
+    if (!ctrl) {
+      setSceneFailed(true);
+      return;
+    }
     sceneRef.current = ctrl;
     return () => {
-      ctrl.dispose();
+      sceneRef.current?.dispose();
       sceneRef.current = null;
     };
   }, [
@@ -2144,6 +2156,11 @@ export default function App() {
         data-testid="aquarium-canvas-mount"
         className="fixed inset-0 w-full h-full"
       />
+      {sceneFailed && (
+        <div className="fixed inset-0 flex items-center justify-center text-sky-100/70 text-sm">
+          3D akvaryum bu cihazda açılamadı. Menüler kullanılabilir.
+        </div>
+      )}
 
       {showLoading && <LoadingScreen durationMs={3000} onDone={() => setShowLoading(false)} />}
 
