@@ -23,8 +23,15 @@ import {
   MarketListingDoc,
   MarketOfferDoc,
 } from '../game/onlineTypes';
-import { BASE_FRIEND_SLOTS, FRIEND_SLOT_STEP, calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
-import { GameSaveData, OwnedFish, RaidReport, RarityId } from '../game/types';
+import {
+  BASE_FRIEND_SLOTS,
+  FRIEND_SLOT_STEP,
+  applyIncomingRaidReport,
+  calculateNetWorth,
+  getFishSellValue,
+  makeUid,
+} from '../game/rules';
+import { GameSaveData, OwnedFish, RaidReport, RarityId, TankCarcass } from '../game/types';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function cleanUsername(raw?: string | null): string {
@@ -58,6 +65,31 @@ export function getCloudRaidEggsFromDoc(data: Record<string, unknown> | null | u
   if (up && Array.isArray(up.__raidEggs)) return up.__raidEggs as unknown[];
   if (Array.isArray(data.eggs)) return data.eggs as unknown[];
   return [];
+}
+
+export function getCloudRaidCarcassesFromDoc(data: Record<string, unknown> | null | undefined): TankCarcass[] {
+  if (!data) return [];
+  const up = data.upgrades && typeof data.upgrades === 'object' ? (data.upgrades as Record<string, unknown>) : null;
+  const rawList = up && Array.isArray(up.__raidCarcasses) ? (up.__raidCarcasses as unknown[]) : [];
+  const out: TankCarcass[] = [];
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    if (typeof r.uid !== 'string' || !r.uid || typeof r.speciesId !== 'string' || !r.speciesId) continue;
+    const causeRaw = typeof r.cause === 'string' ? r.cause : 'fight';
+    const cause = (causeRaw === 'shark' || causeRaw === 'starvation' ? causeRaw : 'fight') as TankCarcass['cause'];
+    const rawY = typeof r.y === 'number' && Number.isFinite(r.y) ? r.y : 0.56;
+    out.push({
+      uid: r.uid,
+      speciesId: r.speciesId,
+      cause,
+      growth: typeof r.growth === 'number' && Number.isFinite(r.growth) ? Math.max(0.5, Math.min(2.5, r.growth)) : 1,
+      x: typeof r.x === 'number' && Number.isFinite(r.x) ? Math.max(0.1, Math.min(0.9, r.x)) : 0.5,
+      y: Math.max(0.46, Math.min(0.82, rawY)),
+      createdAt: typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : Date.now(),
+    });
+  }
+  return out.slice(-24);
 }
 
 export function computeFishNetWorthFromDoc(data: { fish?: unknown; storedFish?: unknown } | Record<string, unknown>): number {
@@ -262,6 +294,16 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     pendingFish: (state.pendingFish ?? []).slice(0, 50).map(compactFishForCloud),
     upgrades: (() => {
       const baseUp = state.upgrades && typeof state.upgrades === 'object' ? { ...(state.upgrades as Record<string, unknown>) } : {};
+      if (state.lastRaidHandledAt && state.lastRaidHandledAt > 0) {
+        const prevHandled = typeof baseUp.__raidHandledAt === 'number' ? baseUp.__raidHandledAt : 0;
+        baseUp.__raidHandledAt = Math.max(prevHandled, state.lastRaidHandledAt);
+        if (Array.isArray(baseUp.__raidCarcasses)) {
+          const liveIds = new Set((state.carcasses ?? []).map((c) => c.uid));
+          baseUp.__raidCarcasses = (baseUp.__raidCarcasses as Array<Record<string, unknown>>).filter(
+            (c) => typeof c?.uid === 'string' && liveIds.has(c.uid)
+          );
+        }
+      }
       if (state.raidAttackers && Object.keys(state.raidAttackers).length > 0) {
         const prev =
           baseUp.__raidAttackers && typeof baseUp.__raidAttackers === 'object'
@@ -461,8 +503,13 @@ export function mergeOnlineDocIntoSave(
     );
   }
 
-  return {
+  const cloudHandledAt =
+    onlineUpgrades && typeof onlineUpgrades.__raidHandledAt === 'number' && Number.isFinite(onlineUpgrades.__raidHandledAt)
+      ? onlineUpgrades.__raidHandledAt
+      : 0;
+  const mergedState: GameSaveData = {
     ...base,
+    lastRaidHandledAt: Math.max(base.lastRaidHandledAt ?? 0, cloudHandledAt),
     profile: {
       id: base.profile?.id || String(onlineData.uid || 'online'),
       name: displayName,
@@ -507,12 +554,19 @@ export function mergeOnlineDocIntoSave(
     pendingFish: Array.isArray(onlineData.pendingFish)
       ? (onlineData.pendingFish as OwnedFish[]).map(expandFishFromCloud)
       : base.pendingFish ?? [],
-    pendingRaidReport: cloudRaidReport ?? base.pendingRaidReport ?? null,
+    pendingRaidReport: base.pendingRaidReport ?? null,
     raidAttackers: mergedRaidAttackers,
-    upgrades:
-      onlineUpgrades
-        ? (onlineUpgrades as unknown as GameSaveData['upgrades'])
-        : base.upgrades,
+    upgrades: (() => {
+      const baseSeenAnn = (base.upgrades as Record<string, unknown> | undefined)?.__seenAnnId;
+      if (onlineUpgrades) {
+        const merged = { ...onlineUpgrades };
+        if (typeof merged.__seenAnnId !== 'string' && typeof baseSeenAnn === 'string' && baseSeenAnn) {
+          merged.__seenAnnId = baseSeenAnn;
+        }
+        return merged as unknown as GameSaveData['upgrades'];
+      }
+      return base.upgrades;
+    })(),
     wheelWindowStartAt:
       typeof onlineData.wheelWindowStartAt === 'number' ? onlineData.wheelWindowStartAt : base.wheelWindowStartAt,
     wheelSpinsUsedInWindow:
@@ -575,6 +629,11 @@ export function mergeOnlineDocIntoSave(
     bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
     lastTickAt: keepLocalProgress ? base.lastTickAt : Date.now(),
   };
+
+  if (cloudRaidReport) {
+    return applyIncomingRaidReport(mergedState, cloudRaidReport);
+  }
+  return mergedState;
 }
 
 export async function updateTelegramVisibility(
@@ -1111,28 +1170,42 @@ export async function sendFriendRequest(
 export async function acceptFriendRequest(
   actorUid: string,
   requestId: string
-): Promise<{ friendUid: string; friendName: string }> {
+): Promise<{ friendUid: string; friendName: string; alreadyResolved?: boolean }> {
   const reqRef = doc(db, 'friendRequests', requestId);
   let fromUid = '';
   let fromName = 'Kaptan';
   let toName = 'Kaptan';
   let toUsername = '';
+  let alreadyResolved = false;
 
   try {
     await runTransaction(db, async (tx) => {
       const rSnap = await tx.get(reqRef);
-      if (!rSnap.exists()) throw new Error('Arkadaşlık isteği bulunamadı.');
+      if (!rSnap.exists()) {
+        // Request was already accepted/cancelled/deleted elsewhere — clean resolution!
+        alreadyResolved = true;
+        return;
+      }
       const rData = rSnap.data();
       if (rData.toUid !== actorUid) throw new Error('Bu isteği sadece alıcı kabul edebilir.');
-      if (rData.status !== 'pending') throw new Error('Bu istek artık beklemede değil.');
-
-      fromUid = String(rData.fromUid);
+      fromUid = String(rData.fromUid || '');
       fromName = String(rData.fromName || 'Kaptan');
+      if (rData.status !== 'pending') {
+        // Clean up orphaned non-pending request document so it never stays stuck
+        tx.delete(reqRef);
+        alreadyResolved = true;
+        return;
+      }
+
       const fromRef = doc(db, 'players', fromUid);
       const toRef = doc(db, 'players', actorUid);
       const fSnap = await tx.get(fromRef);
       const tSnap = await tx.get(toRef);
-      if (!fSnap.exists() || !tSnap.exists()) throw new Error('Oyuncu profili bulunamadı.');
+      if (!fSnap.exists() || !tSnap.exists()) {
+        tx.delete(reqRef);
+        alreadyResolved = true;
+        return;
+      }
 
       const fData = fSnap.data();
       const tData = tSnap.data();
@@ -1141,6 +1214,14 @@ export async function acceptFriendRequest(
 
       const fFriends = Array.isArray(fData.friendUids) ? [...(fData.friendUids as string[])] : [];
       const tFriends = Array.isArray(tData.friendUids) ? [...(tData.friendUids as string[])] : [];
+      const alreadyBothFriends = tFriends.includes(fromUid) && fFriends.includes(actorUid);
+
+      if (alreadyBothFriends) {
+        tx.delete(reqRef);
+        alreadyResolved = true;
+        return;
+      }
+
       const fCap = BASE_FRIEND_SLOTS + Math.max(0, Math.floor(Number(fData.friendSlotUpgrades || 0))) * FRIEND_SLOT_STEP;
       const tCap = BASE_FRIEND_SLOTS + Math.max(0, Math.floor(Number(tData.friendSlotUpgrades || 0))) * FRIEND_SLOT_STEP;
 
@@ -1159,17 +1240,27 @@ export async function acceptFriendRequest(
       tx.update(fromRef, { friendUids: fFriends, updatedAt: serverTimestamp() });
     });
 
-    void pushInboxEventSafe(fromUid, {
-      type: 'friend_accepted',
-      fromUid: actorUid,
-      fromName: toName,
-      fromUsername: toUsername,
-      title: `Arkadaşlık Kabul Edildi!`,
-      detail: `${toName} arkadaşlık isteğini kabul etti.`,
-      amount: 0,
-    });
+    // Always invalidate request caches so stale notifications never reappear!
+    incomingFriendReqCache.delete(actorUid);
+    incomingReqFetchedAt.delete(actorUid);
+    if (fromUid) {
+      outgoingFriendReqCache.delete(fromUid);
+      outgoingReqFetchedAt.delete(fromUid);
+    }
 
-    return { friendUid: fromUid, friendName: fromName };
+    if (!alreadyResolved && fromUid) {
+      void pushInboxEventSafe(fromUid, {
+        type: 'friend_accepted',
+        fromUid: actorUid,
+        fromName: toName,
+        fromUsername: toUsername,
+        title: `Arkadaşlık Kabul Edildi!`,
+        detail: `${toName} arkadaşlık isteğini kabul etti.`,
+        amount: 0,
+      });
+    }
+
+    return { friendUid: fromUid, friendName: fromName, alreadyResolved };
   } catch (err) {
     if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
     handleFirestoreError(err, OperationType.WRITE, `friendRequests/${requestId}`);
@@ -1185,16 +1276,96 @@ export async function rejectOrCancelFriendRequest(
   try {
     await runTransaction(db, async (tx) => {
       const rSnap = await tx.get(reqRef);
-      if (!rSnap.exists()) throw new Error('İstek bulunamadı.');
+      if (!rSnap.exists()) return;
       const rData = rSnap.data();
-      if (rData.status !== 'pending') throw new Error('İstek zaten sonuçlanmış.');
       if (mode === 'reject' && rData.toUid !== actorUid) throw new Error('Yetkin yok.');
       if (mode === 'cancel' && rData.fromUid !== actorUid) throw new Error('Yetkin yok.');
       tx.delete(reqRef);
     });
+    incomingFriendReqCache.delete(actorUid);
+    incomingReqFetchedAt.delete(actorUid);
+    outgoingFriendReqCache.delete(actorUid);
+    outgoingReqFetchedAt.delete(actorUid);
   } catch (err) {
     if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
     handleFirestoreError(err, OperationType.WRITE, `friendRequests/${requestId}`);
+  }
+}
+
+// ============================================================================
+// GLOBAL ADMIN BROADCAST ANNOUNCEMENT (One-time popup per player)
+// ============================================================================
+
+export interface GlobalAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  sentByUid: string;
+  sentAtMs: number;
+}
+
+const ANNOUNCEMENT_DOC_REF = () => doc(db, 'systemConfig', 'announcement');
+
+export async function publishGlobalAnnouncement(
+  adminUid: string,
+  title: string,
+  message: string
+): Promise<GlobalAnnouncement> {
+  const cleanTitle = (title || 'Duyuru').trim().slice(0, 80) || 'Duyuru';
+  const cleanMessage = (message || '').trim().slice(0, 800);
+  if (!cleanMessage) {
+    throw new Error('Duyuru mesajı boş olamaz.');
+  }
+  const payload: GlobalAnnouncement = {
+    id: `ann_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    title: cleanTitle,
+    message: cleanMessage,
+    sentByUid: (adminUid || 'admin').slice(0, 128),
+    sentAtMs: Date.now(),
+  };
+  await setDoc(ANNOUNCEMENT_DOC_REF(), {
+    ...payload,
+    updatedAt: serverTimestamp(),
+  });
+  return payload;
+}
+
+export async function clearGlobalAnnouncement(): Promise<void> {
+  await deleteDoc(ANNOUNCEMENT_DOC_REF());
+}
+
+export function subscribeGlobalAnnouncement(
+  cb: (ann: GlobalAnnouncement | null) => void
+): () => void {
+  try {
+    return onSnapshot(
+      ANNOUNCEMENT_DOC_REF(),
+      (snap) => {
+        if (!snap.exists()) {
+          cb(null);
+          return;
+        }
+        const d = snap.data() as Record<string, unknown>;
+        const id = typeof d.id === 'string' ? d.id.trim() : '';
+        const message = typeof d.message === 'string' ? d.message.trim() : '';
+        if (!id || !message) {
+          cb(null);
+          return;
+        }
+        cb({
+          id,
+          title: typeof d.title === 'string' && d.title.trim() ? d.title.trim() : 'Duyuru',
+          message,
+          sentByUid: typeof d.sentByUid === 'string' ? d.sentByUid : '',
+          sentAtMs: typeof d.sentAtMs === 'number' && Number.isFinite(d.sentAtMs) ? d.sentAtMs : 0,
+        });
+      },
+      () => {
+        // Ignore transient offline/permission errors silently
+      }
+    );
+  } catch {
+    return () => {};
   }
 }
 

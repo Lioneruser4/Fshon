@@ -329,13 +329,24 @@ export function PlayersModal({
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı.');
       const res = await acceptFriendRequest(actorUid, req.id);
       setIncomingReqs((prev) => prev.filter((r) => r.id !== req.id));
-      onSentConfirm('Arkadaş Oldunuz!', `${res.friendName} artık arkadaş listende.`);
+      if (res.alreadyResolved) {
+        onToast(`${req.fromName} isteği temizlendi.`);
+      } else {
+        onSentConfirm('Arkadaş Oldunuz!', `${res.friendName} artık arkadaş listende.`);
+      }
       onFriendRequestsChanged?.();
       void onRefreshOnlineState()
         .then(() => fetchFriendsAndRequests())
         .catch(() => {});
     } catch (err) {
-      setErrorMsg(getFriendlyErrorMessage(err));
+      const msg = getFriendlyErrorMessage(err);
+      if (/bulunamadı|beklemede değil|sonuçlanmış|zaten|onayla/i.test(msg)) {
+        setIncomingReqs((prev) => prev.filter((r) => r.id !== req.id));
+        onFriendRequestsChanged?.();
+        onToast('Bu istek zaten onaylanmış veya kaldırılmış.');
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setReqBusyId(null);
     }

@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { getSpeciesById, resolveSpeciesId } from '../game/catalog';
 import {
+  createCarcassInstance,
   createInitialSaveState,
   executeRaid,
   getOwnedFishTotalValue,
@@ -14,6 +15,7 @@ import { db } from './firebase';
 import {
   cacheOnlinePlayer,
   computeFishNetWorthFromDoc,
+  getCloudRaidCarcassesFromDoc,
   getCloudRaidEggsFromDoc,
   getDocUpdatedAtMs,
 } from './onlineService';
@@ -120,7 +122,7 @@ function buildVisitorTankState(
     fish: snapshot.fish,
     storedFish: snapshot.storedFish,
     eggs: snapshot.eggs,
-    carcasses: [],
+    carcasses: getCloudRaidCarcassesFromDoc(data),
     tankLevel: Math.max(1, Math.min(20, Math.round(num(data.tankLevel, 1)))),
     storageLevel: Math.max(1, Math.round(num(data.storageLevel, 1))),
     activeThemeId: typeof data.activeThemeId === 'string' ? data.activeThemeId : 'ocean_blue',
@@ -226,6 +228,17 @@ export async function performPlayerRaid(params: {
   delete victimUpgrades.__raidReport;
   victimUpgrades.__raidEggs = remainingEggs;
   victimUpgrades.__raidReport = res.report;
+  const prevCarcasses = getCloudRaidCarcassesFromDoc(data);
+  const newRaidCarcasses = res.deadDefenderFish.map((df) => ({
+    ...createCarcassInstance(
+      { speciesId: df.speciesId, growth: df.growth, uid: df.uid } as OwnedFish,
+      'fight',
+      params.rng
+    ),
+    uid: df.uid ? `raid_c_${nowMs}_${df.uid}` : `raid_c_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: nowMs,
+  }));
+  victimUpgrades.__raidCarcasses = [...prevCarcasses, ...newRaidCarcasses].slice(-24);
   const prevAttackersRaw =
     victimUpgrades.__raidAttackers && typeof victimUpgrades.__raidAttackers === 'object'
       ? (victimUpgrades.__raidAttackers as Record<string, unknown>)

@@ -677,7 +677,7 @@ export function createCarcassInstance(
     cause,
     growth: fish.growth,
     x: Number((0.15 + rng() * 0.7).toFixed(3)),
-    y: Number((0.08 + rng() * 0.18).toFixed(3)),
+    y: Number((0.46 + rng() * 0.28).toFixed(3)),
     createdAt: Date.now(),
   };
 }
@@ -2423,26 +2423,49 @@ export function isRaidAggressiveFish(fish: OwnedFish): boolean {
  * Battle power. Value (rarity/price) is the base: expensive fish resist well even if peaceful.
  * Predators get a bigger bonus. Gold fish resistance stays high because power scales with value.
  */
-export function getRaidFishPower(fish: OwnedFish, side: 'attacker' | 'defender', richAttacker = false): number {
+export function getRaidFishPower(fish: OwnedFish, side: 'attacker' | 'defender', _richAttacker = false): number {
   const value = Math.max(0, getFishSellValue(fish));
-  const strength = Math.sqrt(value + 40);
+  const strength = Math.sqrt(value + 40) * Math.max(0.85, Math.min(1.6, fish.growth || 1));
   const aggressive = isRaidAggressiveFish(fish);
-  let power: number;
-  if (side === 'attacker') {
-    power = strength * (aggressive ? 1.5 : 0.8) + (aggressive ? 8 : 3);
-    if (richAttacker) power *= 0.85; // rich attacker penalty: fish lose a bit of strength
-  } else {
-    power = strength * (aggressive ? 1.45 : 1.05) + (aggressive ? 8 : 3);
-    if (richAttacker) power *= 1.25; // poor defender gets extra resistance against rich raiders
-  }
-  return Math.max(1, power);
+  const power =
+    side === 'attacker'
+      ? strength * (aggressive ? 1.55 : 0.85) + (aggressive ? 10 : 3)
+      : strength * (aggressive ? 1.45 : 0.95) + (aggressive ? 8 : 3);
+  return Math.max(1, Math.round(power * 10) / 10);
 }
 
-export function getAutoRaidSquad(attackerState: GameSaveData, defenderCount: number, defenderAggressiveCount = defenderCount): OwnedFish[] {
+export function getRaidPowerSummary(
+  attackerSquad: OwnedFish[],
+  defenderFish: OwnedFish[]
+): { attackerPower: number; defenderPower: number; winChancePct: number } {
+  const attackerPower = Math.round(
+    attackerSquad.reduce((sum, f) => sum + getRaidFishPower(f, 'attacker'), 0)
+  );
+  const defenderPower = Math.round(
+    defenderFish.reduce((sum, f) => sum + getRaidFishPower(f, 'defender'), 0)
+  );
+  if (attackerPower <= 0 && defenderPower <= 0) return { attackerPower: 0, defenderPower: 0, winChancePct: 0 };
+  if (attackerPower <= 0) return { attackerPower: 0, defenderPower, winChancePct: 0 };
+  if (defenderPower <= 0) return { attackerPower, defenderPower: 0, winChancePct: 100 };
+  const aW = Math.pow(attackerPower, 2.2);
+  const dW = Math.pow(defenderPower, 2.2);
+  return {
+    attackerPower,
+    defenderPower,
+    winChancePct: Math.max(1, Math.min(99, Math.round((aW / (aW + dW)) * 100))),
+  };
+}
+
+export function getAutoRaidSquad(
+  attackerState: GameSaveData,
+  defenderCount: number,
+  _defenderAggressiveCount = defenderCount
+): OwnedFish[] {
   const allAttackerFish = [...attackerState.fish, ...(attackerState.storedFish ?? [])];
-  const aggressiveFish = allAttackerFish.filter(isRaidAggressiveFish);
-  const base = defenderAggressiveCount > 0 ? defenderAggressiveCount : defenderCount;
-  const desiredCount = Math.min(aggressiveFish.length, Math.max(1, base));
+  const aggressiveFish = allAttackerFish
+    .filter(isRaidAggressiveFish)
+    .sort((a, b) => getRaidFishPower(b, 'attacker') - getRaidFishPower(a, 'attacker'));
+  const desiredCount = Math.min(aggressiveFish.length, Math.max(1, defenderCount));
   return aggressiveFish.slice(0, desiredCount);
 }
 
@@ -2502,6 +2525,9 @@ export function getRaidBlockReason(
   if (availableAttackerFish.length === 0) {
     return 'Saldırmak için en az 1 balığın olmalı.';
   }
+  if (!availableAttackerFish.some(isRaidAggressiveFish)) {
+    return 'Saldırmak için en az 1 saldırgan balığın (köpekbalığı, pirana, kılıç balığı vb.) olmalı.';
+  }
   return null;
 }
 
@@ -2509,6 +2535,8 @@ export interface RaidBattleEvent {
   kind: 'attackerKilledDefender' | 'defenderKilledAttacker';
   killerSpeciesId: string;
   victimSpeciesId: string;
+  killerUid?: string;
+  victimUid?: string;
 }
 
 export interface RaidBattleOutcome {
@@ -2537,14 +2565,16 @@ export function simulateRaidBattle(
     const di = Math.min(dAlive.length - 1, Math.floor(rng() * dAlive.length));
     const a = aAlive[ai];
     const d = dAlive[di];
-    // Power differences are squared so that a clearly stronger fish wins much more
-    // often than a slightly stronger one (less "lucky weak fish" outcomes).
-    const pA = (a.power * a.power) / (a.power * a.power + d.power * d.power);
+    const aW = Math.pow(a.power, 2.2);
+    const dW = Math.pow(d.power, 2.2);
+    const pA = aW / (aW + dW);
     if (rng() < pA) {
       events.push({
         kind: 'attackerKilledDefender',
         killerSpeciesId: a.f.speciesId,
         victimSpeciesId: d.f.speciesId,
+        killerUid: a.f.uid,
+        victimUid: d.f.uid,
       });
       defenderDead.push(d.f);
       dAlive.splice(di, 1);
@@ -2553,6 +2583,8 @@ export function simulateRaidBattle(
         kind: 'defenderKilledAttacker',
         killerSpeciesId: d.f.speciesId,
         victimSpeciesId: a.f.speciesId,
+        killerUid: d.f.uid,
+        victimUid: a.f.uid,
       });
       attackerDead.push(a.f);
       aAlive.splice(ai, 1);
@@ -2683,11 +2715,15 @@ export function executeRaid(
     : 0;
   const lootedDecorIds = pickRandomItems(decorCandidates, decorLootCount, rng);
 
-  // Build new attacker state: remove dead fish, add looted fish/eggs.
+  // Build new attacker state: remove dead fish, show fallen tank fish as floating carcasses, add looted fish/eggs.
+  const attackerTankDeadCarcasses: TankCarcass[] = outcome.attackerDead.map((df) =>
+    createCarcassInstance(df, 'fight', rng)
+  );
   let nextState: GameSaveData = {
     ...attackerState,
     fish: attackerState.fish.filter((f) => !attackerDeadUids.has(f.uid)),
     storedFish: (attackerState.storedFish ?? []).filter((f) => !attackerDeadUids.has(f.uid)),
+    carcasses: [...attackerState.carcasses, ...attackerTankDeadCarcasses].slice(-MAX_TANK_CARCASSES),
     totalFishDied: attackerState.totalFishDied + outcome.attackerDead.length,
   };
 
@@ -2870,12 +2906,16 @@ export function applyIncomingRaidReport(state: GameSaveData, rawReport: unknown)
   const removedEggUids = new Set(report.lootedEggUids);
   const removedDecorIds = new Set(report.lootedDecorIds ?? []);
 
-  const carcasses: TankCarcass[] = report.deadFish.map((df) =>
-    createCarcassInstance(
-      { speciesId: df.speciesId, growth: df.growth, uid: df.uid } as OwnedFish,
-      'fight'
-    )
-  );
+  const existingCarcassUids = new Set(state.carcasses.map((c) => c.uid));
+  const carcasses: TankCarcass[] = report.deadFish
+    .filter((df) => !df.uid || !existingCarcassUids.has(`raid_c_${report.attackedAt}_${df.uid}`))
+    .map((df) => ({
+      ...createCarcassInstance(
+        { speciesId: df.speciesId, growth: df.growth, uid: df.uid } as OwnedFish,
+        'fight'
+      ),
+      uid: df.uid ? `raid_c_${report.attackedAt}_${df.uid}` : makeUid('carcass'),
+    }));
 
   const nextAttackers: Record<string, number> = { ...(state.raidAttackers ?? {}) };
   if (report.attackerUid && report.attackedAt > 0) {
@@ -3199,6 +3239,8 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
           if (validIds.has(k as UpgradeTrackId) && typeof v === 'number' && Number.isFinite(v)) {
             const def = UPGRADE_TRACKS.find((u) => u.id === k);
             clean[k as UpgradeTrackId] = Math.max(0, Math.min(def?.maxLevel ?? 5, Math.floor(v)));
+          } else if (k === '__seenAnnId' && typeof v === 'string' && v.trim().length > 0 && v.length <= 80) {
+            (clean as Record<string, unknown>).__seenAnnId = v.trim();
           }
         }
       }

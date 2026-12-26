@@ -53,6 +53,14 @@ export interface Aquarium3DController {
   setVisitorMode: (enabled: boolean) => void;
   setOwnerAggression: (level: number) => void;
   setEnemyHighlight: (enabled: boolean) => void;
+  setRaidBattleScene: (active: boolean, attackerSquad?: OwnedFish[]) => void;
+  triggerRaidEvent: (event: {
+    kind: 'attackerKilledDefender' | 'defenderKilledAttacker';
+    killerSpeciesId: string;
+    victimSpeciesId: string;
+    killerUid?: string;
+    victimUid?: string;
+  }) => void;
   setSuspended: (suspended: boolean) => void;
   setThrottled: (throttled: boolean) => void;
   dropFoodAt: (foodId: string, x?: number, y?: number) => void;
@@ -554,6 +562,80 @@ export function createAquarium3D(
   let visitorMode = false;
   let ownerAggression = 0;
   let enemyHighlight = false;
+  let raidBattleActive = false;
+  interface RaidAttackerActor {
+    uid: string;
+    speciesId: string;
+    group: THREE.Group;
+    rig: FishRigInstance | null;
+    pos: THREE.Vector3;
+    targetPos: THREE.Vector3;
+    homeY: number;
+    dead: boolean;
+    lungeTimer: number;
+    phase: number;
+  }
+  const raidAttackerActors: RaidAttackerActor[] = [];
+  const raidDeadEnemyUids = new Set<string>();
+
+  function applyObjectTint(root: THREE.Object3D, hex: number, intensity: number) {
+    try {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (!std || !('emissive' in std) || !std.emissive) continue;
+          if (std.userData.__origEmissiveHex === undefined) {
+            std.userData.__origEmissiveHex = std.emissive.getHex();
+            std.userData.__origEmissiveInt = std.emissiveIntensity ?? 0;
+          }
+          std.emissive.setHex(hex);
+          std.emissiveIntensity = intensity;
+        }
+      });
+    } catch {
+      // Ignore tint errors safely
+    }
+  }
+
+  function clearObjectTint(root: THREE.Object3D) {
+    try {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (!std || !('emissive' in std) || !std.emissive) continue;
+          if (std.userData.__origEmissiveHex !== undefined) {
+            std.emissive.setHex(std.userData.__origEmissiveHex as number);
+            std.emissiveIntensity = (std.userData.__origEmissiveInt as number) ?? 0;
+            delete std.userData.__origEmissiveHex;
+            delete std.userData.__origEmissiveInt;
+          }
+        }
+      });
+    } catch {
+      // Ignore tint errors safely
+    }
+  }
+
+  function clearRaidAttackers() {
+    for (const actor of raidAttackerActors) {
+      scene.remove(actor.group);
+    }
+    raidAttackerActors.length = 0;
+    for (const uid of raidDeadEnemyUids) {
+      const sim = fishMap.get(uid);
+      if (sim) {
+        sim.group.rotation.set(0, sim.group.rotation.y, 0);
+        if (sim.rig && !enemyHighlight) clearObjectTint(sim.rig.root);
+      }
+    }
+    raidDeadEnemyUids.clear();
+  }
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
@@ -1734,6 +1816,9 @@ export function createAquarium3D(
           sim.rigBaseScale = 1;
           sim.currentGrowth = data.growth;
           sim.group.add(rig.root);
+          if (enemyHighlight) {
+            applyObjectTint(rig.root, 0xef4444, 0.28);
+          }
         })
         .catch(() => {});
     });
@@ -1842,9 +1927,9 @@ export function createAquarium3D(
       const sp = getSpeciesById(c.speciesId);
       const group = new THREE.Group();
       const cx = (c.x - 0.5) * 32;
-      const cy = 0.85 + c.y * 4.2;
-      group.position.set(cx, cy, 0.9);
-      group.rotation.set(0.15, Math.PI * 0.45, Math.PI * 0.95); // flipped lifelessly sideways/upside-down
+      const cy = Math.max(4.8, Math.min(BOUNDS.maxY - 2.4, 4.2 + c.y * Math.max(7.0, BOUNDS.maxY - 9.0)));
+      group.position.set(cx, cy, 1.65);
+      group.rotation.set(0.18, Math.PI * 0.45, Math.PI * 0.94); // flipped lifelessly sideways/upside-down high in water
 
       const hitMesh = new THREE.Mesh(hitSphereGeo, invisibleMat);
       hitMesh.scale.setScalar(Math.max(1.25, sp.scale * 0.9 * c.growth));
@@ -2219,6 +2304,58 @@ export function createAquarium3D(
       actor.hitMesh.position.copy(actor.group.position);
     }
 
+    if (raidBattleActive && raidAttackerActors.length > 0) {
+      for (const actor of raidAttackerActors) {
+        if (actor.dead) {
+          const floatY = Math.max(5.2, Math.min(BOUNDS.maxY - 2.4, actor.homeY + 1.4));
+          actor.pos.y += (floatY - actor.pos.y) * Math.min(1, dt * 1.8);
+          actor.group.position.set(
+            actor.pos.x,
+            actor.pos.y + Math.sin(elapsed * 1.25 + actor.phase) * 0.16,
+            actor.pos.z
+          );
+          actor.group.rotation.x = THREE.MathUtils.lerp(actor.group.rotation.x, 0.2, dt * 4);
+          actor.group.rotation.z = THREE.MathUtils.lerp(actor.group.rotation.z, Math.PI * 0.94, dt * 4);
+          actor.rig?.mixer?.update(dt * 0.2);
+          continue;
+        }
+        if (actor.lungeTimer > 0) {
+          actor.lungeTimer = Math.max(0, actor.lungeTimer - dt);
+        }
+        const chaseSpeed = actor.lungeTimer > 0 ? 15.0 : 5.2;
+        const dx = actor.targetPos.x - actor.pos.x;
+        const dy = actor.targetPos.y - actor.pos.y;
+        const dz = actor.targetPos.z - actor.pos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 0.35) {
+          const step = Math.min(dist, chaseSpeed * dt);
+          actor.pos.x += (dx / dist) * step;
+          actor.pos.y += (dy / dist) * step;
+          actor.pos.z += (dz / dist) * step;
+          actor.group.rotation.y = Math.atan2(dx, dz);
+        } else if (actor.lungeTimer <= 0) {
+          // Pick a living enemy position to circle near
+          const liveEnemies = cachedFishArray.filter((s) => !raidDeadEnemyUids.has(s.data.uid));
+          if (liveEnemies.length > 0) {
+            const pick = liveEnemies[Math.floor(Math.random() * liveEnemies.length)];
+            actor.targetPos.set(
+              THREE.MathUtils.clamp(pick.pos.x - 1.5 + (Math.random() - 0.5) * 3.5, BOUNDS.minX + 3, BOUNDS.maxX - 3),
+              THREE.MathUtils.clamp(pick.pos.y + (Math.random() - 0.5) * 2.0, 3.2, BOUNDS.maxY - 2.5),
+              THREE.MathUtils.clamp(pick.pos.z + (Math.random() - 0.5) * 2.0, BOUNDS.minZ + 1.5, BOUNDS.maxZ - 1.5)
+            );
+          }
+        }
+        actor.group.position.copy(actor.pos);
+        actor.group.rotation.x = 0;
+        actor.group.rotation.z = Math.sin(elapsed * 5 + actor.phase) * 0.06;
+        if (actor.rig) {
+          if (actor.lungeTimer > 0) playRigAction(actor.rig, 'attack');
+          else playRigAction(actor.rig, 'fast');
+          actor.rig.mixer?.update(dt * (actor.lungeTimer > 0 ? 1.8 : 1.15));
+        }
+      }
+    }
+
     // Spawn & animate floating Golden Treasure Pearls (only in player's own tank)
     if (screenState === 'playing' && !visitorMode) {
       pearlSpawnTimer -= dt;
@@ -2277,6 +2414,19 @@ export function createAquarium3D(
     for (let fIdx = 0; fIdx < cachedFishArray.length; fIdx++) {
       const sim = cachedFishArray[fIdx];
       const sp = getSpeciesById(sim.data.speciesId);
+      if (raidBattleActive && raidDeadEnemyUids.has(sim.data.uid)) {
+        const floatY = Math.max(5.0, Math.min(BOUNDS.maxY - 2.2, sim.pos.y + 0.02));
+        sim.pos.y += (floatY - sim.pos.y) * Math.min(1, dt * 1.6);
+        sim.group.position.set(
+          sim.pos.x,
+          sim.pos.y + Math.sin(elapsed * 1.1 + fIdx) * 0.12,
+          Math.max(sim.pos.z, 1.4)
+        );
+        sim.group.rotation.x = THREE.MathUtils.lerp(sim.group.rotation.x, 0.2, dt * 4);
+        sim.group.rotation.z = THREE.MathUtils.lerp(sim.group.rotation.z, Math.PI * 0.94, dt * 4);
+        sim.rig?.mixer?.update(dt * 0.15);
+        continue;
+      }
       sim.attackCooldown = Math.max(0, sim.attackCooldown - dt);
       sim.attackAnimTimer = Math.max(0, sim.attackAnimTimer - dt);
       sim.eatAnimTimer = Math.max(0, sim.eatAnimTimer - dt);
@@ -2928,33 +3078,104 @@ export function createAquarium3D(
       const next = Boolean(enabled);
       if (next === enemyHighlight) return;
       enemyHighlight = next;
-      try {
-        for (const sim of fishMap.values()) {
-          sim.group.traverse((obj) => {
-            const mesh = obj as THREE.Mesh;
-            if (!mesh.isMesh) return;
-            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            for (const mat of mats) {
-              const std = mat as THREE.MeshStandardMaterial;
-              if (!std || !('emissive' in std) || !std.emissive) continue;
-              if (next) {
-                if (std.userData.__origEmissiveHex === undefined) {
-                  std.userData.__origEmissiveHex = std.emissive.getHex();
-                  std.userData.__origEmissiveInt = std.emissiveIntensity ?? 0;
-                }
-                std.emissive.setHex(0xef4444);
-                std.emissiveIntensity = 0.28;
-              } else if (std.userData.__origEmissiveHex !== undefined) {
-                std.emissive.setHex(std.userData.__origEmissiveHex as number);
-                std.emissiveIntensity = (std.userData.__origEmissiveInt as number) ?? 0;
-                delete std.userData.__origEmissiveHex;
-                delete std.userData.__origEmissiveInt;
-              }
-            }
-          });
+      for (const sim of fishMap.values()) {
+        if (next) {
+          applyObjectTint(sim.group, 0xef4444, 0.28);
+        } else {
+          clearObjectTint(sim.group);
         }
-      } catch {
-        // Ignore material tint errors so rendering never breaks
+      }
+    },
+    setRaidBattleScene(active, attackerSquad) {
+      clearRaidAttackers();
+      raidBattleActive = Boolean(active);
+      if (!active || !attackerSquad || attackerSquad.length === 0) return;
+
+      const visibleSquad = attackerSquad.slice(0, isMobileDevice ? 8 : 12);
+      const count = visibleSquad.length;
+      visibleSquad.forEach((f, idx) => {
+        const sp = getSpeciesById(f.speciesId);
+        const group = new THREE.Group();
+        const startX = BOUNDS.minX + 3.2 + (idx % 3) * 2.2;
+        const laneY = 4.6 + ((idx + 0.5) / Math.max(1, count)) * Math.max(5.5, BOUNDS.maxY - 8.5);
+        const startZ = Math.min(BOUNDS.maxZ - 1.4, Math.max(BOUNDS.minZ + 2.2, 0.8 + (idx % 3) * 1.1));
+        const pos = new THREE.Vector3(startX, laneY, startZ);
+        group.position.copy(pos);
+        scene.add(group);
+
+        const targetPos = new THREE.Vector3(0 + (Math.random() - 0.5) * 8, laneY, startZ);
+        const actor: RaidAttackerActor = {
+          uid: f.uid,
+          speciesId: f.speciesId,
+          group,
+          rig: null,
+          pos,
+          targetPos,
+          homeY: laneY,
+          dead: false,
+          lungeTimer: 0,
+          phase: Math.random() * Math.PI * 2,
+        };
+        raidAttackerActors.push(actor);
+
+        loadFishTemplate(sp.modelFile)
+          .then((tpl) => {
+            if (disposed || !raidBattleActive || !raidAttackerActors.includes(actor)) return;
+            const worldLen = sp.scale * 4.9;
+            const rig = buildFishRig(tpl, sp, worldLen, false);
+            rig.root.scale.setScalar(f.growth);
+            applyObjectTint(rig.root, 0x38bdf8, 0.34);
+            actor.rig = rig;
+            actor.group.add(rig.root);
+            playRigAction(rig, 'fast');
+          })
+          .catch(() => {});
+      });
+    },
+    triggerRaidEvent(event) {
+      if (!raidBattleActive) return;
+      if (event.kind === 'attackerKilledDefender') {
+        const enemy =
+          (event.victimUid && !raidDeadEnemyUids.has(event.victimUid) ? fishMap.get(event.victimUid) : undefined) ??
+          cachedFishArray.find((s) => !raidDeadEnemyUids.has(s.data.uid) && s.data.speciesId === event.victimSpeciesId) ??
+          cachedFishArray.find((s) => !raidDeadEnemyUids.has(s.data.uid));
+        const killer =
+          raidAttackerActors.find((a) => !a.dead && event.killerUid && a.uid === event.killerUid) ??
+          raidAttackerActors.find((a) => !a.dead && a.speciesId === event.killerSpeciesId) ??
+          raidAttackerActors.find((a) => !a.dead);
+        if (enemy) {
+          raidDeadEnemyUids.add(enemy.data.uid);
+          if (killer) {
+            killer.targetPos.copy(enemy.pos);
+            killer.lungeTimer = 0.65;
+          }
+          emitBurst3D(enemy.pos, '#f87171', 10);
+          if (enemy.rig) {
+            playRigAction(enemy.rig, 'death');
+            applyObjectTint(enemy.rig.root, 0x881337, 0.35);
+          }
+        }
+      } else {
+        const victim =
+          raidAttackerActors.find((a) => !a.dead && event.victimUid && a.uid === event.victimUid) ??
+          raidAttackerActors.find((a) => !a.dead && a.speciesId === event.victimSpeciesId) ??
+          raidAttackerActors.find((a) => !a.dead);
+        const enemyKiller =
+          (event.killerUid ? fishMap.get(event.killerUid) : undefined) ??
+          cachedFishArray.find((s) => !raidDeadEnemyUids.has(s.data.uid) && s.data.speciesId === event.killerSpeciesId) ??
+          cachedFishArray.find((s) => !raidDeadEnemyUids.has(s.data.uid));
+        if (enemyKiller && victim) {
+          enemyKiller.attackAnimTimer = 0.65;
+          enemyKiller.target.copy(victim.pos);
+        }
+        if (victim) {
+          victim.dead = true;
+          emitBurst3D(victim.pos, '#fde047', 10);
+          if (victim.rig) {
+            playRigAction(victim.rig, 'death');
+            applyObjectTint(victim.rig.root, 0x475569, 0.25);
+          }
+        }
       }
     },
     setSuspended(nextSuspended) {

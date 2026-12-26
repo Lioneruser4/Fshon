@@ -11,6 +11,7 @@ import {
   Eye,
   Gift,
   Link2,
+  Megaphone,
   RotateCcw,
   RotateCw,
   Shield,
@@ -112,9 +113,11 @@ import {
 import { InboxEventDoc, LeaderboardEntry } from './game/onlineTypes';
 import { getFriendlyErrorMessage, testFirestoreConnection } from './lib/firebase';
 import {
+  GlobalAnnouncement,
   ensureAndSyncPlayer,
   getCachedOnlinePlayer,
   getCachedOnlinePlayerAgeMs,
+  getCloudRaidCarcassesFromDoc,
   loadIncomingFriendRequests,
   loadOnlinePlayer,
   loadOpenMarketListings,
@@ -123,6 +126,7 @@ import {
   mergeOnlineDocIntoSave,
   saveOnlinePlayerState,
   sendFriendRequest,
+  subscribeGlobalAnnouncement,
   subscribeInboxNotifications,
   subscribeOnlinePlayer,
 } from './lib/onlineService';
@@ -150,6 +154,7 @@ import {
   DockTab,
   GameSaveData,
   GameScreenState,
+  OwnedFish,
   PlayerProfile,
   ProductionUnitId,
   UpgradeTrackId,
@@ -299,6 +304,49 @@ export default function App() {
   const [liveNotification, setLiveNotification] = useState<InboxEventDoc | null>(null);
   const [hungerAlert, setHungerAlert] = useState<{ id: number; text: string } | null>(null);
   const [sentPopup, setSentPopup] = useState<{ id: number; title: string; detail: string } | null>(null);
+  const [activeAnnouncement, setActiveAnnouncement] = useState<GlobalAnnouncement | null>(null);
+  const [localDismissedAnnId, setLocalDismissedAnnId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('onfish_seen_announcement_id') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    return subscribeGlobalAnnouncement((ann) => {
+      setActiveAnnouncement(ann);
+    });
+  }, []);
+
+  const cloudSeenAnnId = useMemo(() => {
+    const raw = (save.upgrades as Record<string, unknown> | undefined)?.__seenAnnId;
+    return typeof raw === 'string' ? raw : '';
+  }, [save.upgrades]);
+
+  const visibleAnnouncement =
+    !showLoading &&
+    activeAnnouncement &&
+    activeAnnouncement.id !== localDismissedAnnId &&
+    activeAnnouncement.id !== cloudSeenAnnId
+      ? activeAnnouncement
+      : null;
+
+  const handleDismissAnnouncement = useCallback((annId: string) => {
+    try {
+      localStorage.setItem('onfish_seen_announcement_id', annId);
+    } catch {
+      // ignore storage quota errors
+    }
+    setLocalDismissedAnnId(annId);
+    setSave((prev) => ({
+      ...prev,
+      upgrades: {
+        ...(prev.upgrades ?? {}),
+        __seenAnnId: annId,
+      } as unknown as GameSaveData['upgrades'],
+    }));
+  }, []);
 
   const isAdmin = useMemo(() => isAdminProfile(save.profile), [save.profile]);
 
@@ -792,14 +840,21 @@ export default function App() {
     [showToast]
   );
 
-  const handleRaidComplete = useCallback((next: GameSaveData) => {
-    setSave(next);
-    soundEngine.playTradeComplete();
-  }, []);
+  const handleRaidComplete = useCallback(
+    (next: GameSaveData) => {
+      setSave(next);
+      soundEngine.playTradeComplete();
+      if (onlineUid && cloudReadyRef.current) {
+        lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+        void saveOnlinePlayerState(onlineUid, next).catch(() => {});
+      }
+    },
+    [onlineUid]
+  );
 
-  // Battle scene: open the target's 3D aquarium and mark enemy fish light red.
+  // Battle scene: open the target's 3D aquarium, highlight enemies red, and spawn attacker's blue squad.
   const handleRaidBattleStart = useCallback(
-    (tank: GameSaveData) => {
+    (tank: GameSaveData, attackerSquad: OwnedFish[]) => {
       if (!raidTarget) return;
       setActiveTab('none');
       setFeedMode(false);
@@ -819,11 +874,29 @@ export default function App() {
       });
       setVisitingSave(tank);
       setRaidBattleOn(true);
+      window.setTimeout(() => {
+        sceneRef.current?.setThrottled(false);
+        sceneRef.current?.setRaidBattleScene(true, attackerSquad);
+      }, 60);
     },
     [raidTarget]
   );
 
+  const handleRaidBattleEvent = useCallback(
+    (event: {
+      kind: 'attackerKilledDefender' | 'defenderKilledAttacker';
+      killerSpeciesId: string;
+      victimSpeciesId: string;
+      killerUid?: string;
+      victimUid?: string;
+    }) => {
+      sceneRef.current?.triggerRaidEvent(event);
+    },
+    []
+  );
+
   const handleRaidBattleEnd = useCallback(() => {
+    sceneRef.current?.setRaidBattleScene(false);
     setRaidBattleOn(false);
     setVisitingSave(null);
     setVisitingMeta(null);
@@ -838,7 +911,7 @@ export default function App() {
     const visitorState: GameSaveData = {
       ...merged,
       eggs: [],
-      carcasses: [],
+      carcasses: getCloudRaidCarcassesFromDoc(docData),
       pendingRaidReport: null,
     };
     const meta: LeaderboardEntry = {
@@ -1185,17 +1258,19 @@ export default function App() {
   // Throttle background 3D frame rate when any full-screen modal is open to save battery & eliminate mobile lag
   useEffect(() => {
     const modalOpen =
-      activeTab !== 'none' ||
-      Boolean(activeCase) ||
-      wheelOpen ||
-      rewardsOpen ||
-      miniGameOpen ||
-      adminOpen ||
-      marketOpen ||
-      leaderboardOpen ||
-      playersOpen;
+      !raidBattleOn &&
+      (activeTab !== 'none' ||
+        Boolean(activeCase) ||
+        wheelOpen ||
+        rewardsOpen ||
+        miniGameOpen ||
+        adminOpen ||
+        marketOpen ||
+        leaderboardOpen ||
+        playersOpen);
     sceneRef.current?.setThrottled(modalOpen);
   }, [
+    raidBattleOn,
     activeTab,
     activeCase,
     wheelOpen,
@@ -2338,8 +2413,8 @@ export default function App() {
             <div className="font-display font-extrabold text-xs sm:text-sm text-white truncate">
               Saldırı: {raidTarget.displayName}
             </div>
-            <div className="text-[10px] text-red-100/85 truncate">
-              Düşman balıkları akvaryumda kırmızı işaretli
+            <div className="text-[10px] text-red-100/90 truncate">
+              Senin balıkların mavi, düşman balıkları kırmızı işaretli
             </div>
           </div>
         </div>
@@ -2656,6 +2731,7 @@ export default function App() {
           onToggleSquadFish={handleToggleRaidSquad}
           onRaidComplete={handleRaidComplete}
           onBattleStart={handleRaidBattleStart}
+          onBattleEvent={handleRaidBattleEvent}
           onBattleEnd={handleRaidBattleEnd}
           onClose={() => setRaidTarget(null)}
         />
@@ -2945,6 +3021,72 @@ export default function App() {
               aria-label="Kapat"
             >
               <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* One-time Global Admin Announcement Modal (center screen, shows once per ID) */}
+      {visibleAnnouncement && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/75"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="global-ann-title"
+          data-testid="global-announcement-modal"
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 border-[#fde047]/70 bg-[#071f33] p-5 sm:p-6 relative"
+            style={{
+              boxShadow: '0 24px 64px rgba(0,0,0,0.8), inset 0 1px 0 rgba(253,224,71,0.22)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTap();
+                handleDismissAnnouncement(visibleAnnouncement.id);
+              }}
+              className="absolute top-3.5 right-3.5 w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-sky-100 flex items-center justify-center cursor-pointer transition-colors"
+              aria-label="Kapat"
+              data-testid="global-announcement-close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 pr-10 mb-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-[#fde047]/20 border border-[#fde047]/55 flex items-center justify-center shrink-0">
+                <Megaphone className="w-6 h-6 text-[#fde047]" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#fde047]">
+                  Yönetici Duyurusu
+                </div>
+                <h2
+                  id="global-ann-title"
+                  className="font-display font-extrabold text-lg text-white leading-tight break-words"
+                >
+                  {visibleAnnouncement.title || 'Duyuru'}
+                </h2>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-black/30 border border-sky-200/18 p-4 max-h-[50vh] overflow-y-auto">
+              <p className="text-sm text-sky-50/95 leading-relaxed whitespace-pre-wrap break-words">
+                {visibleAnnouncement.message}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTap();
+                handleDismissAnnouncement(visibleAnnouncement.id);
+              }}
+              className="mt-4 w-full min-h-[46px] py-3 rounded-2xl font-display font-extrabold text-sm text-[#041824] bg-[#fde047] hover:bg-[#fef08a] active:scale-[0.98] transition-all cursor-pointer"
+              data-testid="global-announcement-ok"
+            >
+              Tamam, Anladım
             </button>
           </div>
         </div>

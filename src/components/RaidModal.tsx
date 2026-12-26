@@ -14,20 +14,19 @@ import {
 import { RARITIES, formatCoins, getSpeciesById } from '../game/catalog';
 import { LangCode } from '../game/i18n';
 import {
-  RAID_SQUAD_SIZE,
-  getFishSellValue,
   getAutoRaidSquad,
   getRaidBlockReason,
   getRaidDailyStatus,
+  getRaidPowerSummary,
   isRaidAggressiveFish,
   isRevengeRaidTarget,
   isTargetOnline,
+  type RaidBattleEvent,
   type RaidResult,
 } from '../game/rules';
 import { soundEngine } from '../game/audio';
-import { GameSaveData } from '../game/types';
+import { GameSaveData, OwnedFish } from '../game/types';
 import { fetchRaidTargetInfo, performPlayerRaid, type RaidTargetInfo } from '../lib/raidService';
-import { FishPreviewIcon } from './FishPreviewIcon';
 
 interface RaidModalProps {
   uid: string;
@@ -36,7 +35,8 @@ interface RaidModalProps {
   target: { uid: string; displayName: string };
   onToggleSquadFish: (fishUid: string) => void;
   onRaidComplete: (newState: GameSaveData) => void;
-  onBattleStart?: (tank: GameSaveData) => void;
+  onBattleStart?: (tank: GameSaveData, attackerSquad: OwnedFish[]) => void;
+  onBattleEvent?: (event: RaidBattleEvent) => void;
   onBattleEnd?: () => void;
   onClose: () => void;
 }
@@ -49,6 +49,7 @@ export function RaidModal({
   onToggleSquadFish,
   onRaidComplete,
   onBattleStart,
+  onBattleEvent,
   onBattleEnd,
   onClose,
 }: RaidModalProps) {
@@ -102,13 +103,10 @@ export function RaidModal({
     () => getAutoRaidSquad(save, targetFishCount, targetAggressiveCount),
     [save, targetFishCount, targetAggressiveCount]
   );
-  const squadUidSet = useMemo(() => new Set(squad.map((f) => f.uid)), [squad]);
-  const ownedFish = useMemo(
-    () =>
-      [...save.fish, ...(save.storedFish ?? [])].sort((a, b) => getFishSellValue(b) - getFishSellValue(a)),
-    [save.fish, save.storedFish]
+  const powerSummary = useMemo(
+    () => (info ? getRaidPowerSummary(squad, info.snapshot.fish) : null),
+    [info, squad]
   );
-
   const isRevenge = isRevengeRaidTarget(save, target.uid);
   const dailyRaid = getRaidDailyStatus(save);
   const blockReason = useMemo(() => {
@@ -120,16 +118,19 @@ export function RaidModal({
   // Reveal battle events one by one (fast forward when the fight is long).
   useEffect(() => {
     if (phase !== 'battle' || !result) return;
+    if (shown > 0 && shown <= result.events.length) {
+      onBattleEvent?.(result.events[shown - 1]);
+    }
     if (shown >= result.events.length) {
       const t = window.setTimeout(() => {
         setPhase('result');
-      }, 450);
+      }, 650);
       return () => window.clearTimeout(t);
     }
-    const stepMs = result.events.length > 45 ? 120 : result.events.length > 25 ? 260 : 550;
+    const stepMs = result.events.length > 45 ? 180 : result.events.length > 25 ? 320 : 650;
     const t = window.setTimeout(() => setShown((n) => Math.min(result.events.length, n + 1)), stepMs);
     return () => window.clearTimeout(t);
-  }, [phase, result, shown]);
+  }, [phase, result, shown, onBattleEvent]);
 
   const handleAttack = async () => {
     if (busy || phase !== 'prep') return;
@@ -151,7 +152,7 @@ export function RaidModal({
       setResult(res);
       setShown(0);
       setPhase('battle');
-      if (info?.tank) onBattleStart?.(info.tank);
+      if (info?.tank) onBattleStart?.(info.tank, squad);
       onRaidComplete(res.newState);
       soundEngine.playCaseReveal('legendary');
     } catch {
@@ -290,20 +291,45 @@ export function RaidModal({
                 </div>
               )}
 
-              {/* Auto squad info */}
-              <div className="rounded-2xl p-3 border-2 border-red-300/40 bg-red-500/5">
-                <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-red-100/90 mb-1.5">
+              {/* Auto squad info + Power comparison */}
+              <div className="rounded-2xl p-3 border-2 border-red-300/40 bg-red-500/5 space-y-2.5">
+                <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-red-100/90">
                   {L('Otomatik saldırı timi', 'Avtomatik hücum dəstəsi', 'Automatic attack squad')}
                 </div>
-                <div className="text-xs text-sky-200/80">
+                <div className="text-xs text-sky-200/85">
                   {L(
-                    `Saldırgan balıkların otomatik seçilir. Bu saldırıda ${squad.length} balık gönderilecek.`,
-                    `Hücumçu balıqların avtomatik seçilir. Bu hücumda ${squad.length} balıq göndəriləcək.`,
-                    `Your aggressive fish are selected automatically. ${squad.length} fish will be sent in this attack.`
+                    `En güçlü ${squad.length} saldırgan balığın seçilecek (rakip: ${targetFishCount} balık).`,
+                    `Ən güclü ${squad.length} hücumçu balığın seçiləcək (rəqib: ${targetFishCount} balıq).`,
+                    `Your ${squad.length} strongest aggressive fish will attack (target: ${targetFishCount} fish).`
                   )}
                 </div>
+                {powerSummary && (
+                  <div className="rounded-xl bg-black/30 border border-white/10 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-sky-300">
+                        {L('Senin Gücün', 'Sənin Gücün', 'Your Power')}: <span className="font-mono-num">{powerSummary.attackerPower}</span>
+                      </span>
+                      <span className="text-red-300">
+                        {L('Rakibin Gücü', 'Rəqibin Gücü', 'Enemy Power')}: <span className="font-mono-num">{powerSummary.defenderPower}</span>
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-red-500/45 overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400 transition-all"
+                        style={{ width: `${powerSummary.winChancePct}%` }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-semibold text-center text-sky-100/80">
+                      {L(
+                        `Tahmini kazanma şansı: %${powerSummary.winChancePct}`,
+                        `Təxmini qazanma şansı: %${powerSummary.winChancePct}`,
+                        `Estimated win chance: ${powerSummary.winChancePct}%`
+                      )}
+                    </div>
+                  </div>
+                )}
                 {squad.length === 0 && (
-                  <div className="text-xs text-red-200 mt-1">
+                  <div className="text-xs text-red-200">
                     {L('Saldırgan balığın yok.', 'Hücumçu balığın yoxdur.', 'You have no aggressive fish.')}
                   </div>
                 )}
@@ -357,11 +383,11 @@ export function RaidModal({
                     style={{ width: `${Math.round((shown / Math.max(1, result.events.length)) * 100)}%` }}
                   />
                 </div>
-                <div className="text-[10px] text-sky-200/70">
+                <div className="text-[10px] text-sky-200/80">
                   {L(
-                    'Rakibin akvaryumu açık — düşman balıkları kırmızı işaretli',
-                    'Rəqibin akvariumu açıqdır — düşmən balıqları qırmızı işarəlidir',
-                    "Enemy aquarium is open — enemy fish are marked red"
+                    'Senin balıkların mavi, düşman balıkları kırmızı işaretli!',
+                    'Sənin balıqların mavi, düşmən balıqları qırmızı işarəlidir!',
+                    'Your fish glow blue, enemy fish glow red!'
                   )}
                 </div>
                 <div className="w-full space-y-1 mt-1">

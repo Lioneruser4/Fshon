@@ -5,6 +5,7 @@ import {
   Fish,
   Gift,
   Heart,
+  Megaphone,
   RefreshCw,
   RotateCcw,
   Search,
@@ -29,12 +30,16 @@ import {
 import { LeaderboardEntry } from '../game/onlineTypes';
 import { GameSaveData, RarityId } from '../game/types';
 import {
+  GlobalAnnouncement,
   adminDeletePlayer,
   adminLoadAllPlayers,
   adminSendFish,
   adminSendMoney,
   adminSetPlayerBalance,
+  clearGlobalAnnouncement,
+  publishGlobalAnnouncement,
   searchPlayersByTelegram,
+  subscribeGlobalAnnouncement,
 } from '../lib/onlineService';
 
 export type AdminResetScope =
@@ -91,7 +96,11 @@ export function AdminPanelModal({
   onToast,
   onClose,
 }: AdminPanelModalProps) {
-  const [tab, setTab] = useState<'self' | 'fish' | 'cases' | 'reset' | 'players'>('self');
+  const [tab, setTab] = useState<'self' | 'fish' | 'cases' | 'reset' | 'players' | 'broadcast'>('self');
+  const [annTitle, setAnnTitle] = useState('Güncelleme Duyurusu');
+  const [annMessage, setAnnMessage] = useState('');
+  const [activeAnn, setActiveAnn] = useState<GlobalAnnouncement | null>(null);
+  const [annBusy, setAnnBusy] = useState(false);
   const [confirmResetScope, setConfirmResetScope] = useState<AdminResetScope | null>(null);
   const [customMoney, setCustomMoney] = useState('1000000');
   const [fishSearch, setFishSearch] = useState('');
@@ -134,6 +143,44 @@ export function AdminPanelModal({
       void loadPlayersList('');
     }
   }, [tab]);
+
+  useEffect(() => {
+    const unsub = subscribeGlobalAnnouncement((ann) => setActiveAnn(ann));
+    return () => unsub();
+  }, []);
+
+  const handlePublishAnnouncement = async () => {
+    if (annBusy) return;
+    if (!annMessage.trim()) {
+      onToast('Lütfen bir duyuru mesajı yaz.');
+      return;
+    }
+    setAnnBusy(true);
+    soundEngine.playTap();
+    try {
+      await publishGlobalAnnouncement(adminUid, annTitle, annMessage);
+      setAnnMessage('');
+      onToast('Duyuru tüm oyunculara gönderildi!');
+    } catch {
+      onToast('Duyuru gönderilemedi. Bağlantını kontrol et.');
+    } finally {
+      setAnnBusy(false);
+    }
+  };
+
+  const handleClearAnnouncement = async () => {
+    if (annBusy) return;
+    setAnnBusy(true);
+    soundEngine.playTap();
+    try {
+      await clearGlobalAnnouncement();
+      onToast('Aktif duyuru kaldırıldı.');
+    } catch {
+      onToast('Duyuru kaldırılamadı.');
+    } finally {
+      setAnnBusy(false);
+    }
+  };
 
   const handleAdminSendMoney = async () => {
     if (!selectedPlayer || busyAction) return;
@@ -245,13 +292,14 @@ export function AdminPanelModal({
         </div>
 
         {/* Tabs */}
-        <div className="shrink-0 px-3.5 pt-3 pb-2 grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+        <div className="shrink-0 px-3.5 pt-3 pb-2 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
           {[
             { id: 'self', label: 'Kendim', icon: Crown },
             { id: 'fish', label: 'Balık Ekle', icon: Fish },
             { id: 'cases', label: 'Kasa Dene', icon: Box },
             { id: 'reset', label: 'Sıfırla / Sil', icon: RotateCcw },
             { id: 'players', label: 'Oyuncular', icon: Users },
+            { id: 'broadcast', label: 'Duyuru', icon: Megaphone },
           ].map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -451,7 +499,7 @@ export function AdminPanelModal({
 
           {tab === 'reset' && (() => {
             const activeProdCount = Object.values(save.productionLevels ?? {}).filter((v) => (v ?? 0) > 0).length;
-            const activeUpgradeCount = Object.values(save.upgrades ?? {}).filter((v) => (v ?? 0) > 0).length;
+            const activeUpgradeCount = Object.values(save.upgrades ?? {}).filter((v) => typeof v === 'number' && v > 0).length;
             const totalFoodQty = Object.values(save.foodInventory ?? {}).reduce((a, b) => a + Math.max(0, b || 0), 0);
             const resetItems: Array<{
               scope: AdminResetScope;
@@ -837,6 +885,85 @@ export function AdminPanelModal({
                   ))
                 )}
               </div>
+            </div>
+          )}
+
+          {tab === 'broadcast' && (
+            <div className="space-y-3">
+              <div className="rounded-2xl p-4 border border-sky-400/35 bg-[#0a2236] space-y-3">
+                <div className="flex items-center gap-2 text-sm font-display font-extrabold text-white">
+                  <Megaphone className="w-4 h-4 text-[#fde047]" />
+                  <span>Tüm Oyunculara Bildirim Gönder</span>
+                </div>
+                <p className="text-xs text-sky-200/80 leading-relaxed">
+                  Gönderdiğin mesaj oyuna giren ve şu an oyunda olan herkesin ekranının ortasında{' '}
+                  <strong className="text-[#fde047]">sadece 1 kez</strong> açılır. Oyuncu X’e basıp kapattığı an bir daha görmez.
+                </p>
+
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-bold text-sky-200/90">
+                    Başlık
+                  </label>
+                  <input
+                    type="text"
+                    value={annTitle}
+                    onChange={(e) => setAnnTitle(e.target.value)}
+                    maxLength={80}
+                    placeholder="Örn: Yeni Güncelleme!"
+                    className="w-full rounded-xl bg-[#041522] border border-sky-300/25 px-3 py-2 text-sm text-white outline-none focus:border-[#fde047]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-bold text-sky-200/90">
+                    Mesaj
+                  </label>
+                  <textarea
+                    value={annMessage}
+                    onChange={(e) => setAnnMessage(e.target.value)}
+                    maxLength={800}
+                    rows={4}
+                    placeholder="Herkese merhaba, oyuna yeni özellikler getirdim. İyi oyunlar!"
+                    className="w-full rounded-xl bg-[#041522] border border-sky-300/25 px-3 py-2.5 text-sm text-white outline-none focus:border-[#fde047] resize-none"
+                  />
+                  <div className="text-right text-[10px] font-mono-num text-sky-200/60">
+                    {annMessage.length}/800
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={annBusy || !annMessage.trim()}
+                  onClick={() => void handlePublishAnnouncement()}
+                  className="w-full min-h-[44px] py-2.5 rounded-xl bg-[#f5b727] hover:bg-[#fde047] text-[#041824] font-display font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{annBusy ? 'Gönderiliyor...' : 'Tüm Oyunculara Gönder'}</span>
+                </button>
+              </div>
+
+              {activeAnn && (
+                <div className="rounded-2xl p-3.5 border border-emerald-400/35 bg-emerald-950/30 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                      Şu An Yayındaki Duyuru
+                    </span>
+                    <button
+                      type="button"
+                      disabled={annBusy}
+                      onClick={() => void handleClearAnnouncement()}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/45 text-rose-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Kaldır
+                    </button>
+                  </div>
+                  <div className="text-sm font-bold text-white">{activeAnn.title}</div>
+                  <div className="text-xs text-sky-100/90 whitespace-pre-wrap leading-relaxed">
+                    {activeAnn.message}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
