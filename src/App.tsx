@@ -309,7 +309,19 @@ export default function App() {
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<Aquarium3DController | null>(null);
+
+  useEffect(() => {
+    const onError = (e: ErrorEvent) => setRuntimeError(e.message || String(e));
+    const onRejection = (e: PromiseRejectionEvent) => setRuntimeError(String(e.reason));
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, []);
   const [sceneFailed, setSceneFailed] = useState(false);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const saveRef = useRef<GameSaveData>(save);
   const screenRef = useRef<GameScreenState>(screenState);
   const feedModeRef = useRef<boolean>(feedMode);
@@ -2159,6 +2171,11 @@ export default function App() {
       {sceneFailed && (
         <div className="fixed inset-0 flex items-center justify-center text-sky-100/70 text-sm">
           3D akvaryum bu cihazda açılamadı. Menüler kullanılabilir.
+        </div>
+      )}
+      {runtimeError && (
+        <div className="fixed bottom-2 left-2 right-2 z-[9999] rounded-lg bg-red-900/90 text-white text-xs p-2 max-h-40 overflow-auto">
+          {runtimeError}
         </div>
       )}
 
