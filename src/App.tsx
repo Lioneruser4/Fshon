@@ -1205,14 +1205,10 @@ export default function App() {
     sceneRef.current?.setThemeColors(theme.sceneBg, theme.wallBg);
   }, [activeSceneSave.activeThemeId]);
 
-  // Pause 3D WebGL loop while fullscreen modals are open so phones stay silky smooth!
+  // Keep the 3D scene rendering at all times to avoid black screens on mobile.
   useEffect(() => {
-    sceneRef.current?.setSuspended(
-      Boolean(
-        activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || (Boolean(raidTarget) && !raidBattleOn) || miniGameOpen || adminOpen
-      )
-    );
-  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, raidTarget, raidBattleOn, miniGameOpen, adminOpen]);
+    sceneRef.current?.setSuspended(false);
+  }, []);
 
   useEffect(() => {
     sceneRef.current?.setQualityMode(save.qualityMode ?? 'auto');
