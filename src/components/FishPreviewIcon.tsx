@@ -34,13 +34,12 @@ export function FishPreviewIcon({
     return (
       <div
         className={`${className} rounded-lg flex items-center justify-center`}
-        style={{ backgroundColor: 'rgba(14, 52, 78, 0.45)' }}
+        style={{
+          background: `radial-gradient(circle at 40% 40%, ${species.primaryColor}cc, ${species.primaryColor}55 70%, #0a2a3a 100%)`,
+        }}
         aria-hidden="true"
       >
-        <div
-          className="w-5 h-5 rounded-full opacity-50"
-          style={{ backgroundColor: species.primaryColor }}
-        />
+        <span style={{ fontSize: '1.4em', filter: 'drop-shadow(0 1px 2px #0008)' }}>🐟</span>
       </div>
     );
   }
