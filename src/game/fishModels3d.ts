@@ -1232,7 +1232,7 @@ async function processThumbQueue() {
     } catch {
       // ignore failed thumbnail gracefully
     }
-    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 85 : 18));
+    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 150 : 24));
   }
   thumbQueueRunning = false;
 }
