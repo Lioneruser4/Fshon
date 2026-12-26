@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { assetUrl } from './paths';
 import { buildProceduralApexRig, FishAnimState } from './proceduralSharks3d';
+import { renderSharedThumbnail } from './thumbnailRenderer';
 import { FishSpecies } from './types';
 
 export type { FishAnimState };
@@ -233,8 +233,9 @@ function upgradeToRealisticFishMaterial(
   src: THREE.MeshStandardMaterial,
   species: FishSpecies,
   swimMode: SwimShaderMode = 'none',
-  swimUniforms: SwimUniforms | null = null
-): THREE.MeshPhysicalMaterial {
+  swimUniforms: SwimUniforms | null = null,
+  forThumbnail = false
+): THREE.MeshStandardMaterial {
   const hasBaseTex = Boolean(src.map);
   const sharpenTex = (tex: THREE.Texture | null | undefined, isColor = false) => {
     if (!tex || sharpenedTextures.has(tex)) return;
@@ -248,6 +249,56 @@ function upgradeToRealisticFishMaterial(
   sharpenTex(src.roughnessMap, false);
   sharpenTex(src.metalnessMap, false);
   sharpenTex(src.emissiveMap, true);
+  if (forThumbnail) {
+    // Fast standard material for crisp static 3D thumbnails — keeps exact PBR maps, colors, eyes, gills & patterns with zero extra shader compile stalls
+    const thumbMat = new THREE.MeshStandardMaterial({
+      name: src.name,
+      color: src.color.clone(),
+      map: src.map,
+      normalMap: src.normalMap,
+      normalScale: src.normalScale ? src.normalScale.clone() : new THREE.Vector2(1, 1),
+      roughnessMap: src.roughnessMap,
+      metalnessMap: src.metalnessMap,
+      emissiveMap: src.emissiveMap,
+      roughness: Math.min(0.75, Math.max(0.18, src.roughness)),
+      metalness: src.metalness,
+      emissive: src.emissive.clone(),
+      emissiveIntensity: src.emissiveIntensity,
+      transparent: src.transparent,
+      opacity: src.opacity,
+      alphaTest: src.alphaTest,
+      side: THREE.DoubleSide,
+      vertexColors: src.vertexColors,
+      flatShading: false,
+    });
+    if (hasBaseTex) {
+      thumbMat.color.set('#f8fafc');
+      if (species.modelTint) thumbMat.color.lerp(new THREE.Color(species.modelTint), 0.36);
+      else if (species.modelPattern && species.modelPattern !== 'sunset_coral') {
+        thumbMat.color.lerp(new THREE.Color(species.primaryColor), 0.22);
+      }
+      if (species.modelPattern === 'gold_metallic') {
+        thumbMat.color.set('#fde047');
+        thumbMat.metalness = 0.65;
+        thumbMat.roughness = 0.24;
+        thumbMat.emissive.set('#854d0e');
+        thumbMat.emissiveIntensity = 0.22;
+      }
+    } else {
+      const n = thumbMat.name.toLowerCase();
+      if (n.includes('eye')) {
+        thumbMat.color.set('#05080f');
+        thumbMat.roughness = 0.08;
+      } else if (n.includes('teeth') || n.includes('tooth')) {
+        thumbMat.color.set('#f8fafc');
+      } else if (n.includes('fin')) {
+        thumbMat.color.lerp(new THREE.Color(species.secondaryColor || species.primaryColor), 0.35);
+      } else if (species.modelTint) {
+        thumbMat.color.lerp(new THREE.Color(species.modelTint), 0.35);
+      }
+    }
+    return thumbMat;
+  }
   const mat = new THREE.MeshPhysicalMaterial({
     name: src.name,
     color: src.color.clone(),
@@ -858,7 +909,8 @@ export function buildFishRig(
   tpl: LoadedFishTemplate,
   species: FishSpecies,
   worldScale: number,
-  castShadow: boolean
+  castShadow: boolean,
+  forThumbnail = false
 ): FishRigInstance {
   if (tpl.procedural || !tpl.gltf) {
     const proc = buildProceduralApexRig(species, worldScale, castShadow);
@@ -879,7 +931,7 @@ export function buildFishRig(
 
   const cloned = SkeletonUtils.clone(tpl.gltf.scene) as THREE.Object3D;
   const clips = tpl.gltf.animations || [];
-  const useSwimShader = clips.length === 0;
+  const useSwimShader = clips.length === 0 && !forThumbnail;
   const swimMode: SwimShaderMode = useSwimShader ? getSwimShaderMode(species) : 'none';
   const tplSize = (tpl as LoadedFishTemplate & { size?: THREE.Vector3 }).size;
   const swimUniforms: SwimUniforms = {
@@ -899,12 +951,12 @@ export function buildFishRig(
       if (Array.isArray(mesh.material)) {
         mesh.material = mesh.material.map((m) =>
           (m as THREE.MeshStandardMaterial).isMeshStandardMaterial
-            ? upgradeToRealisticFishMaterial(m as THREE.MeshStandardMaterial, species, swimMode, swimUniforms)
+            ? upgradeToRealisticFishMaterial(m as THREE.MeshStandardMaterial, species, swimMode, swimUniforms, forThumbnail)
             : m.clone()
         );
       } else if (mesh.material) {
         mesh.material = (mesh.material as THREE.MeshStandardMaterial).isMeshStandardMaterial
-          ? upgradeToRealisticFishMaterial(mesh.material as THREE.MeshStandardMaterial, species, swimMode, swimUniforms)
+          ? upgradeToRealisticFishMaterial(mesh.material as THREE.MeshStandardMaterial, species, swimMode, swimUniforms, forThumbnail)
           : mesh.material.clone();
       }
     }
@@ -1131,131 +1183,54 @@ export function playRigAction(
   rig.currentAction = next;
 }
 
-// --- Shared single-context offscreen WebGL thumbnail generator (auto-disposed when idle!) ---
-let thumbRenderer: THREE.WebGLRenderer | null = null;
+// --- Shared single-context offscreen 3D thumbnail studio (reuses main aquarium WebGLRenderer!) ---
 let thumbScene: THREE.Scene | null = null;
 let thumbCam: THREE.PerspectiveCamera | null = null;
-let thumbEnvTex: THREE.Texture | null = null;
-let thumbContextLost = false;
 let thumbQueueRunning = false;
-let thumbIdleTimer = 0;
 const thumbQueue: FishSpecies[] = [];
 const queuedIds = new Set<string>();
 
-function disposeThumbStudio() {
-  window.clearTimeout(thumbIdleTimer);
-  thumbIdleTimer = 0;
-  if (thumbEnvTex) {
-    thumbEnvTex.dispose();
-    thumbEnvTex = null;
-  }
-  if (thumbScene) {
-    thumbScene.environment = null;
-    thumbScene.clear();
-    thumbScene = null;
-  }
-  thumbCam = null;
-  if (thumbRenderer) {
-    try {
-      thumbRenderer.forceContextLoss();
-    } catch {
-      // ignore
-    }
-    try {
-      thumbRenderer.dispose();
-    } catch {
-      // ignore
-    }
-    thumbRenderer = null;
-  }
-  thumbContextLost = false;
-}
-
-function scheduleThumbDispose() {
-  window.clearTimeout(thumbIdleTimer);
-  thumbIdleTimer = window.setTimeout(() => {
-    if (!thumbQueueRunning && thumbQueue.length === 0) {
-      disposeThumbStudio();
-    }
-  }, isMobileDevice ? 900 : 2500);
-}
-
-function ensureThumbStudio(): boolean {
-  if (thumbRenderer && !thumbContextLost) {
-    try {
-      const gl = thumbRenderer.getContext();
-      if (gl && !gl.isContextLost()) return true;
-    } catch {
-      // recreate below
-    }
-    disposeThumbStudio();
-  }
-  try {
-    const tw = isMobileDevice ? 192 : 256;
-    const th = isMobileDevice ? 128 : 168;
-    thumbRenderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: !isMobileDevice,
-      preserveDrawingBuffer: true,
-      powerPreference: 'low-power',
-    });
-    thumbRenderer.domElement.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      thumbContextLost = true;
-    });
-    thumbRenderer.setSize(tw, th);
-    thumbRenderer.setPixelRatio(1);
-    thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
-    thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-    thumbRenderer.toneMappingExposure = 1.15;
-    thumbRenderer.setClearColor(0x000000, 0);
-
+function ensureThumbScene(): boolean {
+  const tw = isMobileDevice ? 192 : 256;
+  const th = isMobileDevice ? 128 : 168;
+  if (!thumbScene) {
     thumbScene = new THREE.Scene();
-    if (!isMobileDevice) {
-      const pmrem = new THREE.PMREMGenerator(thumbRenderer);
-      thumbEnvTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      thumbScene.environment = thumbEnvTex;
-      pmrem.dispose();
-    }
-
-    thumbScene.add(new THREE.HemisphereLight(0xcbeeff, 0x164c64, isMobileDevice ? 1.8 : 1.35));
-    const key = new THREE.DirectionalLight(0xfff7e6, isMobileDevice ? 2.4 : 2.1);
-    key.position.set(3.2, 2.2, 1.6);
+    thumbScene.add(new THREE.HemisphereLight(0xdff5ff, 0x1d5f78, 1.95));
+    const key = new THREE.DirectionalLight(0xfff7e6, 2.55);
+    key.position.set(3.2, 2.4, 2.0);
     thumbScene.add(key);
-    const rim = new THREE.DirectionalLight(0x67e8f9, 1.0);
-    rim.position.set(-2.5, 1.0, -2.0);
+    const fill = new THREE.DirectionalLight(0xbae6fd, 1.25);
+    fill.position.set(2.2, -0.5, 3.0);
+    thumbScene.add(fill);
+    const rim = new THREE.DirectionalLight(0x67e8f9, 1.05);
+    rim.position.set(-2.6, 1.2, -2.0);
     thumbScene.add(rim);
-
-    thumbCam = new THREE.PerspectiveCamera(32, tw / th, 0.1, 20);
-    thumbCam.position.set(2.15, 0.2, 0.25);
-    thumbCam.lookAt(0, 0, 0);
-    thumbContextLost = false;
-    return true;
-  } catch {
-    disposeThumbStudio();
-    return false;
   }
+  if (!thumbCam) {
+    thumbCam = new THREE.PerspectiveCamera(32, tw / th, 0.1, 20);
+  }
+  return true;
 }
 
 async function processThumbQueue() {
   if (thumbQueueRunning) return;
   thumbQueueRunning = true;
-  window.clearTimeout(thumbIdleTimer);
+  const tw = isMobileDevice ? 192 : 256;
+  const th = isMobileDevice ? 128 : 168;
   while (thumbQueue.length > 0) {
     const sp = thumbQueue.shift()!;
     queuedIds.delete(sp.id);
     if (thumbnailCache.has(sp.id)) continue;
     let rig: FishRigInstance | null = null;
     try {
-      if (!ensureThumbStudio()) break;
+      ensureThumbScene();
       const tpl = await loadFishTemplate(sp.modelFile);
-      if (!thumbRenderer || !thumbScene || !thumbCam || thumbContextLost) break;
-      rig = buildFishRig(tpl, sp, 1.26, false);
+      if (!thumbScene || !thumbCam) break;
+      rig = buildFishRig(tpl, sp, 1.26, false, true);
       if (rig.mixer && rig.actions.normal) {
         rig.actions.normal.time = 0.25;
         rig.mixer.update(0.01);
       }
-
       if (rig.customUpdate) {
         rig.customUpdate(0.18, 1);
       }
@@ -1279,9 +1254,7 @@ async function processThumbQueue() {
       }
 
       thumbScene.add(rig.root);
-      thumbRenderer.render(thumbScene, thumbCam);
-      const gl = thumbRenderer.getContext();
-      const dataUrl = gl && !gl.isContextLost() ? thumbRenderer.domElement.toDataURL('image/png') : '';
+      const dataUrl = await renderSharedThumbnail(thumbScene, thumbCam, tw, th);
       thumbScene.remove(rig.root);
 
       if (dataUrl && dataUrl.length > 500) {
@@ -1293,7 +1266,7 @@ async function processThumbQueue() {
         }
       }
     } catch {
-      // ignore failed thumbnail gracefully — SVG fallback stays visible!
+      // ignore failed thumbnail gracefully — fallback stays visible
     } finally {
       if (rig) {
         if (thumbScene) thumbScene.remove(rig.root);
@@ -1306,10 +1279,8 @@ async function processThumbQueue() {
         });
       }
     }
-    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 110 : 22));
   }
   thumbQueueRunning = false;
-  scheduleThumbDispose();
 }
 
 export function getCachedFishThumbnail(speciesId: string): string | null {
@@ -1323,9 +1294,6 @@ export function subscribeFishThumbnail(
   const existing = thumbnailCache.get(species.id);
   if (existing) {
     cb(existing);
-    return () => {};
-  }
-  if (isMobileDevice) {
     return () => {};
   }
   let set = thumbnailListeners.get(species.id);

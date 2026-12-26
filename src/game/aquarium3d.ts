@@ -19,6 +19,7 @@ import {
   styleRigAsCarcass,
 } from './fishModels3d';
 import { pickSharkTarget } from './rules';
+import { registerSharedThumbnailRenderer, unregisterSharedThumbnailRenderer } from './thumbnailRenderer';
 import { DecorTransform, FishPersonality, GameScreenState, OwnedFish, TankCarcass, TankEgg } from './types';
 
 export type AquariumLightMode = 'day' | 'reef' | 'night';
@@ -612,6 +613,7 @@ export function createAquarium3D(
   renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
   container.appendChild(renderer.domElement);
+  registerSharedThumbnailRenderer(renderer, () => contextLost || disposed);
 
   const overlayLayer = document.createElement('div');
   overlayLayer.style.position = 'absolute';
@@ -926,26 +928,28 @@ export function createAquarium3D(
   controls.update();
 
   // Bright crystal-clear studio aquarium lighting so every fish color pops vividly!
-  const hemiLight = new THREE.HemisphereLight('#e0f7ff', '#1c5c75', 1.5);
+  const hemiLight = new THREE.HemisphereLight('#e0f7ff', '#1c5c75', isMobileDevice ? 1.72 : 1.5);
   scene.add(hemiLight);
-  const sunKey = new THREE.DirectionalLight('#fff8e6', 2.1);
+  const sunKey = new THREE.DirectionalLight('#fff8e6', isMobileDevice ? 2.38 : 2.1);
   sunKey.position.set(16, 48, 30);
   scene.add(sunKey);
-  const frontFill = new THREE.DirectionalLight('#bae6fd', 1.1);
+  const frontFill = new THREE.DirectionalLight('#bae6fd', isMobileDevice ? 1.25 : 1.1);
   frontFill.position.set(-18, 22, 42);
   scene.add(frontFill);
   const reefRim = new THREE.DirectionalLight('#7dd3fc', 1.05);
   reefRim.position.set(0, 32, -26);
   scene.add(reefRim);
 
-  // Soft overhead reef lights
+  // Overhead reef point lights only on desktop (mobile uses compensated directional/hemi lights for cool smooth FPS)
   const tankLedCenter = new THREE.PointLight('#e0f7ff', 14, 160, 1.0);
   tankLedCenter.position.set(0, BOUNDS.maxY - 2.0, 2.0);
   const tankLedLeft = new THREE.PointLight('#bae6fd', 9, 130, 1.0);
   tankLedLeft.position.set(-16.0, BOUNDS.maxY - 2.0, 2.0);
   const tankLedRight = new THREE.PointLight('#fef3c7', 9, 130, 1.0);
   tankLedRight.position.set(16.0, BOUNDS.maxY - 2.0, 2.0);
-  scene.add(tankLedCenter, tankLedLeft, tankLedRight);
+  if (!isMobileDevice) {
+    scene.add(tankLedCenter, tankLedLeft, tankLedRight);
+  }
 
   let currentLightMode: AquariumLightMode = 'day';
   let customTheme: { sceneBg: string; wallBg: string } | null = null;
@@ -2998,6 +3002,7 @@ export function createAquarium3D(
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
       controls.dispose();
+      unregisterSharedThumbnailRenderer(renderer);
       if (envTex) {
         envTex.dispose();
         envTex = null;

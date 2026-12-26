@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { assetUrl } from './paths';
+import { renderSharedThumbnail } from './thumbnailRenderer';
 import { DecorDefinition } from './types';
 
 const dracoLoader = new DRACOLoader();
@@ -1701,78 +1702,16 @@ const decorThumbListeners = new Map<string, Set<(url: string) => void>>();
 const decorThumbQueue: DecorDefinition[] = [];
 const decorQueuedIds = new Set<string>();
 let decorThumbRunning = false;
-let decorContextLost = false;
-let decorIdleTimer = 0;
-let decorRenderer: THREE.WebGLRenderer | null = null;
 let decorScene: THREE.Scene | null = null;
 let decorCam: THREE.PerspectiveCamera | null = null;
 
-function disposeDecorThumbStudio() {
-  window.clearTimeout(decorIdleTimer);
-  decorIdleTimer = 0;
-  if (decorScene) {
-    decorScene.clear();
-    decorScene = null;
-  }
-  decorCam = null;
-  if (decorRenderer) {
-    try {
-      decorRenderer.forceContextLoss();
-    } catch {
-      // ignore
-    }
-    try {
-      decorRenderer.dispose();
-    } catch {
-      // ignore
-    }
-    decorRenderer = null;
-  }
-  decorContextLost = false;
-}
-
-function scheduleDecorThumbDispose() {
-  window.clearTimeout(decorIdleTimer);
-  decorIdleTimer = window.setTimeout(() => {
-    if (!decorThumbRunning && decorThumbQueue.length === 0) {
-      disposeDecorThumbStudio();
-    }
-  }, isMobileDevice ? 900 : 2500);
-}
-
-function ensureDecorThumbStudio(): boolean {
-  if (decorRenderer && !decorContextLost) {
-    try {
-      const gl = decorRenderer.getContext();
-      if (gl && !gl.isContextLost()) return true;
-    } catch {
-      // recreate below
-    }
-    disposeDecorThumbStudio();
-  }
-  try {
-    const dw = isMobileDevice ? 144 : 192;
-    const dh = isMobileDevice ? 96 : 128;
-    decorRenderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: !isMobileDevice,
-      preserveDrawingBuffer: true,
-      powerPreference: 'low-power',
-    });
-    decorRenderer.domElement.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      decorContextLost = true;
-    });
-    decorRenderer.setSize(dw, dh);
-    decorRenderer.setPixelRatio(1);
-    decorRenderer.outputColorSpace = THREE.SRGBColorSpace;
-    decorRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-    decorRenderer.toneMappingExposure = 1.45;
-    decorRenderer.setClearColor(0x000000, 0);
-
+function ensureDecorThumbScene(): boolean {
+  const dw = isMobileDevice ? 144 : 192;
+  const dh = isMobileDevice ? 96 : 128;
+  if (!decorScene) {
     decorScene = new THREE.Scene();
-    decorScene.add(new THREE.HemisphereLight('#e0faff', '#235e78', 1.85));
-    const key = new THREE.DirectionalLight('#fff8e6', 2.4);
+    decorScene.add(new THREE.HemisphereLight('#e0faff', '#235e78', 1.95));
+    const key = new THREE.DirectionalLight('#fff8e6', 2.5);
     key.position.set(5, 7, 6);
     decorScene.add(key);
     const front = new THREE.DirectionalLight('#bae6fd', 1.35);
@@ -1781,14 +1720,11 @@ function ensureDecorThumbStudio(): boolean {
     const rim = new THREE.DirectionalLight('#67e8f9', 1.0);
     rim.position.set(-5, 3, -4);
     decorScene.add(rim);
-
-    decorCam = new THREE.PerspectiveCamera(34, dw / dh, 0.1, 60);
-    decorContextLost = false;
-    return true;
-  } catch {
-    disposeDecorThumbStudio();
-    return false;
   }
+  if (!decorCam) {
+    decorCam = new THREE.PerspectiveCamera(34, dw / dh, 0.1, 60);
+  }
+  return true;
 }
 
 async function buildDecorPreviewGroup(def: DecorDefinition): Promise<THREE.Group> {
@@ -1865,22 +1801,21 @@ async function buildDecorPreviewGroup(def: DecorDefinition): Promise<THREE.Group
 async function processDecorThumbQueue() {
   if (decorThumbRunning) return;
   decorThumbRunning = true;
-  window.clearTimeout(decorIdleTimer);
+  const dw = isMobileDevice ? 144 : 192;
+  const dh = isMobileDevice ? 96 : 128;
   while (decorThumbQueue.length > 0) {
     const def = decorThumbQueue.shift()!;
     decorQueuedIds.delete(def.id);
     if (decorThumbCache.has(def.id)) continue;
     let group: THREE.Group | null = null;
     try {
-      if (!ensureDecorThumbStudio()) break;
+      ensureDecorThumbScene();
       group = await buildDecorPreviewGroup(def);
-      if (!decorRenderer || !decorScene || !decorCam || decorContextLost) break;
+      if (!decorScene || !decorCam) break;
       decorScene.add(group);
       decorCam.position.set(0, 0.55, 4.15);
       decorCam.lookAt(0, 0, 0);
-      decorRenderer.render(decorScene, decorCam);
-      const gl = decorRenderer.getContext();
-      const dataUrl = gl && !gl.isContextLost() ? decorRenderer.domElement.toDataURL('image/png') : '';
+      const dataUrl = await renderSharedThumbnail(decorScene, decorCam, dw, dh);
       decorScene.remove(group);
 
       if (dataUrl && dataUrl.length > 500) {
@@ -1896,10 +1831,8 @@ async function processDecorThumbQueue() {
     } finally {
       if (group && decorScene) decorScene.remove(group);
     }
-    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 80 : 16));
   }
   decorThumbRunning = false;
-  scheduleDecorThumbDispose();
 }
 
 export function getCachedDecorThumbnail(decorId: string): string | null {
@@ -1922,9 +1855,6 @@ export function subscribeDecorThumbnail(
   }
   set.add(cb);
 
-  if (isMobileDevice) {
-    return () => {};
-  }
   if (!decorQueuedIds.has(def.id)) {
     decorQueuedIds.add(def.id);
     decorThumbQueue.push(def);
