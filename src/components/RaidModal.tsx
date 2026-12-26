@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Check,
   Egg,
-  FastForward,
   Fish,
   Loader2,
   Shield,
@@ -107,7 +106,7 @@ export function RaidModal({
       }, 450);
       return () => window.clearTimeout(t);
     }
-    const stepMs = result.events.length > 45 ? 160 : result.events.length > 25 ? 300 : 550;
+    const stepMs = result.events.length > 45 ? 120 : result.events.length > 25 ? 260 : 550;
     const t = window.setTimeout(() => setShown((n) => Math.min(result.events.length, n + 1)), stepMs);
     return () => window.clearTimeout(t);
   }, [phase, result, shown]);
@@ -187,7 +186,8 @@ export function RaidModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-white/8 hover:bg-white/15 text-sky-200 cursor-pointer shrink-0"
+            disabled={phase === 'battle'}
+            className="p-2 rounded-lg bg-white/8 hover:bg-white/15 text-sky-200 cursor-pointer shrink-0 disabled:opacity-35 disabled:cursor-not-allowed"
             aria-label="Kapat"
           >
             <X className="w-4 h-4" />
@@ -435,14 +435,6 @@ export function RaidModal({
                     ))}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShown(result.events.length)}
-                className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-sky-100 text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1.5"
-              >
-                <FastForward className="w-4 h-4" />
-                {L('Geç', 'Keç', 'Skip')}
-              </button>
             </div>
           )}
 

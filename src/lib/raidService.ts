@@ -10,7 +10,12 @@ import {
 } from '../game/rules';
 import { GameSaveData, OwnedFish, TankEgg } from '../game/types';
 import { db } from './firebase';
-import { cacheOnlinePlayer, computeFishNetWorthFromDoc } from './onlineService';
+import {
+  cacheOnlinePlayer,
+  computeFishNetWorthFromDoc,
+  getCloudRaidEggsFromDoc,
+  getDocUpdatedAtMs,
+} from './onlineService';
 
 function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -65,11 +70,11 @@ function normalizeCloudEgg(raw: unknown): TankEgg | null {
 export function buildRaidTargetSnapshot(targetUid: string, data: Record<string, unknown>): RaidTargetSnapshot {
   const fishRaw = Array.isArray(data.fish) ? (data.fish as unknown[]) : [];
   const storedRaw = Array.isArray(data.storedFish) ? (data.storedFish as unknown[]) : [];
-  const eggsRaw = Array.isArray(data.eggs) ? (data.eggs as unknown[]) : [];
+  const eggsRaw = getCloudRaidEggsFromDoc(data);
   return {
     uid: targetUid,
     displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.slice(0, 40) : 'Kaptan',
-    onlineAt: num(data.onlineAt, 0),
+    onlineAt: getDocUpdatedAtMs(data),
     fish: fishRaw.map(normalizeCloudFish).filter((f): f is OwnedFish => f !== null),
     storedFish: storedRaw.map(normalizeCloudFish).filter((f): f is OwnedFish => f !== null),
     eggs: eggsRaw.map(normalizeCloudEgg).filter((e): e is TankEgg => e !== null),
@@ -150,20 +155,27 @@ export async function performPlayerRaid(params: {
 
   const rawFish = Array.isArray(data.fish) ? (data.fish as Array<Record<string, unknown>>) : [];
   const rawStored = Array.isArray(data.storedFish) ? (data.storedFish as Array<Record<string, unknown>>) : [];
-  const rawEggs = Array.isArray(data.eggs) ? (data.eggs as Array<Record<string, unknown>>) : [];
+  const rawEggs = getCloudRaidEggsFromDoc(data).filter(
+    (e): e is Record<string, unknown> => Boolean(e && typeof e === 'object')
+  );
 
   const remainingFish = rawFish.filter((f) => !(f && typeof f.uid === 'string' && deadUids.has(f.uid)));
-  const remainingEggs = rawEggs.filter((e) => !(e && typeof e.uid === 'string' && lootedEggSet.has(e.uid)));
+  const remainingEggs = rawEggs.filter((e) => !(typeof e.uid === 'string' && lootedEggSet.has(e.uid)));
   const netWorth = computeFishNetWorthFromDoc({ fish: remainingFish, storedFish: rawStored });
   const fishCount = remainingFish.length + rawStored.length;
+  // Raid data stays inside the existing `upgrades` map so the live Firestore rules accept it.
+  const victimUpgrades: Record<string, unknown> =
+    data.upgrades && typeof data.upgrades === 'object' ? { ...(data.upgrades as Record<string, unknown>) } : {};
+  delete victimUpgrades.__raidReport;
+  victimUpgrades.__raidEggs = remainingEggs;
+  victimUpgrades.__raidReport = res.report;
 
   try {
     await updateDoc(doc(db, 'players', targetUid), {
       fish: remainingFish,
-      eggs: remainingEggs,
+      upgrades: victimUpgrades,
       netWorth,
       fishCount,
-      raidReport: res.report,
       updatedAt: serverTimestamp(),
     });
   } catch {
@@ -173,10 +185,9 @@ export async function performPlayerRaid(params: {
   cacheOnlinePlayer(targetUid, {
     ...data,
     fish: remainingFish,
-    eggs: remainingEggs,
+    upgrades: victimUpgrades,
     netWorth,
     fishCount,
-    raidReport: res.report,
   });
 
   return res;

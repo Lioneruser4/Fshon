@@ -314,6 +314,7 @@ export default function App() {
   const lastCaseFishUidRef = useRef<string | null>(null);
   const lastSyncedFingerprintRef = useRef<string>('');
   const cloudReadyRef = useRef<boolean>(false);
+  const cloudRefreshLockRef = useRef<boolean>(false);
   const didFreshResetPendingRef = useRef<boolean>(DID_FRESH_RESET_ON_BOOT);
   const seenInboxIdsRef = useRef<Set<string>>(new Set());
   const inboxInitializedRef = useRef<boolean>(false);
@@ -473,6 +474,12 @@ export default function App() {
           lastSyncedFingerprintRef.current = computeSyncFingerprint(saveRef.current);
         }
         cloudReadyRef.current = true;
+        // Mark presence as soon as the merged state is in place (online window = 60s).
+        window.setTimeout(() => {
+          if (document.visibilityState !== 'visible') return;
+          if (!cloudReadyRef.current || visitingRef.current || cloudRefreshLockRef.current) return;
+          void saveOnlinePlayerState(onlineUid, saveRef.current).catch(() => {});
+        }, 1200);
         void refreshFriendRequestsMeta(onlineUid);
         void loadOpenMarketListings().catch(() => {});
       } catch {
@@ -562,7 +569,8 @@ export default function App() {
     const fp = computeSyncFingerprint(save);
     if (fp === lastSyncedFingerprintRef.current) return;
     const timer = window.setTimeout(() => {
-      if (visitingRef.current) return;
+      // Do not write over an incoming raid report before the fresh server state is merged.
+      if (visitingRef.current || cloudRefreshLockRef.current) return;
       const latest = saveRef.current;
       const latestFp = computeSyncFingerprint(latest);
       if (latestFp === lastSyncedFingerprintRef.current) return;
@@ -578,7 +586,7 @@ export default function App() {
   useEffect(() => {
     if (!onlineUid) return;
     const flushCloud = () => {
-      if (!cloudReadyRef.current || visitingRef.current) return;
+      if (!cloudReadyRef.current || visitingRef.current || cloudRefreshLockRef.current) return;
       const latest = saveRef.current;
       const latestFp = computeSyncFingerprint(latest);
       if (latestFp === lastSyncedFingerprintRef.current) return;
@@ -626,16 +634,20 @@ export default function App() {
     if (!onlineUid) return;
     const beat = () => {
       if (document.visibilityState !== 'visible') return;
-      if (!cloudReadyRef.current || visitingRef.current) return;
+      if (!cloudReadyRef.current || visitingRef.current || cloudRefreshLockRef.current) return;
       void saveOnlinePlayerState(onlineUid, saveRef.current).catch(() => {});
     };
     const timer = window.setInterval(beat, 25_000);
     const onVis = () => {
       if (document.visibilityState !== 'visible') return;
+      cloudRefreshLockRef.current = true;
       void refreshOnlineState()
         .catch(() => {})
-        .then(() => {
-          window.setTimeout(beat, 600);
+        .finally(() => {
+          window.setTimeout(() => {
+            cloudRefreshLockRef.current = false;
+            beat();
+          }, 700);
         });
     };
     document.addEventListener('visibilitychange', onVis);

@@ -232,6 +232,85 @@ export function cacheOnlinePlayer(uid: string, data: Record<string, unknown>): v
   playerDocCache.set(uid, { data, fetchedAt: Date.now() });
 }
 
+// Raid data rides inside the player's existing `upgrades` map so it works with the
+// currently published Firestore rules (no new top-level fields needed).
+const CLOUD_RAID_EGGS_KEY = '__raidEggs';
+const CLOUD_RAID_REPORT_KEY = '__raidReport';
+const CLOUD_RAID_HANDLED_KEY = '__raidHandledAt';
+
+export function buildCloudUpgrades(state: GameSaveData): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(state.upgrades ?? {})) {
+    if (k.startsWith('__raid')) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+  }
+  out[CLOUD_RAID_EGGS_KEY] = compactEggsForCloud(state.eggs);
+  out[CLOUD_RAID_HANDLED_KEY] = Math.max(0, Math.round(state.lastRaidHandledAt ?? 0));
+  if (state.pendingRaidReport) out[CLOUD_RAID_REPORT_KEY] = state.pendingRaidReport;
+  return out;
+}
+
+export function extractCloudUpgrades(raw: unknown): {
+  upgrades: GameSaveData['upgrades'];
+  raidEggsRaw: unknown[];
+  raidReport: unknown;
+  raidHandledAt: number;
+} {
+  const clean: Record<string, number> = {};
+  let raidEggsRaw: unknown[] = [];
+  let raidReport: unknown = null;
+  let raidHandledAt = 0;
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (k === CLOUD_RAID_EGGS_KEY) {
+        if (Array.isArray(v)) raidEggsRaw = v;
+        continue;
+      }
+      if (k === CLOUD_RAID_REPORT_KEY) {
+        raidReport = v ?? null;
+        continue;
+      }
+      if (k === CLOUD_RAID_HANDLED_KEY) {
+        if (typeof v === 'number' && Number.isFinite(v)) raidHandledAt = Math.max(0, v);
+        continue;
+      }
+      if (typeof v === 'number' && Number.isFinite(v)) clean[k] = v;
+    }
+  }
+  return {
+    upgrades: clean as GameSaveData['upgrades'],
+    raidEggsRaw,
+    raidReport,
+    raidHandledAt,
+  };
+}
+
+// Uncollected tank eggs stored for raid looting (falls back to legacy top-level `eggs`).
+export function getCloudRaidEggsFromDoc(data: Record<string, unknown>): unknown[] {
+  const up = data.upgrades;
+  if (up && typeof up === 'object') {
+    const eggs = (up as Record<string, unknown>)[CLOUD_RAID_EGGS_KEY];
+    if (Array.isArray(eggs)) return eggs;
+  }
+  return Array.isArray(data.eggs) ? (data.eggs as unknown[]) : [];
+}
+
+// Presence: the player document's last update time (heartbeat) is the online signal.
+export function getDocUpdatedAtMs(data: Record<string, unknown>): number {
+  const raw = data?.updatedAt as
+    | { toMillis?: () => number; seconds?: number; _seconds?: number }
+    | number
+    | undefined;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (raw && typeof raw === 'object') {
+    if (typeof raw.toMillis === 'function') return raw.toMillis();
+    const sec =
+      typeof raw.seconds === 'number' ? raw.seconds : typeof raw._seconds === 'number' ? raw._seconds : 0;
+    if (sec > 0) return sec * 1000;
+  }
+  return 0;
+}
+
 function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean) {
   const displayName = (state.profile?.name || 'Kaptan').trim().slice(0, 40) || 'Kaptan';
   const telegramUsername = cleanUsername(state.profile?.telegramUsername || state.profile?.username);
@@ -268,7 +347,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     fish,
     storedFish,
     pendingFish: (state.pendingFish ?? []).slice(0, 50).map(compactFishForCloud),
-    upgrades: state.upgrades ?? {},
+    upgrades: buildCloudUpgrades(state),
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
     wheelSpinsUsedInWindow: Math.max(0, Math.min(1_000_000, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
     wheelFreeSpins: Math.max(0, Math.min(10, Math.floor(state.wheelFreeSpins ?? 10))),
@@ -284,8 +363,6 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
     totalPearlsCollected: Math.max(0, Math.floor(state.totalPearlsCollected ?? 0)),
     bestDropValue: Math.max(0, Math.round(state.bestDropValue ?? 0)),
-    eggs: compactEggsForCloud(state.eggs),
-    onlineAt: Date.now(),
     updatedAt: serverTimestamp(),
   };
 
@@ -466,6 +543,7 @@ export function mergeOnlineDocIntoSave(
     typeof onlineData.displayName === 'string' && onlineData.displayName.trim()
       ? onlineData.displayName
       : base.profile?.name || 'Kaptan';
+  const cloudUpgrades = extractCloudUpgrades(onlineData.upgrades);
 
   const mergedState: GameSaveData = {
     ...base,
@@ -509,10 +587,8 @@ export function mergeOnlineDocIntoSave(
     pendingFish: Array.isArray(onlineData.pendingFish)
       ? (onlineData.pendingFish as OwnedFish[]).map(expandFishFromCloud)
       : base.pendingFish ?? [],
-    upgrades:
-      onlineData.upgrades && typeof onlineData.upgrades === 'object'
-        ? (onlineData.upgrades as GameSaveData['upgrades'])
-        : base.upgrades,
+    upgrades: cloudUpgrades.upgrades,
+    lastRaidHandledAt: Math.max(base.lastRaidHandledAt ?? 0, cloudUpgrades.raidHandledAt),
     wheelWindowStartAt:
       typeof onlineData.wheelWindowStartAt === 'number' ? onlineData.wheelWindowStartAt : base.wheelWindowStartAt,
     wheelSpinsUsedInWindow:
@@ -576,7 +652,7 @@ export function mergeOnlineDocIntoSave(
     lastTickAt: cloudIsNewer ? (cloudUpdatedMs > 0 ? cloudUpdatedMs : Date.now()) : base.lastTickAt,
   };
   // Apply an incoming PvP raid report written by an attacker (dead fish -> carcasses, loot removed).
-  return applyIncomingRaidReport(mergedState, onlineData.raidReport);
+  return applyIncomingRaidReport(mergedState, cloudUpgrades.raidReport);
 }
 
 export async function updateTelegramVisibility(

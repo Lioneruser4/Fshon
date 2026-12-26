@@ -31,6 +31,7 @@ import {
   getCachedIncomingFriendRequests,
   getCachedOnlinePlayer,
   getCachedOutgoingFriendRequests,
+  getDocUpdatedAtMs,
   getCachedSearchPlayers,
   loadInboxEvents,
   loadIncomingFriendRequests,
@@ -168,8 +169,8 @@ export function PlayersModal({
   const friendSet = new Set(friendUids);
   const isPlayerOnline = (playerUid: string): boolean => {
     const docData = getCachedOnlinePlayer(playerUid);
-    const onlineAt = typeof docData?.onlineAt === 'number' ? (docData.onlineAt as number) : 0;
-    return isTargetOnline(onlineAt);
+    if (!docData) return false;
+    return isTargetOnline(getDocUpdatedAtMs(docData));
   };
   const friendCapacity = getFriendCapacity(save);
   const nextSlotPrice = getNextFriendSlotPrice(save);
