@@ -215,6 +215,7 @@ export interface RaidReport {
   eggsTaken: number;
   attackerDead: Array<{ speciesId: string; value: number }>;
   attackerLoot: Array<{ speciesId: string; value: number }>;
+  lootedDecorIds: string[]; // decor IDs taken from the target's active aquarium screen
 }
 
 export interface TankEgg {
