@@ -562,7 +562,7 @@ export function createAquarium3D(
 
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl && !isMobileDevice,
-    powerPreference: 'high-performance',
+    powerPreference: isMobileDevice ? 'low-power' : 'high-performance',
     stencil: false,
   });
   const BOUNDS = {

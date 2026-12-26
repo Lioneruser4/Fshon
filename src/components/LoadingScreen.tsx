@@ -31,9 +31,10 @@ export function LoadingScreen({ onDone, durationMs = 3000 }: LoadingScreenProps)
     try {
       const w = 260;
       const h = 165;
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+      const mobileLoad = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 900;
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !mobileLoad, powerPreference: mobileLoad ? 'low-power' : 'high-performance' });
       renderer.setSize(w, h);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileLoad ? 1 : 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.38;
