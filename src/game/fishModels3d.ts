@@ -43,7 +43,10 @@ export interface FishRigInstance {
 const isMobileDevice =
   typeof navigator !== 'undefined' &&
   (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-    (typeof window !== 'undefined' && window.innerWidth <= 900));
+    (typeof window !== 'undefined' && window.innerWidth <= 900) ||
+    (typeof window !== 'undefined' && 'ontouchstart' in window && navigator.maxTouchPoints > 1));
+
+const sharpenedTextures = new WeakSet<THREE.Texture>();
 
 const loader = new GLTFLoader();
 const templateCache = new Map<string, Promise<LoadedFishTemplate>>();
@@ -234,9 +237,10 @@ function upgradeToRealisticFishMaterial(
 ): THREE.MeshPhysicalMaterial {
   const hasBaseTex = Boolean(src.map);
   const sharpenTex = (tex: THREE.Texture | null | undefined, isColor = false) => {
-    if (!tex) return;
+    if (!tex || sharpenedTextures.has(tex)) return;
+    sharpenedTextures.add(tex);
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = isMobileDevice ? 2 : 4;
     tex.needsUpdate = true;
   };
   sharpenTex(src.map, true);
@@ -1127,114 +1131,185 @@ export function playRigAction(
   rig.currentAction = next;
 }
 
-// --- Shared single-context offscreen WebGL thumbnail generator ---
+// --- Shared single-context offscreen WebGL thumbnail generator (auto-disposed when idle!) ---
 let thumbRenderer: THREE.WebGLRenderer | null = null;
 let thumbScene: THREE.Scene | null = null;
 let thumbCam: THREE.PerspectiveCamera | null = null;
+let thumbEnvTex: THREE.Texture | null = null;
+let thumbContextLost = false;
 let thumbQueueRunning = false;
+let thumbIdleTimer = 0;
 const thumbQueue: FishSpecies[] = [];
 const queuedIds = new Set<string>();
 
-function ensureThumbStudio() {
-  if (thumbRenderer) return;
-  const tw = isMobileDevice ? 224 : 288;
-  const th = isMobileDevice ? 148 : 192;
-  thumbRenderer = new THREE.WebGLRenderer({
-    alpha: true,
-    antialias: true,
-    preserveDrawingBuffer: true,
-    powerPreference: 'low-power',
-  });
-  thumbRenderer.setSize(tw, th);
-  thumbRenderer.setPixelRatio(1);
-  thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-  thumbRenderer.toneMappingExposure = 1.08;
-  thumbRenderer.setClearColor(0x000000, 0);
-
-  thumbScene = new THREE.Scene();
-  if (!isMobileDevice) {
-    const pmrem = new THREE.PMREMGenerator(thumbRenderer);
-    thumbScene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+function disposeThumbStudio() {
+  window.clearTimeout(thumbIdleTimer);
+  thumbIdleTimer = 0;
+  if (thumbEnvTex) {
+    thumbEnvTex.dispose();
+    thumbEnvTex = null;
   }
+  if (thumbScene) {
+    thumbScene.environment = null;
+    thumbScene.clear();
+    thumbScene = null;
+  }
+  thumbCam = null;
+  if (thumbRenderer) {
+    try {
+      thumbRenderer.forceContextLoss();
+    } catch {
+      // ignore
+    }
+    try {
+      thumbRenderer.dispose();
+    } catch {
+      // ignore
+    }
+    thumbRenderer = null;
+  }
+  thumbContextLost = false;
+}
 
-  thumbScene.add(new THREE.HemisphereLight(0xbbeeff, 0x0e3b4e, isMobileDevice ? 1.65 : 1.25));
-  const key = new THREE.DirectionalLight(0xfff7e6, isMobileDevice ? 2.4 : 2.1);
-  key.position.set(3.2, 2.2, 1.6);
-  thumbScene.add(key);
-  const rim = new THREE.DirectionalLight(0x67e8f9, 0.95);
-  rim.position.set(-2.5, 1.0, -2.0);
-  thumbScene.add(rim);
+function scheduleThumbDispose() {
+  window.clearTimeout(thumbIdleTimer);
+  thumbIdleTimer = window.setTimeout(() => {
+    if (!thumbQueueRunning && thumbQueue.length === 0) {
+      disposeThumbStudio();
+    }
+  }, isMobileDevice ? 900 : 2500);
+}
 
-  thumbCam = new THREE.PerspectiveCamera(32, tw / th, 0.1, 20);
-  thumbCam.position.set(2.15, 0.2, 0.25);
-  thumbCam.lookAt(0, 0, 0);
+function ensureThumbStudio(): boolean {
+  if (thumbRenderer && !thumbContextLost) {
+    try {
+      const gl = thumbRenderer.getContext();
+      if (gl && !gl.isContextLost()) return true;
+    } catch {
+      // recreate below
+    }
+    disposeThumbStudio();
+  }
+  try {
+    const tw = isMobileDevice ? 192 : 256;
+    const th = isMobileDevice ? 128 : 168;
+    thumbRenderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: !isMobileDevice,
+      preserveDrawingBuffer: true,
+      powerPreference: 'low-power',
+    });
+    thumbRenderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      thumbContextLost = true;
+    });
+    thumbRenderer.setSize(tw, th);
+    thumbRenderer.setPixelRatio(1);
+    thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    thumbRenderer.toneMappingExposure = 1.15;
+    thumbRenderer.setClearColor(0x000000, 0);
+
+    thumbScene = new THREE.Scene();
+    if (!isMobileDevice) {
+      const pmrem = new THREE.PMREMGenerator(thumbRenderer);
+      thumbEnvTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      thumbScene.environment = thumbEnvTex;
+      pmrem.dispose();
+    }
+
+    thumbScene.add(new THREE.HemisphereLight(0xcbeeff, 0x164c64, isMobileDevice ? 1.8 : 1.35));
+    const key = new THREE.DirectionalLight(0xfff7e6, isMobileDevice ? 2.4 : 2.1);
+    key.position.set(3.2, 2.2, 1.6);
+    thumbScene.add(key);
+    const rim = new THREE.DirectionalLight(0x67e8f9, 1.0);
+    rim.position.set(-2.5, 1.0, -2.0);
+    thumbScene.add(rim);
+
+    thumbCam = new THREE.PerspectiveCamera(32, tw / th, 0.1, 20);
+    thumbCam.position.set(2.15, 0.2, 0.25);
+    thumbCam.lookAt(0, 0, 0);
+    thumbContextLost = false;
+    return true;
+  } catch {
+    disposeThumbStudio();
+    return false;
+  }
 }
 
 async function processThumbQueue() {
   if (thumbQueueRunning) return;
   thumbQueueRunning = true;
+  window.clearTimeout(thumbIdleTimer);
   while (thumbQueue.length > 0) {
     const sp = thumbQueue.shift()!;
     queuedIds.delete(sp.id);
     if (thumbnailCache.has(sp.id)) continue;
+    let rig: FishRigInstance | null = null;
     try {
-      ensureThumbStudio();
+      if (!ensureThumbStudio()) break;
       const tpl = await loadFishTemplate(sp.modelFile);
-      const rig = buildFishRig(tpl, sp, 1.26, false);
+      if (!thumbRenderer || !thumbScene || !thumbCam || thumbContextLost) break;
+      rig = buildFishRig(tpl, sp, 1.26, false);
       if (rig.mixer && rig.actions.normal) {
         rig.actions.normal.time = 0.25;
         rig.mixer.update(0.01);
       }
 
-    if (rig.customUpdate) {
-      rig.customUpdate(0.18, 1);
-    }
-
-    if (sp.id.includes('manta') || sp.id.includes('eagle_ray')) {
-      thumbCam!.position.set(1.75, 1.05, 1.25);
-      thumbCam!.lookAt(0, 0, 0);
-      rig.root.rotation.set(0.12, 0.35, -0.08);
-    } else if (sp.id.includes('jellyfish')) {
-      thumbCam!.position.set(2.05, -0.1, 0.42);
-      thumbCam!.lookAt(0, -0.12, 0);
-      rig.root.rotation.set(0.08, 0.2, 0);
-    } else if (sp.modelFile.startsWith('procedural:')) {
-      thumbCam!.position.set(2.15, 0.25, 0.45);
-      thumbCam!.lookAt(0, 0, 0);
-      rig.root.rotation.set(0, 0.28, 0);
-    } else {
-      thumbCam!.position.set(2.15, 0.2, 0.28);
-      thumbCam!.lookAt(0, 0, 0);
-      rig.root.rotation.set(0, 0.1, 0);
-    }
-
-    thumbScene!.add(rig.root);
-    thumbRenderer!.render(thumbScene!, thumbCam!);
-    const dataUrl = thumbRenderer!.domElement.toDataURL('image/png');
-    thumbScene!.remove(rig.root);
-
-    rig.root.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const m = obj as THREE.Mesh;
-        if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
-        else m.material?.dispose();
+      if (rig.customUpdate) {
+        rig.customUpdate(0.18, 1);
       }
-    });
 
-    thumbnailCache.set(sp.id, dataUrl);
-    const subs = thumbnailListeners.get(sp.id);
-    if (subs) {
-      subs.forEach((cb) => cb(dataUrl));
-      thumbnailListeners.delete(sp.id);
-    }
+      if (sp.id.includes('manta') || sp.id.includes('eagle_ray')) {
+        thumbCam.position.set(1.75, 1.05, 1.25);
+        thumbCam.lookAt(0, 0, 0);
+        rig.root.rotation.set(0.12, 0.35, -0.08);
+      } else if (sp.id.includes('jellyfish')) {
+        thumbCam.position.set(2.05, -0.1, 0.42);
+        thumbCam.lookAt(0, -0.12, 0);
+        rig.root.rotation.set(0.08, 0.2, 0);
+      } else if (sp.modelFile.startsWith('procedural:')) {
+        thumbCam.position.set(2.15, 0.25, 0.45);
+        thumbCam.lookAt(0, 0, 0);
+        rig.root.rotation.set(0, 0.28, 0);
+      } else {
+        thumbCam.position.set(2.15, 0.2, 0.28);
+        thumbCam.lookAt(0, 0, 0);
+        rig.root.rotation.set(0, 0.1, 0);
+      }
+
+      thumbScene.add(rig.root);
+      thumbRenderer.render(thumbScene, thumbCam);
+      const gl = thumbRenderer.getContext();
+      const dataUrl = gl && !gl.isContextLost() ? thumbRenderer.domElement.toDataURL('image/png') : '';
+      thumbScene.remove(rig.root);
+
+      if (dataUrl && dataUrl.length > 500) {
+        thumbnailCache.set(sp.id, dataUrl);
+        const subs = thumbnailListeners.get(sp.id);
+        if (subs) {
+          subs.forEach((cb) => cb(dataUrl));
+          thumbnailListeners.delete(sp.id);
+        }
+      }
     } catch {
-      // ignore failed thumbnail gracefully
+      // ignore failed thumbnail gracefully — SVG fallback stays visible!
+    } finally {
+      if (rig) {
+        if (thumbScene) thumbScene.remove(rig.root);
+        rig.root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
+            else m.material?.dispose();
+          }
+        });
+      }
     }
-    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 150 : 24));
+    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 110 : 22));
   }
   thumbQueueRunning = false;
+  scheduleThumbDispose();
 }
 
 export function getCachedFishThumbnail(speciesId: string): string | null {
@@ -1257,11 +1332,6 @@ export function subscribeFishThumbnail(
   }
   set.add(cb);
 
-  // On mobile devices, generating dozens of WebGL thumbnails overloads the GPU
-  // and can crash the main 3D scene. Fall back to the colored placeholder.
-  if (isMobileDevice) {
-    return () => {};
-  }
   if (!queuedIds.has(species.id)) {
     queuedIds.add(species.id);
     thumbQueue.push(species);

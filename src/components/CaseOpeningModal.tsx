@@ -107,11 +107,14 @@ export function CaseOpeningModal({
     () => (isFood ? getFoodById(opening.winnerItemId) : null),
     [isFood, opening.winnerItemId]
   );
-  const winnerRarity = RARITIES[isFood ? winnerFood!.rarity : winnerSpecies!.rarity];
+  const winnerRarityKey = isFood
+    ? (winnerFood?.rarity ?? 'common')
+    : (winnerSpecies?.rarity ?? 'common');
+  const winnerRarity = RARITIES[winnerRarityKey] ?? RARITIES.common;
   const winnerSellPrice = !isFood && winnerSpecies
     ? (opening.rolledSellPrice ?? winnerSpecies.sellPrice)
     : 0;
-  const winnerValue = isFood ? winnerFood!.packPrice : winnerSellPrice;
+  const winnerValue = isFood ? (winnerFood?.packPrice ?? 0) : winnerSellPrice;
   const canOpenAgain = balance >= caseDef.price;
   const isMarketOnly = !isFood && winnerSpecies ? isMarketOnlySpecies(winnerSpecies.id, 'case') : false;
   const winnerDropPct = useMemo(
@@ -198,6 +201,13 @@ export function CaseOpeningModal({
         }, 260);
       }
     };
+
+    if (!Array.isArray(opening.strip) || opening.strip.length === 0) {
+      doneRef.current = true;
+      autoGrantWinner();
+      setPhase('revealed');
+      return;
+    }
 
     rafRef.current = requestAnimationFrame(step);
     return () => {
@@ -456,23 +466,23 @@ export function CaseOpeningModal({
                 {winnerRarity.csLabel} · {winnerRarity.label}
               </div>
               <h3 className="font-display font-extrabold text-3xl text-white mb-4">
-                {isFood ? `${winnerFood!.name} (x${opening.winnerQty})` : winnerSpecies!.name}
+                {isFood ? `${winnerFood?.name ?? 'Yem'} (x${opening.winnerQty})` : (winnerSpecies?.name ?? 'Balık')}
               </h3>
               <div className="flex justify-center py-3">
-                {isFood ? (
-                  <FoodOrbIcon color={winnerFood!.color} emissiveColor={winnerFood!.emissiveColor} size={86} />
-                ) : (
-                  <FishPreviewIcon species={winnerSpecies!} className="w-56 h-36" />
-                )}
+                {isFood && winnerFood ? (
+                  <FoodOrbIcon color={winnerFood.color} emissiveColor={winnerFood.emissiveColor} size={86} />
+                ) : winnerSpecies ? (
+                  <FishPreviewIcon species={winnerSpecies} className="w-56 h-36" />
+                ) : null}
               </div>
-              {isFood ? (
+              {isFood && winnerFood ? (
                 <div className="mt-3 text-sm text-sky-100/85 font-mono-num">
-                  +{winnerFood!.hungerRestore} tokluk · +{Math.round(winnerFood!.growthGain * 100)}% büyüme
+                  +{winnerFood.hungerRestore} tokluk · +{Math.round(winnerFood.growthGain * 100)}% büyüme
                   <div className="mt-1.5 text-xs font-bold text-emerald-300">
-                    Otomatik envantere eklendi · Değer: {formatCoins(getFoodCaseDropValue(winnerFood!, opening.winnerQty))}
+                    Otomatik envantere eklendi · Değer: {formatCoins(getFoodCaseDropValue(winnerFood, opening.winnerQty))}
                   </div>
                 </div>
-              ) : (
+              ) : winnerSpecies ? (
                 <div className="mt-3 flex flex-col items-center gap-1.5 text-sm text-sky-100/85 font-mono-num">
                   <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold text-amber-200 bg-amber-950/55 border border-amber-400/35 rounded-full px-3 py-0.5">
                     <span>
@@ -550,7 +560,7 @@ export function CaseOpeningModal({
                     </div>
                   ) : null}
                 </div>
-              )}
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">

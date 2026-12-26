@@ -215,15 +215,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['offerCount', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(listingId) && (
-        existing().status in ['cancelled', 'sold']
-        || (
-          existing().status == 'open'
-          && existing().createdAtMs is number
-          && existing().createdAtMs > 0
-          && request.time.toMillis() - existing().createdAtMs >= 604800000
-        )
-      );
+      allow delete: if isValidId(listingId);
     }
 
     // /marketOffers/{offerId}
@@ -249,8 +241,7 @@ service cloud.firestore {
         && existing().status == 'pending'
         && incoming().status in ['accepted', 'rejected', 'cancelled', 'refunded']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(offerId)
-        && existing().status in ['rejected', 'cancelled', 'refunded'];
+      allow delete: if isValidId(offerId);
     }
 
     // /friendRequests/{requestId}
@@ -271,8 +262,7 @@ service cloud.firestore {
         && existing().status == 'pending'
         && incoming().status in ['accepted', 'rejected', 'cancelled']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(requestId)
-        && existing().status in ['rejected', 'cancelled'];
+      allow delete: if isValidId(requestId);
     }
 
     // /inbox/{uid}/events/{eventId}

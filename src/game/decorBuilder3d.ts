@@ -1701,40 +1701,94 @@ const decorThumbListeners = new Map<string, Set<(url: string) => void>>();
 const decorThumbQueue: DecorDefinition[] = [];
 const decorQueuedIds = new Set<string>();
 let decorThumbRunning = false;
+let decorContextLost = false;
+let decorIdleTimer = 0;
 let decorRenderer: THREE.WebGLRenderer | null = null;
 let decorScene: THREE.Scene | null = null;
 let decorCam: THREE.PerspectiveCamera | null = null;
 
-function ensureDecorThumbStudio() {
-  if (decorRenderer) return;
-  const dw = isMobileDevice ? 144 : 192;
-  const dh = isMobileDevice ? 96 : 128;
-  decorRenderer = new THREE.WebGLRenderer({
-    alpha: true,
-    antialias: !isMobileDevice,
-    preserveDrawingBuffer: true,
-    powerPreference: 'low-power',
-  });
-  decorRenderer.setSize(dw, dh);
-  decorRenderer.setPixelRatio(1);
-  decorRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  decorRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-  decorRenderer.toneMappingExposure = 1.45;
-  decorRenderer.setClearColor(0x000000, 0);
+function disposeDecorThumbStudio() {
+  window.clearTimeout(decorIdleTimer);
+  decorIdleTimer = 0;
+  if (decorScene) {
+    decorScene.clear();
+    decorScene = null;
+  }
+  decorCam = null;
+  if (decorRenderer) {
+    try {
+      decorRenderer.forceContextLoss();
+    } catch {
+      // ignore
+    }
+    try {
+      decorRenderer.dispose();
+    } catch {
+      // ignore
+    }
+    decorRenderer = null;
+  }
+  decorContextLost = false;
+}
 
-  decorScene = new THREE.Scene();
-  decorScene.add(new THREE.HemisphereLight('#e0faff', '#235e78', 1.85));
-  const key = new THREE.DirectionalLight('#fff8e6', 2.4);
-  key.position.set(5, 7, 6);
-  decorScene.add(key);
-  const front = new THREE.DirectionalLight('#bae6fd', 1.35);
-  front.position.set(-2, 2, 7);
-  decorScene.add(front);
-  const rim = new THREE.DirectionalLight('#67e8f9', 1.0);
-  rim.position.set(-5, 3, -4);
-  decorScene.add(rim);
+function scheduleDecorThumbDispose() {
+  window.clearTimeout(decorIdleTimer);
+  decorIdleTimer = window.setTimeout(() => {
+    if (!decorThumbRunning && decorThumbQueue.length === 0) {
+      disposeDecorThumbStudio();
+    }
+  }, isMobileDevice ? 900 : 2500);
+}
 
-  decorCam = new THREE.PerspectiveCamera(34, dw / dh, 0.1, 60);
+function ensureDecorThumbStudio(): boolean {
+  if (decorRenderer && !decorContextLost) {
+    try {
+      const gl = decorRenderer.getContext();
+      if (gl && !gl.isContextLost()) return true;
+    } catch {
+      // recreate below
+    }
+    disposeDecorThumbStudio();
+  }
+  try {
+    const dw = isMobileDevice ? 144 : 192;
+    const dh = isMobileDevice ? 96 : 128;
+    decorRenderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: !isMobileDevice,
+      preserveDrawingBuffer: true,
+      powerPreference: 'low-power',
+    });
+    decorRenderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      decorContextLost = true;
+    });
+    decorRenderer.setSize(dw, dh);
+    decorRenderer.setPixelRatio(1);
+    decorRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    decorRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    decorRenderer.toneMappingExposure = 1.45;
+    decorRenderer.setClearColor(0x000000, 0);
+
+    decorScene = new THREE.Scene();
+    decorScene.add(new THREE.HemisphereLight('#e0faff', '#235e78', 1.85));
+    const key = new THREE.DirectionalLight('#fff8e6', 2.4);
+    key.position.set(5, 7, 6);
+    decorScene.add(key);
+    const front = new THREE.DirectionalLight('#bae6fd', 1.35);
+    front.position.set(-2, 2, 7);
+    decorScene.add(front);
+    const rim = new THREE.DirectionalLight('#67e8f9', 1.0);
+    rim.position.set(-5, 3, -4);
+    decorScene.add(rim);
+
+    decorCam = new THREE.PerspectiveCamera(34, dw / dh, 0.1, 60);
+    decorContextLost = false;
+    return true;
+  } catch {
+    disposeDecorThumbStudio();
+    return false;
+  }
 }
 
 async function buildDecorPreviewGroup(def: DecorDefinition): Promise<THREE.Group> {
@@ -1811,32 +1865,41 @@ async function buildDecorPreviewGroup(def: DecorDefinition): Promise<THREE.Group
 async function processDecorThumbQueue() {
   if (decorThumbRunning) return;
   decorThumbRunning = true;
+  window.clearTimeout(decorIdleTimer);
   while (decorThumbQueue.length > 0) {
     const def = decorThumbQueue.shift()!;
     decorQueuedIds.delete(def.id);
     if (decorThumbCache.has(def.id)) continue;
+    let group: THREE.Group | null = null;
     try {
-      ensureDecorThumbStudio();
-      const group = await buildDecorPreviewGroup(def);
-      decorScene!.add(group);
-      decorCam!.position.set(0, 0.55, 4.15);
-      decorCam!.lookAt(0, 0, 0);
-      decorRenderer!.render(decorScene!, decorCam!);
-      const dataUrl = decorRenderer!.domElement.toDataURL('image/png');
-      decorScene!.remove(group);
+      if (!ensureDecorThumbStudio()) break;
+      group = await buildDecorPreviewGroup(def);
+      if (!decorRenderer || !decorScene || !decorCam || decorContextLost) break;
+      decorScene.add(group);
+      decorCam.position.set(0, 0.55, 4.15);
+      decorCam.lookAt(0, 0, 0);
+      decorRenderer.render(decorScene, decorCam);
+      const gl = decorRenderer.getContext();
+      const dataUrl = gl && !gl.isContextLost() ? decorRenderer.domElement.toDataURL('image/png') : '';
+      decorScene.remove(group);
 
-      decorThumbCache.set(def.id, dataUrl);
-      const subs = decorThumbListeners.get(def.id);
-      if (subs) {
-        subs.forEach((cb) => cb(dataUrl));
-        decorThumbListeners.delete(def.id);
+      if (dataUrl && dataUrl.length > 500) {
+        decorThumbCache.set(def.id, dataUrl);
+        const subs = decorThumbListeners.get(def.id);
+        if (subs) {
+          subs.forEach((cb) => cb(dataUrl));
+          decorThumbListeners.delete(def.id);
+        }
       }
     } catch {
       // gracefully ignore thumbnail error
+    } finally {
+      if (group && decorScene) decorScene.remove(group);
     }
-    await new Promise((r) => window.setTimeout(r, 12));
+    await new Promise((r) => window.setTimeout(r, isMobileDevice ? 80 : 16));
   }
   decorThumbRunning = false;
+  scheduleDecorThumbDispose();
 }
 
 export function getCachedDecorThumbnail(decorId: string): string | null {

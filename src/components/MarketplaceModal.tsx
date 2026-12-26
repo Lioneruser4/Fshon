@@ -287,9 +287,7 @@ export function MarketplaceModal({
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await cancelMarketListing(actorUid, listingId);
       setListings((prev) => prev.filter((item) => item.id !== listingId));
-      setMyListings((prev) =>
-        prev.map((item) => (item.id === listingId ? { ...item, status: 'cancelled' } : item))
-      );
+      setMyListings((prev) => prev.filter((item) => item.id !== listingId));
       setBusyId(null);
       onToast('İlan iptal edildi, balık iade edildi.');
       void onRefreshOnlineState().catch(() => {});
@@ -307,9 +305,7 @@ export function MarketplaceModal({
       const actorUid = await resolveActorUid();
       if (!actorUid) throw new Error('Sunucuya bağlanılamadı. Tekrar dene.');
       await acceptMarketOffer(actorUid, offerId);
-      setIncomingOffers((prev) =>
-        prev.map((o) => (o.id === offerId ? { ...o, status: 'accepted' } : o))
-      );
+      setIncomingOffers((prev) => prev.filter((o) => o.id !== offerId));
       setBusyId(null);
       onToast('Teklif kabul edildi! Para hesabında, balık alıcıda.');
       void onRefreshOnlineState().catch(() => {});

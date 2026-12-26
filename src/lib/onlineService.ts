@@ -23,15 +23,8 @@ import {
   MarketListingDoc,
   MarketOfferDoc,
 } from '../game/onlineTypes';
-import {
-  BASE_FRIEND_SLOTS,
-  FRIEND_SLOT_STEP,
-  applyIncomingRaidReport,
-  calculateNetWorth,
-  getFishSellValue,
-  makeUid,
-} from '../game/rules';
-import { GameSaveData, OwnedFish, RarityId, TankEgg } from '../game/types';
+import { BASE_FRIEND_SLOTS, FRIEND_SLOT_STEP, calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
+import { GameSaveData, OwnedFish, RarityId } from '../game/types';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function cleanUsername(raw?: string | null): string {
@@ -43,23 +36,14 @@ function cleanTelegramId(raw?: string | null): string {
 }
 
 function computeDocNetWorth(
-  _balance: number,
+  balance: number,
   fish: OwnedFish[],
   storedFish: OwnedFish[],
-  _ownedDecorIds: string[]
+  ownedDecorIds: string[]
 ): number {
-  // Wealth counts fish value only (no cash, no decor).
   const fishVal = [...fish, ...storedFish].reduce((sum, f) => sum + getFishSellValue(f), 0);
-  return Math.max(0, Math.round(fishVal));
-}
-
-// Computes fish-only wealth from a Firestore player document (works with old docs
-// whose stored netWorth still included cash and decor).
-export function computeFishNetWorthFromDoc(data: Record<string, unknown>): number {
-  const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
-  const stored = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
-  const fishVal = [...fish, ...stored].reduce((sum, f) => sum + getFishSellValue(f), 0);
-  return Math.max(0, Math.round(fishVal));
+  const decorVal = ownedDecorIds.reduce((sum, id) => sum + Math.round(getDecorById(id).price * 0.5), 0);
+  return Math.max(0, Math.round(balance + fishVal + decorVal));
 }
 
 export const MARKET_LISTING_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 gün (1 hafta)
@@ -127,19 +111,13 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
     nickname: f.nickname && f.nickname !== sp.name ? f.nickname.slice(0, 24) : '',
     acquiredAt: Math.round(f.acquiredAt || Date.now()),
     source: f.source ?? 'shop',
-    growth: Math.round((f.growth ?? 1) * 1000) / 1000,
+    growth: Math.round((f.growth ?? 1) * 100) / 100,
     hueShift: Math.round((f.hueShift ?? 0) * 100) / 100,
-    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100)) * 100) / 100,
+    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100))),
     hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
   };
-  if (typeof f.lastEggAt === 'number' && Number.isFinite(f.lastEggAt) && f.lastEggAt > 0) {
-    compact.lastEggAt = Math.round(f.lastEggAt);
-  }
   if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {
     compact.rolledSellPrice = Math.round(f.rolledSellPrice);
-  }
-  if (typeof f.tradeValue === 'number' && Number.isFinite(f.tradeValue) && f.tradeValue > 0) {
-    compact.tradeValue = Math.round(f.tradeValue);
   }
   return compact;
 }
@@ -156,17 +134,10 @@ function expandFishFromCloud(raw: OwnedFish): OwnedFish {
     hueShift: typeof raw.hueShift === 'number' ? raw.hueShift : 0,
     hunger: typeof raw.hunger === 'number' ? raw.hunger : 100,
     hp: typeof raw.hp === 'number' ? raw.hp : sp.maxHp,
-    lastEggAt:
-      typeof raw.lastEggAt === 'number' && Number.isFinite(raw.lastEggAt) && raw.lastEggAt > 0
-        ? raw.lastEggAt
-        : Date.now(),
+    lastEggAt: typeof raw.lastEggAt === 'number' ? raw.lastEggAt : undefined,
     rolledSellPrice:
       typeof raw.rolledSellPrice === 'number' && raw.rolledSellPrice > 0
         ? Math.round(raw.rolledSellPrice)
-        : undefined,
-    tradeValue:
-      typeof raw.tradeValue === 'number' && Number.isFinite(raw.tradeValue) && raw.tradeValue > 0
-        ? Math.round(raw.tradeValue)
         : undefined,
   };
 }
@@ -185,21 +156,6 @@ function compactDecorTransforms(
     };
   }
   return out;
-}
-
-function compactEggsForCloud(eggs?: TankEgg[]): Array<Record<string, unknown>> {
-  if (!Array.isArray(eggs)) return [];
-  return eggs.slice(0, 200).map((e) => ({
-    uid: String(e.uid),
-    speciesId: String(e.speciesId),
-    parentFishUid: String(e.parentFishUid || ''),
-    value: Math.max(0, Math.round(Number(e.value) || 0)),
-    createdAt: Math.round(Number(e.createdAt) || Date.now()),
-    x: Math.round((Number(e.x) || 0.5) * 1000) / 1000,
-    y: Math.round((Number(e.y) || 0.4) * 1000) / 1000,
-    z: Math.round((Number(e.z) || 0) * 1000) / 1000,
-    collected: Boolean(e.collected),
-  }));
 }
 
 function compactFoodInventory(inv?: Record<string, number>): Record<string, number> {
@@ -230,85 +186,6 @@ export function getCachedOnlinePlayerAgeMs(uid: string): number {
 export function cacheOnlinePlayer(uid: string, data: Record<string, unknown>): void {
   if (!uid || !data) return;
   playerDocCache.set(uid, { data, fetchedAt: Date.now() });
-}
-
-// Raid data rides inside the player's existing `upgrades` map so it works with the
-// currently published Firestore rules (no new top-level fields needed).
-const CLOUD_RAID_EGGS_KEY = '__raidEggs';
-const CLOUD_RAID_REPORT_KEY = '__raidReport';
-const CLOUD_RAID_HANDLED_KEY = '__raidHandledAt';
-
-export function buildCloudUpgrades(state: GameSaveData): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(state.upgrades ?? {})) {
-    if (k.startsWith('__raid')) continue;
-    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
-  }
-  out[CLOUD_RAID_EGGS_KEY] = compactEggsForCloud(state.eggs);
-  out[CLOUD_RAID_HANDLED_KEY] = Math.max(0, Math.round(state.lastRaidHandledAt ?? 0));
-  if (state.pendingRaidReport) out[CLOUD_RAID_REPORT_KEY] = state.pendingRaidReport;
-  return out;
-}
-
-export function extractCloudUpgrades(raw: unknown): {
-  upgrades: GameSaveData['upgrades'];
-  raidEggsRaw: unknown[];
-  raidReport: unknown;
-  raidHandledAt: number;
-} {
-  const clean: Record<string, number> = {};
-  let raidEggsRaw: unknown[] = [];
-  let raidReport: unknown = null;
-  let raidHandledAt = 0;
-  if (raw && typeof raw === 'object') {
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (k === CLOUD_RAID_EGGS_KEY) {
-        if (Array.isArray(v)) raidEggsRaw = v;
-        continue;
-      }
-      if (k === CLOUD_RAID_REPORT_KEY) {
-        raidReport = v ?? null;
-        continue;
-      }
-      if (k === CLOUD_RAID_HANDLED_KEY) {
-        if (typeof v === 'number' && Number.isFinite(v)) raidHandledAt = Math.max(0, v);
-        continue;
-      }
-      if (typeof v === 'number' && Number.isFinite(v)) clean[k] = v;
-    }
-  }
-  return {
-    upgrades: clean as GameSaveData['upgrades'],
-    raidEggsRaw,
-    raidReport,
-    raidHandledAt,
-  };
-}
-
-// Uncollected tank eggs stored for raid looting (falls back to legacy top-level `eggs`).
-export function getCloudRaidEggsFromDoc(data: Record<string, unknown>): unknown[] {
-  const up = data.upgrades;
-  if (up && typeof up === 'object') {
-    const eggs = (up as Record<string, unknown>)[CLOUD_RAID_EGGS_KEY];
-    if (Array.isArray(eggs)) return eggs;
-  }
-  return Array.isArray(data.eggs) ? (data.eggs as unknown[]) : [];
-}
-
-// Presence: the player document's last update time (heartbeat) is the online signal.
-export function getDocUpdatedAtMs(data: Record<string, unknown>): number {
-  const raw = data?.updatedAt as
-    | { toMillis?: () => number; seconds?: number; _seconds?: number }
-    | number
-    | undefined;
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  if (raw && typeof raw === 'object') {
-    if (typeof raw.toMillis === 'function') return raw.toMillis();
-    const sec =
-      typeof raw.seconds === 'number' ? raw.seconds : typeof raw._seconds === 'number' ? raw._seconds : 0;
-    if (sec > 0) return sec * 1000;
-  }
-  return 0;
 }
 
 function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean) {
@@ -347,7 +224,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     fish,
     storedFish,
     pendingFish: (state.pendingFish ?? []).slice(0, 50).map(compactFishForCloud),
-    upgrades: buildCloudUpgrades(state),
+    upgrades: state.upgrades ?? {},
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
     wheelSpinsUsedInWindow: Math.max(0, Math.min(1_000_000, Math.floor(state.wheelSpinsUsedInWindow ?? 0))),
     wheelFreeSpins: Math.max(0, Math.min(10, Math.floor(state.wheelFreeSpins ?? 10))),
@@ -417,7 +294,7 @@ export async function loadOnlinePlayersBatch(uids: string[]): Promise<Leaderboar
           telegramUsername: String(data.telegramUsername || ''),
           hideTelegram: Boolean(data.hideTelegram),
           balance: Number(data.balance || 0),
-          netWorth: computeFishNetWorthFromDoc(data),
+          netWorth: Number(data.netWorth || 0),
           fishCount: Number(data.fishCount || 0),
           tankLevel: Number(data.tankLevel || 1),
           rank: 0,
@@ -473,66 +350,15 @@ export async function saveOnlinePlayerState(uid: string, state: GameSaveData): P
   }
 }
 
-function mergeCloudFishList(
-  baseList: OwnedFish[],
-  rawCloud: OwnedFish[],
-  cloudIsNewer: boolean
-): OwnedFish[] {
-  const baseByUid = new Map(baseList.map((f) => [f.uid, f]));
-  const rawByUid = new Map(rawCloud.map((f) => [f.uid, f]));
-  const expanded = rawCloud.map(expandFishFromCloud);
-  const rawEggAt = (uid: string): number => {
-    const raw = rawByUid.get(uid);
-    return raw && typeof raw.lastEggAt === 'number' && Number.isFinite(raw.lastEggAt) && raw.lastEggAt > 0
-      ? raw.lastEggAt
-      : 0;
-  };
-
-  if (cloudIsNewer) {
-    return expanded.map((cf) => {
-      const local = baseByUid.get(cf.uid);
-      return { ...cf, lastEggAt: rawEggAt(cf.uid) || local?.lastEggAt || cf.lastEggAt || Date.now() };
-    });
-  }
-
-  // Local progress (hunger, growth, egg timer) is fresher: keep local fish data,
-  // adopt cloud additions (gifts) and keep cloud egg timers when local is missing one.
-  const seen = new Set<string>();
-  const merged: OwnedFish[] = baseList.map((bf) => {
-    seen.add(bf.uid);
-    const cf = expanded.find((x) => x.uid === bf.uid);
-    if (!bf.lastEggAt && cf) {
-      return { ...bf, lastEggAt: rawEggAt(bf.uid) || cf.lastEggAt || Date.now() };
-    }
-    return bf;
-  });
-  for (const cf of expanded) {
-    if (seen.has(cf.uid)) continue;
-    seen.add(cf.uid);
-    merged.push({ ...cf, lastEggAt: rawEggAt(cf.uid) || cf.lastEggAt || Date.now() });
-  }
-  return merged;
-}
-
 export function mergeOnlineDocIntoSave(
   base: GameSaveData,
-  onlineData: Record<string, unknown>,
-  options?: { localTickAt?: number; preferCloud?: boolean }
+  onlineData: Record<string, unknown>
 ): GameSaveData {
-  const updatedRaw = onlineData.updatedAt as { toMillis?: () => number } | number | undefined;
-  const cloudUpdatedMs =
-    typeof updatedRaw === 'number'
-      ? updatedRaw
-      : updatedRaw && typeof updatedRaw.toMillis === 'function'
-      ? updatedRaw.toMillis()
-      : 0;
-  const localTick = options?.localTickAt ?? base.lastTickAt ?? 0;
-  const cloudIsNewer = options?.preferCloud === true || cloudUpdatedMs > localTick + 1000;
   const fish = Array.isArray(onlineData.fish)
-    ? mergeCloudFishList(base.fish, onlineData.fish as OwnedFish[], cloudIsNewer)
+    ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
     : base.fish;
   const storedFish = Array.isArray(onlineData.storedFish)
-    ? mergeCloudFishList(base.storedFish ?? [], onlineData.storedFish as OwnedFish[], cloudIsNewer)
+    ? (onlineData.storedFish as OwnedFish[]).map(expandFishFromCloud)
     : base.storedFish ?? [];
   const telegramId = typeof onlineData.telegramId === 'string' ? onlineData.telegramId : base.profile?.telegramId;
   const telegramUsername =
@@ -543,9 +369,8 @@ export function mergeOnlineDocIntoSave(
     typeof onlineData.displayName === 'string' && onlineData.displayName.trim()
       ? onlineData.displayName
       : base.profile?.name || 'Kaptan';
-  const cloudUpgrades = extractCloudUpgrades(onlineData.upgrades);
 
-  const mergedState: GameSaveData = {
+  return {
     ...base,
     profile: {
       id: base.profile?.id || String(onlineData.uid || 'online'),
@@ -587,8 +412,10 @@ export function mergeOnlineDocIntoSave(
     pendingFish: Array.isArray(onlineData.pendingFish)
       ? (onlineData.pendingFish as OwnedFish[]).map(expandFishFromCloud)
       : base.pendingFish ?? [],
-    upgrades: cloudUpgrades.upgrades,
-    lastRaidHandledAt: Math.max(base.lastRaidHandledAt ?? 0, cloudUpgrades.raidHandledAt),
+    upgrades:
+      onlineData.upgrades && typeof onlineData.upgrades === 'object'
+        ? (onlineData.upgrades as GameSaveData['upgrades'])
+        : base.upgrades,
     wheelWindowStartAt:
       typeof onlineData.wheelWindowStartAt === 'number' ? onlineData.wheelWindowStartAt : base.wheelWindowStartAt,
     wheelSpinsUsedInWindow:
@@ -649,10 +476,8 @@ export function mergeOnlineDocIntoSave(
         ? onlineData.totalPearlsCollected
         : base.totalPearlsCollected,
     bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
-    lastTickAt: cloudIsNewer ? (cloudUpdatedMs > 0 ? cloudUpdatedMs : Date.now()) : base.lastTickAt,
+    lastTickAt: Date.now(),
   };
-  // Apply an incoming PvP raid report written by an attacker (dead fish -> carcasses, loot removed).
-  return applyIncomingRaidReport(mergedState, cloudUpgrades.raidReport);
 }
 
 export async function updateTelegramVisibility(
@@ -676,21 +501,6 @@ export async function updateTelegramVisibility(
   }
 }
 
-let leaderboardCache: {
-  uid: string | null;
-  top10: LeaderboardEntry[];
-  me: LeaderboardEntry | null;
-  fetchedAt: number;
-} | null = null;
-
-export function getCachedLeaderboard(
-  currentUid?: string | null
-): { top10: LeaderboardEntry[]; me: LeaderboardEntry | null } | null {
-  if (!leaderboardCache) return null;
-  if ((leaderboardCache.uid ?? null) !== (currentUid ?? null)) return null;
-  return { top10: leaderboardCache.top10, me: leaderboardCache.me };
-}
-
 export async function loadLeaderboard(
   currentUid?: string | null,
   localFallback?: {
@@ -709,10 +519,9 @@ export async function loadLeaderboard(
 }> {
   const path = 'players';
   try {
-    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(60));
-    const myDocPromise = currentUid ? getDoc(doc(db, 'players', currentUid)) : Promise.resolve(null);
-    const [snap, mySnap] = await Promise.all([getDocs(q), myDocPromise]);
-    const allEntries: LeaderboardEntry[] = snap.docs.map((d) => {
+    const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(10));
+    const snap = await getDocs(q);
+    const top10: LeaderboardEntry[] = snap.docs.map((d, idx) => {
       const data = d.data();
       return {
         uid: String(data.uid || d.id),
@@ -721,25 +530,18 @@ export async function loadLeaderboard(
         telegramUsername: String(data.telegramUsername || ''),
         hideTelegram: Boolean(data.hideTelegram),
         balance: Number(data.balance || 0),
-        netWorth: computeFishNetWorthFromDoc(data),
+        netWorth: Number(data.netWorth || 0),
         fishCount: Number(data.fishCount || 0),
         tankLevel: Number(data.tankLevel || 1),
-        rank: 0,
+        rank: idx + 1,
       };
     });
-    allEntries.sort((a, b) => b.netWorth - a.netWorth);
-    const ranked = allEntries.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
-    const top10 = ranked.slice(0, 10);
-    const finish = (res: { top10: LeaderboardEntry[]; me: LeaderboardEntry | null }) => {
-      leaderboardCache = { uid: currentUid ?? null, top10: res.top10, me: res.me, fetchedAt: Date.now() };
-      return res;
-    };
 
     if (!currentUid) {
-      if (!localFallback) return finish({ top10, me: null });
+      if (!localFallback) return { top10, me: null };
       const higherQ = query(collection(db, 'players'), where('netWorth', '>', localFallback.netWorth));
       const countSnap = await getCountFromServer(higherQ);
-      return finish({
+      return {
         top10,
         me: {
           uid: 'local',
@@ -753,22 +555,23 @@ export async function loadLeaderboard(
           tankLevel: localFallback.tankLevel,
           rank: Number(countSnap.data().count) + 1,
         },
-      });
+      };
     }
 
-    const myFetched = ranked.find((e) => e.uid === currentUid);
-    if (myFetched) return finish({ top10, me: myFetched });
+    const inTop = top10.find((e) => e.uid === currentUid);
+    if (inTop) return { top10, me: inTop };
 
-    if (!mySnap || !mySnap.exists()) return finish({ top10, me: null });
+    const mySnap = await getDoc(doc(db, 'players', currentUid));
+    if (!mySnap.exists()) return { top10, me: null };
     const myData = mySnap.data();
-    const myNetWorth = computeFishNetWorthFromDoc(myData);
+    const myNetWorth = Number(myData.netWorth || 0);
 
     // Count how many players strictly exceed myNetWorth -> rank = count + 1
     const higherQ = query(collection(db, 'players'), where('netWorth', '>', myNetWorth));
     const countSnap = await getCountFromServer(higherQ);
     const myRank = Number(countSnap.data().count) + 1;
 
-    return finish({
+    return {
       top10,
       me: {
         uid: currentUid,
@@ -782,7 +585,7 @@ export async function loadLeaderboard(
         tankLevel: Number(myData.tankLevel || 1),
         rank: myRank,
       },
-    });
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -823,7 +626,6 @@ export async function searchPlayersByTelegram(
         const snapId = await getDocs(qId);
         for (const d of snapId.docs) {
           const data = d.data();
-          cacheOnlinePlayer(d.id, data);
           if (data.hideTelegram) continue;
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
@@ -832,7 +634,7 @@ export async function searchPlayersByTelegram(
             telegramUsername: String(data.telegramUsername || ''),
             hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
-            netWorth: computeFishNetWorthFromDoc(data),
+            netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -851,7 +653,6 @@ export async function searchPlayersByTelegram(
         for (const d of snapUser.docs) {
           if (resultsMap.has(d.id)) continue;
           const data = d.data();
-          cacheOnlinePlayer(d.id, data);
           if (data.hideTelegram) continue;
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
@@ -860,7 +661,7 @@ export async function searchPlayersByTelegram(
             telegramUsername: String(data.telegramUsername || ''),
             hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
-            netWorth: computeFishNetWorthFromDoc(data),
+            netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -874,7 +675,6 @@ export async function searchPlayersByTelegram(
         const snapRecent = await getDocs(qRecent);
         for (const d of snapRecent.docs) {
           const data = d.data();
-          cacheOnlinePlayer(d.id, data);
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
             displayName: String(data.displayName || 'Kaptan'),
@@ -882,7 +682,7 @@ export async function searchPlayersByTelegram(
             telegramUsername: String(data.telegramUsername || ''),
             hideTelegram: Boolean(data.hideTelegram),
             balance: Number(data.balance || 0),
-            netWorth: computeFishNetWorthFromDoc(data),
+            netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -895,14 +695,13 @@ export async function searchPlayersByTelegram(
         const snapUid = await getDoc(doc(db, 'players', cleaned));
         if (snapUid.exists()) {
           const data = snapUid.data();
-          cacheOnlinePlayer(snapUid.id, data);
           resultsMap.set(snapUid.id, {
             uid: String(data.uid || snapUid.id),
             displayName: String(data.displayName || 'Kaptan'),
             telegramId: String(data.telegramId || ''),
             telegramUsername: String(data.telegramUsername || ''),
             balance: Number(data.balance || 0),
-            netWorth: computeFishNetWorthFromDoc(data),
+            netWorth: Number(data.netWorth || 0),
             fishCount: Number(data.fishCount || 0),
             tankLevel: Number(data.tankLevel || 1),
             rank: 0,
@@ -1233,7 +1032,7 @@ export async function acceptFriendRequest(
       if (!tFriends.includes(fromUid)) tFriends.push(fromUid);
       if (!fFriends.includes(actorUid)) fFriends.push(actorUid);
 
-      tx.update(reqRef, { status: 'accepted', updatedAt: serverTimestamp() });
+      tx.delete(reqRef);
       tx.update(toRef, { friendUids: tFriends, updatedAt: serverTimestamp() });
       tx.update(fromRef, { friendUids: fFriends, updatedAt: serverTimestamp() });
     });
@@ -1261,8 +1060,6 @@ export async function rejectOrCancelFriendRequest(
   mode: 'reject' | 'cancel'
 ): Promise<void> {
   const reqRef = doc(db, 'friendRequests', requestId);
-  let fromUid = '';
-  let toUid = '';
   try {
     await runTransaction(db, async (tx) => {
       const rSnap = await tx.get(reqRef);
@@ -1271,19 +1068,8 @@ export async function rejectOrCancelFriendRequest(
       if (rData.status !== 'pending') throw new Error('İstek zaten sonuçlanmış.');
       if (mode === 'reject' && rData.toUid !== actorUid) throw new Error('Yetkin yok.');
       if (mode === 'cancel' && rData.fromUid !== actorUid) throw new Error('Yetkin yok.');
-      fromUid = String(rData.fromUid);
-      toUid = String(rData.toUid);
-      tx.update(reqRef, { status: mode === 'reject' ? 'rejected' : 'cancelled', updatedAt: serverTimestamp() });
+      tx.delete(reqRef);
     });
-    await deleteDoc(reqRef);
-    incomingFriendReqCache.delete(fromUid);
-    incomingFriendReqCache.delete(toUid);
-    outgoingFriendReqCache.delete(fromUid);
-    outgoingFriendReqCache.delete(toUid);
-    incomingReqFetchedAt.delete(fromUid);
-    incomingReqFetchedAt.delete(toUid);
-    outgoingReqFetchedAt.delete(fromUid);
-    outgoingReqFetchedAt.delete(toUid);
   } catch (err) {
     if (err instanceof Error && !err.message.includes('permission') && err.message.length < 95) throw err;
     handleFirestoreError(err, OperationType.WRITE, `friendRequests/${requestId}`);
@@ -1690,7 +1476,7 @@ export async function cancelMarketListing(sellerUid: string, listingId: string):
       );
       if (!placed.ok) throw new Error(placed.error);
 
-      tx.update(listingRef, { status: 'cancelled', updatedAt: serverTimestamp() });
+      tx.delete(listingRef);
       tx.update(sellerRef, {
         fish: placed.fish,
         storedFish: placed.storedFish,
@@ -2018,7 +1804,7 @@ export async function acceptMarketOffer(sellerUid: string, offerId: string): Pro
       }
 
       // Atomic transfer: money to seller, fish to buyer (buyer already escrowed money on offer create!)
-      tx.update(offerRef, { status: 'accepted', updatedAt: serverTimestamp() });
+      tx.delete(offerRef);
       tx.update(listingRef, {
         status: 'sold',
         buyerUid,
@@ -2071,7 +1857,6 @@ export async function rejectOrCancelMarketOffer(
 ): Promise<void> {
   const offerRef = doc(db, 'marketOffers', offerId);
   let notifyBuyerUid = '';
-  let offerSellerUid = '';
   let speciesName = '';
   let amount = 0;
 
@@ -2086,7 +1871,6 @@ export async function rejectOrCancelMarketOffer(
       if ((mode === 'cancel' || mode === 'refund') && oData.buyerUid !== actorUid) throw new Error('Yetkin yok.');
 
       notifyBuyerUid = String(oData.buyerUid);
-      offerSellerUid = String(oData.sellerUid);
       speciesName = String(oData.listingSpeciesName || 'Balık');
       amount = Number(oData.amount || 0);
 
@@ -2098,8 +1882,7 @@ export async function rejectOrCancelMarketOffer(
       const bFish = Array.isArray(bData.fish) ? (bData.fish as OwnedFish[]) : [];
       const bStored = Array.isArray(bData.storedFish) ? (bData.storedFish as OwnedFish[]) : [];
 
-      const nextStatus = mode === 'reject' ? 'rejected' : mode === 'refund' ? 'refunded' : 'cancelled';
-      tx.update(offerRef, { status: nextStatus, updatedAt: serverTimestamp() });
+      tx.delete(offerRef);
       tx.update(buyerRef, {
         balance: bBal + amount,
         netWorth: computeDocNetWorth(
@@ -2111,10 +1894,6 @@ export async function rejectOrCancelMarketOffer(
         updatedAt: serverTimestamp(),
       });
     });
-
-    await deleteDoc(offerRef);
-    incomingOffersCache.delete(offerSellerUid);
-    outgoingOffersCache.delete(notifyBuyerUid);
 
     if (mode === 'reject' && notifyBuyerUid) {
       void pushInboxEventSafe(notifyBuyerUid, {
@@ -2177,7 +1956,7 @@ export async function adminLoadAllPlayers(maxCount = 50): Promise<LeaderboardEnt
         telegramId: String(data.telegramId || ''),
         telegramUsername: String(data.telegramUsername || ''),
         balance: Number(data.balance || 0),
-        netWorth: computeFishNetWorthFromDoc(data),
+        netWorth: Number(data.netWorth || 0),
         fishCount: Number(data.fishCount || 0),
         tankLevel: Number(data.tankLevel || 1),
         rank: idx + 1,

@@ -1,12 +1,10 @@
 import { assetUrl } from './paths';
 import { RarityId } from './types';
 
-type SoundKey = 'feed_plop' | 'shock' | 'trade_up';
+type SoundKey = 'feed_plop';
 
 const SOUND_FILES: Record<SoundKey, string> = {
   feed_plop: 'audio/feed_plop.mp3',
-  shock: 'audio/shock.mp3',
-  trade_up: 'audio/trade_up.mp3',
 };
 
 /**
@@ -26,54 +24,24 @@ class AquariumAudio {
   private preloaded = false;
   private lastTickMs = 0;
   private noiseBuffer: AudioBuffer | null = null;
-  private globalUnlockBound = false;
-
-  private resumeContext(ctx: AudioContext): void {
-    const state = ctx.state as string;
-    if (state === 'suspended' || state === 'interrupted') {
-      ctx.resume().catch(() => {});
-    }
-  }
-
-  private bindGlobalUnlock(): void {
-    if (this.globalUnlockBound || typeof document === 'undefined') return;
-    this.globalUnlockBound = true;
-    const wake = () => this.unlock();
-    document.addEventListener('pointerdown', wake, { capture: true, passive: true });
-    document.addEventListener('touchstart', wake, { capture: true, passive: true });
-    document.addEventListener('keydown', wake, { capture: true });
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.ctx) {
-        this.resumeContext(this.ctx);
-      }
-    });
-    document.addEventListener('focusin', () => {
-      if (this.ctx) this.resumeContext(this.ctx);
-    });
-  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
-    this.bindGlobalUnlock();
-    if (this.ctx) {
-      const state = this.ctx.state as string;
-      if (state === 'closed') {
-        this.ctx = null;
-      }
-    }
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      try {
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
-      } catch {
-        return null;
       }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    this.resumeContext(this.ctx);
-    return this.ctx;
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -282,8 +250,17 @@ class AquariumAudio {
     this.playBuffer('feed_plop', 0.54, 0.92 + Math.random() * 0.18);
   }
 
-  // Coin / button / sell sounds are silent (only spin, wheel and feed sounds play).
-  public playCoin(): void {}
+  public playCoin(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      this.playTone(ctx, 1174.66, 0.0, 0.12, 0.14, 'sine');
+      this.playTone(ctx, 1760.0, 0.05, 0.2, 0.13, 'sine');
+    } catch {
+      // ignore
+    }
+  }
 
   public playBigWin(): void {
     this.playCasinoBellChord('legendary');
@@ -295,9 +272,22 @@ class AquariumAudio {
 
   public playLose(): void {}
 
-  public playWheelWin(_rarity: RarityId = 'rare'): void {}
+  public playWheelWin(rarity: RarityId = 'rare'): void {
+    this.playCasinoBellChord(rarity);
+  }
 
-  public playWheelLose(): void {}
+  public playWheelLose(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      // Short muted two-note casino miss (~260ms)
+      this.playTone(ctx, 330, 0.0, 0.12, 0.14, 'triangle', 290);
+      this.playTone(ctx, 246.94, 0.09, 0.17, 0.14, 'triangle', 196);
+    } catch {
+      // ignore
+    }
+  }
 
   public playEggLay(): void {}
 
@@ -336,7 +326,19 @@ class AquariumAudio {
     }
   }
 
-  public playCaseOpen(): void {}
+  public playCaseOpen(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      // Crisp slot/case latch + bright short rising casino chime (~260ms)
+      this.playFilteredClick(ctx, 2100, 3.5, 0.03, 0.2);
+      this.playTone(ctx, 523.25, 0.015, 0.14, 0.12, 'triangle');
+      this.playTone(ctx, 783.99, 0.08, 0.18, 0.14, 'sine');
+    } catch {
+      // ignore
+    }
+  }
 
   public playCaseTick(speedRatio = 1): void {
     if (this.muted || typeof window === 'undefined') return;
@@ -357,17 +359,7 @@ class AquariumAudio {
   }
 
   public playCaseReveal(rarity: RarityId, _itemValue = 0): void {
-    // Shock impact when a purple (epic) or red (legendary) fish drops from a case.
-    if (rarity === 'epic' || rarity === 'legendary') {
-      this.playBuffer('shock', 0.72, rarity === 'legendary' ? 0.92 : 1);
-    } else if (rarity === 'gold') {
-      this.playBuffer('shock', 0.78, 0.88);
-      this.playCasinoBellChord('gold');
-    }
-  }
-
-  public playTradeComplete(): void {
-    this.playBuffer('trade_up', 0.7, 1);
+    this.playCasinoBellChord(rarity);
   }
 
   public playBite(): void {}

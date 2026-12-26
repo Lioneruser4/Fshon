@@ -12,9 +12,11 @@ export function FishPreviewIcon({
   phase?: number;
 }) {
   const [src, setSrc] = useState<string | null>(() => getCachedFishThumbnail(species.id));
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
+    setImgFailed(false);
     const cached = getCachedFishThumbnail(species.id);
     if (cached) {
       setSrc(cached);
@@ -22,7 +24,10 @@ export function FishPreviewIcon({
     }
     setSrc(null);
     const unsub = subscribeFishThumbnail(species, (url) => {
-      if (active) setSrc(url);
+      if (active) {
+        setImgFailed(false);
+        setSrc(url);
+      }
     });
     return () => {
       active = false;
@@ -30,16 +35,25 @@ export function FishPreviewIcon({
     };
   }, [species]);
 
-  if (!src) {
+  if (!src || imgFailed) {
     return (
       <div
         className={`${className} rounded-lg flex items-center justify-center`}
-        style={{
-          background: `radial-gradient(circle at 40% 40%, ${species.primaryColor}cc, ${species.primaryColor}55 70%, #0a2a3a 100%)`,
-        }}
-        aria-hidden="true"
+        style={{ backgroundColor: 'rgba(14, 52, 78, 0.35)' }}
+        aria-label={species.name}
       >
-        <span style={{ fontSize: '1.4em', filter: 'drop-shadow(0 1px 2px #0008)' }}>🐟</span>
+        <svg viewBox="0 0 80 48" className="w-[82%] h-[82%]" aria-hidden="true">
+          <path d="M10 24 L24 12 L21 24 L24 36 Z" fill={species.secondaryColor || species.primaryColor} opacity="0.9" />
+          <path
+            d="M20 24 C28 9, 54 8, 71 24 C54 40, 28 39, 20 24 Z"
+            fill={species.primaryColor}
+            stroke={species.secondaryColor || '#e0f2fe'}
+            strokeWidth="1.5"
+            opacity="0.95"
+          />
+          <circle cx="58" cy="21" r="2.8" fill="#071824" />
+          <circle cx="59" cy="20" r="1" fill="#ffffff" />
+        </svg>
       </div>
     );
   }
@@ -50,6 +64,7 @@ export function FishPreviewIcon({
       alt={species.name}
       className={`${className} object-contain select-none`}
       draggable={false}
+      onError={() => setImgFailed(true)}
     />
   );
 }
@@ -62,9 +77,11 @@ export function DecorPreviewIcon({
   className?: string;
 }) {
   const [src, setSrc] = useState<string | null>(() => getCachedDecorThumbnail(decor.id));
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
+    setImgFailed(false);
     const cached = getCachedDecorThumbnail(decor.id);
     if (cached) {
       setSrc(cached);
@@ -72,7 +89,10 @@ export function DecorPreviewIcon({
     }
     setSrc(null);
     const unsub = subscribeDecorThumbnail(decor, (url) => {
-      if (active) setSrc(url);
+      if (active) {
+        setImgFailed(false);
+        setSrc(url);
+      }
     });
     return () => {
       active = false;
@@ -80,17 +100,17 @@ export function DecorPreviewIcon({
     };
   }, [decor]);
 
-  if (!src) {
+  if (!src || imgFailed) {
     return (
       <div
         className={`${className} rounded-lg flex items-center justify-center shrink-0`}
-        style={{ backgroundColor: 'rgba(14, 52, 78, 0.45)' }}
-        aria-hidden="true"
+        style={{ backgroundColor: 'rgba(14, 52, 78, 0.35)' }}
+        aria-label={decor.name}
       >
-        <div
-          className="w-6 h-6 rounded-md opacity-55"
-          style={{ backgroundColor: decor.accentColor }}
-        />
+        <svg viewBox="0 0 60 44" className="w-[70%] h-[70%]" aria-hidden="true">
+          <rect x="10" y="16" width="40" height="20" rx="5" fill={decor.accentColor} opacity="0.82" />
+          <path d="M18 16 L30 7 L42 16 Z" fill="#e0f2fe" opacity="0.55" />
+        </svg>
       </div>
     );
   }
@@ -101,6 +121,7 @@ export function DecorPreviewIcon({
       alt={decor.name}
       className={`${className} object-contain select-none shrink-0`}
       draggable={false}
+      onError={() => setImgFailed(true)}
     />
   );
 }
