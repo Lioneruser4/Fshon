@@ -50,6 +50,8 @@ export interface Aquarium3DController {
   setTankBounds: (halfWidth: number, maxY: number) => void;
   setQualityMode: (mode: 'auto' | 'low' | 'high') => void;
   setVisitorMode: (enabled: boolean) => void;
+  setOwnerAggression: (level: number) => void;
+  setEnemyHighlight: (enabled: boolean) => void;
   setSuspended: (suspended: boolean) => void;
   dropFoodAt: (foodId: string, x?: number, y?: number) => void;
   zoomIn: () => void;
@@ -526,23 +528,30 @@ export function createAquarium3D(
   initialDecorTransforms: Record<string, DecorTransform> | undefined,
   initialScreenState: GameScreenState
 ): Aquarium3DController {
-  const isSoftwareGl = (() => {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  })();
-
   const isMobileDevice =
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
     window.innerWidth <= 900 ||
     ('ontouchstart' in window && navigator.maxTouchPoints > 1);
 
+  const isSoftwareGl = (() => {
+    if (isMobileDevice) return false;
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    } catch {
+      return false;
+    }
+  })();
+
   let currentQualityMode: 'auto' | 'low' | 'high' = 'auto';
   let visitorMode = false;
+  let ownerAggression = 0;
+  let enemyHighlight = false;
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
@@ -2896,6 +2905,43 @@ export function createAquarium3D(
         for (let i = pearls.length - 1; i >= 0; i--) {
           removePearlAt(i);
         }
+      }
+    },
+    setOwnerAggression(level) {
+      ownerAggression = Math.max(0, Math.min(1, Number(level) || 0));
+      void ownerAggression;
+    },
+    setEnemyHighlight(enabled) {
+      const next = Boolean(enabled);
+      if (next === enemyHighlight) return;
+      enemyHighlight = next;
+      try {
+        for (const sim of fishMap.values()) {
+          sim.group.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of mats) {
+              const std = mat as THREE.MeshStandardMaterial;
+              if (!std || !('emissive' in std) || !std.emissive) continue;
+              if (next) {
+                if (std.userData.__origEmissiveHex === undefined) {
+                  std.userData.__origEmissiveHex = std.emissive.getHex();
+                  std.userData.__origEmissiveInt = std.emissiveIntensity ?? 0;
+                }
+                std.emissive.setHex(0xef4444);
+                std.emissiveIntensity = 0.28;
+              } else if (std.userData.__origEmissiveHex !== undefined) {
+                std.emissive.setHex(std.userData.__origEmissiveHex as number);
+                std.emissiveIntensity = (std.userData.__origEmissiveInt as number) ?? 0;
+                delete std.userData.__origEmissiveHex;
+                delete std.userData.__origEmissiveInt;
+              }
+            }
+          });
+        }
+      } catch {
+        // Ignore material tint errors so rendering never breaks
       }
     },
     setSuspended(nextSuspended) {

@@ -1325,6 +1325,9 @@ export function subscribeFishThumbnail(
     cb(existing);
     return () => {};
   }
+  if (isMobileDevice) {
+    return () => {};
+  }
   let set = thumbnailListeners.get(species.id);
   if (!set) {
     set = new Set();

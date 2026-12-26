@@ -80,7 +80,6 @@ export function CaseOpeningModal({
   const t = getText(lang);
   const [phase, setPhase] = useState<'spinning' | 'revealed'>('spinning');
   const [actionState, setActionState] = useState<'added' | 'sold' | 'claimed' | 'pending_choice' | 'parked'>('added');
-  const [offsetX, setOffsetX] = useState(0);
   const [fastSpin, setFastSpin] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -155,7 +154,9 @@ export function CaseOpeningModal({
   useEffect(() => {
     setPhase('spinning');
     setActionState(isFood ? 'claimed' : 'added');
-    setOffsetX(0);
+    if (stripRef.current) {
+      stripRef.current.style.transform = 'translate3d(0px, 0, 0)';
+    }
     doneRef.current = false;
     lastTickIndexRef.current = -1;
     progressRef.current = 0;
@@ -181,7 +182,9 @@ export function CaseOpeningModal({
 
       const eased = 1 - Math.pow(1 - progress, 3.8);
       const currentX = eased * targetX;
-      setOffsetX(currentX);
+      if (stripRef.current) {
+        stripRef.current.style.transform = `translate3d(${-currentX}px, 0, 0)`;
+      }
 
       const centerSlot = Math.floor((currentX + vpW / 2) / STEP_W);
       if (centerSlot !== lastTickIndexRef.current && centerSlot >= 0) {
@@ -192,7 +195,9 @@ export function CaseOpeningModal({
       if (progress < 1) {
         rafRef.current = requestAnimationFrame(step);
       } else {
-        setOffsetX(exactCenterX);
+        if (stripRef.current) {
+          stripRef.current.style.transform = `translate3d(${-exactCenterX}px, 0, 0)`;
+        }
         doneRef.current = true;
         autoGrantWinner();
         soundEngine.playCaseReveal(winnerRarity.id, winnerValue);
@@ -234,7 +239,9 @@ export function CaseOpeningModal({
     if (doneRef.current) return;
     cancelAnimationFrame(rafRef.current);
     window.clearTimeout(revealTimerRef.current);
-    setOffsetX(getExactTargetX(opening.winnerIndex));
+    if (stripRef.current) {
+      stripRef.current.style.transform = `translate3d(${-getExactTargetX(opening.winnerIndex)}px, 0, 0)`;
+    }
     doneRef.current = true;
     progressRef.current = 1;
     autoGrantWinner();
@@ -352,7 +359,7 @@ export function CaseOpeningModal({
                 className="absolute top-4 bottom-4 left-0 flex items-center"
                 style={{
                   gap: `${CARD_GAP}px`,
-                  transform: `translate3d(${-offsetX}px, 0, 0)`,
+                  transform: 'translate3d(0px, 0, 0)',
                   willChange: 'transform',
                 }}
               >

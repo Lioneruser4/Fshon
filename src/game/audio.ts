@@ -365,6 +365,10 @@ class AquariumAudio {
   public playBite(): void {}
 
   public playFishDied(): void {}
+
+  public playTradeComplete(): void {
+    this.playCasinoBellChord('epic');
+  }
 }
 
 export const soundEngine = new AquariumAudio();

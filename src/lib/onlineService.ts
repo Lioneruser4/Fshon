@@ -24,7 +24,7 @@ import {
   MarketOfferDoc,
 } from '../game/onlineTypes';
 import { BASE_FRIEND_SLOTS, FRIEND_SLOT_STEP, calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
-import { GameSaveData, OwnedFish, RarityId } from '../game/types';
+import { GameSaveData, OwnedFish, RaidReport, RarityId } from '../game/types';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function cleanUsername(raw?: string | null): string {
@@ -33,6 +33,42 @@ function cleanUsername(raw?: string | null): string {
 
 function cleanTelegramId(raw?: string | null): string {
   return (raw ?? '').replace(/^tg_/i, '').replace(/[^\d]/g, '').slice(0, 24);
+}
+
+export function getDocUpdatedAtMs(data: Record<string, unknown> | null | undefined): number {
+  if (!data) return 0;
+  const raw = data.updatedAt ?? data.updatedAtMs;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (raw && typeof raw === 'object') {
+    const ts = raw as { toMillis?: () => number; seconds?: number };
+    if (typeof ts.toMillis === 'function') {
+      const ms = ts.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof ts.seconds === 'number' && Number.isFinite(ts.seconds)) {
+      return Math.round(ts.seconds * 1000);
+    }
+  }
+  return 0;
+}
+
+export function getCloudRaidEggsFromDoc(data: Record<string, unknown> | null | undefined): unknown[] {
+  if (!data) return [];
+  const up = data.upgrades && typeof data.upgrades === 'object' ? (data.upgrades as Record<string, unknown>) : null;
+  if (up && Array.isArray(up.__raidEggs)) return up.__raidEggs as unknown[];
+  if (Array.isArray(data.eggs)) return data.eggs as unknown[];
+  return [];
+}
+
+export function computeFishNetWorthFromDoc(data: { fish?: unknown; storedFish?: unknown } | Record<string, unknown>): number {
+  const fish = Array.isArray(data.fish) ? (data.fish as OwnedFish[]) : [];
+  const storedFish = Array.isArray(data.storedFish) ? (data.storedFish as OwnedFish[]) : [];
+  let sum = 0;
+  for (const f of [...fish, ...storedFish]) {
+    if (!f || typeof f !== 'object' || typeof f.speciesId !== 'string') continue;
+    sum += getFishSellValue(expandFishFromCloud(f));
+  }
+  return Math.max(0, Math.round(sum));
 }
 
 function computeDocNetWorth(
@@ -352,12 +388,25 @@ export async function saveOnlinePlayerState(uid: string, state: GameSaveData): P
 
 export function mergeOnlineDocIntoSave(
   base: GameSaveData,
-  onlineData: Record<string, unknown>
+  onlineData: Record<string, unknown>,
+  options?: { localTickAt?: number; preferCloud?: boolean }
 ): GameSaveData {
-  const fish = Array.isArray(onlineData.fish)
+  const cloudUpdatedMs = getDocUpdatedAtMs(onlineData);
+  const keepLocalProgress =
+    !options?.preferCloud &&
+    typeof options?.localTickAt === 'number' &&
+    options.localTickAt > 0 &&
+    cloudUpdatedMs > 0 &&
+    options.localTickAt > cloudUpdatedMs;
+
+  const fish = keepLocalProgress
+    ? base.fish
+    : Array.isArray(onlineData.fish)
     ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
     : base.fish;
-  const storedFish = Array.isArray(onlineData.storedFish)
+  const storedFish = keepLocalProgress
+    ? base.storedFish ?? []
+    : Array.isArray(onlineData.storedFish)
     ? (onlineData.storedFish as OwnedFish[]).map(expandFishFromCloud)
     : base.storedFish ?? [];
   const telegramId = typeof onlineData.telegramId === 'string' ? onlineData.telegramId : base.profile?.telegramId;
@@ -369,6 +418,15 @@ export function mergeOnlineDocIntoSave(
     typeof onlineData.displayName === 'string' && onlineData.displayName.trim()
       ? onlineData.displayName
       : base.profile?.name || 'Kaptan';
+
+  const onlineUpgrades =
+    onlineData.upgrades && typeof onlineData.upgrades === 'object'
+      ? (onlineData.upgrades as Record<string, unknown>)
+      : null;
+  const cloudRaidReport =
+    onlineUpgrades && onlineUpgrades.__raidReport && typeof onlineUpgrades.__raidReport === 'object'
+      ? (onlineUpgrades.__raidReport as RaidReport)
+      : undefined;
 
   return {
     ...base,
@@ -385,7 +443,11 @@ export function mergeOnlineDocIntoSave(
       source: telegramId ? 'telegram' : base.profile?.source || 'local',
       createdAt: base.profile?.createdAt || Date.now(),
     },
-    balance: typeof onlineData.balance === 'number' ? Math.max(0, Math.round(onlineData.balance)) : base.balance,
+    balance: keepLocalProgress
+      ? base.balance
+      : typeof onlineData.balance === 'number'
+      ? Math.max(0, Math.round(onlineData.balance))
+      : base.balance,
     tankLevel: typeof onlineData.tankLevel === 'number' ? Math.max(1, onlineData.tankLevel) : base.tankLevel,
     storageLevel:
       typeof onlineData.storageLevel === 'number' ? Math.max(1, onlineData.storageLevel) : base.storageLevel ?? 1,
@@ -412,9 +474,10 @@ export function mergeOnlineDocIntoSave(
     pendingFish: Array.isArray(onlineData.pendingFish)
       ? (onlineData.pendingFish as OwnedFish[]).map(expandFishFromCloud)
       : base.pendingFish ?? [],
+    pendingRaidReport: cloudRaidReport ?? base.pendingRaidReport ?? null,
     upgrades:
-      onlineData.upgrades && typeof onlineData.upgrades === 'object'
-        ? (onlineData.upgrades as GameSaveData['upgrades'])
+      onlineUpgrades
+        ? (onlineUpgrades as unknown as GameSaveData['upgrades'])
         : base.upgrades,
     wheelWindowStartAt:
       typeof onlineData.wheelWindowStartAt === 'number' ? onlineData.wheelWindowStartAt : base.wheelWindowStartAt,
@@ -476,7 +539,7 @@ export function mergeOnlineDocIntoSave(
         ? onlineData.totalPearlsCollected
         : base.totalPearlsCollected,
     bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
-    lastTickAt: Date.now(),
+    lastTickAt: keepLocalProgress ? base.lastTickAt : Date.now(),
   };
 }
 
@@ -501,6 +564,14 @@ export async function updateTelegramVisibility(
   }
 }
 
+const leaderboardCache = new Map<string, { top10: LeaderboardEntry[]; me: LeaderboardEntry | null }>();
+
+export function getCachedLeaderboard(
+  uid: string | null | undefined
+): { top10: LeaderboardEntry[]; me: LeaderboardEntry | null } | null {
+  return leaderboardCache.get(uid || '__anon__') ?? null;
+}
+
 export async function loadLeaderboard(
   currentUid?: string | null,
   localFallback?: {
@@ -518,6 +589,7 @@ export async function loadLeaderboard(
   me: LeaderboardEntry | null;
 }> {
   const path = 'players';
+  const cacheKey = currentUid || '__anon__';
   try {
     const q = query(collection(db, 'players'), orderBy('netWorth', 'desc'), limit(10));
     const snap = await getDocs(q);
@@ -538,10 +610,14 @@ export async function loadLeaderboard(
     });
 
     if (!currentUid) {
-      if (!localFallback) return { top10, me: null };
+      if (!localFallback) {
+        const res = { top10, me: null };
+        leaderboardCache.set(cacheKey, res);
+        return res;
+      }
       const higherQ = query(collection(db, 'players'), where('netWorth', '>', localFallback.netWorth));
       const countSnap = await getCountFromServer(higherQ);
-      return {
+      const res = {
         top10,
         me: {
           uid: 'local',
@@ -556,13 +632,23 @@ export async function loadLeaderboard(
           rank: Number(countSnap.data().count) + 1,
         },
       };
+      leaderboardCache.set(cacheKey, res);
+      return res;
     }
 
     const inTop = top10.find((e) => e.uid === currentUid);
-    if (inTop) return { top10, me: inTop };
+    if (inTop) {
+      const res = { top10, me: inTop };
+      leaderboardCache.set(cacheKey, res);
+      return res;
+    }
 
     const mySnap = await getDoc(doc(db, 'players', currentUid));
-    if (!mySnap.exists()) return { top10, me: null };
+    if (!mySnap.exists()) {
+      const res = { top10, me: null };
+      leaderboardCache.set(cacheKey, res);
+      return res;
+    }
     const myData = mySnap.data();
     const myNetWorth = Number(myData.netWorth || 0);
 
@@ -571,7 +657,7 @@ export async function loadLeaderboard(
     const countSnap = await getCountFromServer(higherQ);
     const myRank = Number(countSnap.data().count) + 1;
 
-    return {
+    const res = {
       top10,
       me: {
         uid: currentUid,
@@ -586,6 +672,8 @@ export async function loadLeaderboard(
         rank: myRank,
       },
     };
+    leaderboardCache.set(cacheKey, res);
+    return res;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }

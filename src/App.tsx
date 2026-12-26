@@ -312,7 +312,13 @@ export default function App() {
 
   useEffect(() => {
     const onError = (e: ErrorEvent) => setRuntimeError(e.message || String(e));
-    const onRejection = (e: PromiseRejectionEvent) => setRuntimeError(String(e.reason));
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const msg = String(e.reason ?? '');
+      if (!msg || /Failed to fetch|NetworkError|AbortError|Load failed|permission-denied|offline/i.test(msg)) {
+        return;
+      }
+      setRuntimeError(msg);
+    };
     window.addEventListener('error', onError);
     window.addEventListener('unhandledrejection', onRejection);
     return () => {
