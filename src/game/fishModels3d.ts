@@ -1257,6 +1257,11 @@ export function subscribeFishThumbnail(
   }
   set.add(cb);
 
+  // On mobile devices, generating dozens of WebGL thumbnails overloads the GPU
+  // and can crash the main 3D scene. Fall back to the colored placeholder.
+  if (isMobileDevice) {
+    return () => {};
+  }
   if (!queuedIds.has(species.id)) {
     queuedIds.add(species.id);
     thumbQueue.push(species);

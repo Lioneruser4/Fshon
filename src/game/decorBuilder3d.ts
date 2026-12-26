@@ -1859,6 +1859,9 @@ export function subscribeDecorThumbnail(
   }
   set.add(cb);
 
+  if (isMobileDevice) {
+    return () => {};
+  }
   if (!decorQueuedIds.has(def.id)) {
     decorQueuedIds.add(def.id);
     decorThumbQueue.push(def);
