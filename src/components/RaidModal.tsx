@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   Egg,
-  Fish,
   Loader2,
   Shield,
   Skull,
@@ -35,6 +34,8 @@ interface RaidModalProps {
   target: { uid: string; displayName: string };
   onToggleSquadFish: (fishUid: string) => void;
   onRaidComplete: (newState: GameSaveData) => void;
+  onBattleStart?: (tank: GameSaveData) => void;
+  onBattleEnd?: () => void;
   onClose: () => void;
 }
 
@@ -45,6 +46,8 @@ export function RaidModal({
   target,
   onToggleSquadFish,
   onRaidComplete,
+  onBattleStart,
+  onBattleEnd,
   onClose,
 }: RaidModalProps) {
   const isEn = lang === 'en';
@@ -59,6 +62,14 @@ export function RaidModal({
   const [phase, setPhase] = useState<'prep' | 'battle' | 'result'>('prep');
   const [result, setResult] = useState<RaidResult | null>(null);
   const [shown, setShown] = useState(0);
+  const onBattleEndRef = useRef(onBattleEnd);
+  onBattleEndRef.current = onBattleEnd;
+
+  useEffect(() => {
+    return () => {
+      onBattleEndRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -131,6 +142,7 @@ export function RaidModal({
       setResult(res);
       setShown(0);
       setPhase('battle');
+      if (info?.tank) onBattleStart?.(info.tank);
       onRaidComplete(res.newState);
       soundEngine.playCaseReveal('legendary');
     } catch {
@@ -151,15 +163,21 @@ export function RaidModal({
   const visibleEvents = result ? result.events.slice(Math.max(0, shown - 6), shown) : [];
   const currentEvent = result && shown > 0 ? result.events[shown - 1] : null;
 
+  const isPrep = phase === 'prep';
+
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center px-2.5 sm:px-4 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe"
-      style={{ backgroundColor: 'rgba(2, 12, 22, 0.86)' }}
+      className={`fixed inset-0 z-[70] flex justify-center px-2.5 sm:px-4 overflow-y-auto overscroll-contain touch-pan-y tg-modal-safe ${
+        isPrep ? 'items-start' : 'items-end pointer-events-none'
+      }`}
+      style={{ backgroundColor: isPrep ? 'rgba(2, 12, 22, 0.86)' : 'rgba(2, 12, 22, 0.08)' }}
       role="dialog"
       aria-modal="true"
     >
       <div
-        className="my-auto w-full max-w-lg rounded-3xl overflow-hidden border border-red-400/35 flex flex-col max-h-[90dvh]"
+        className={`pointer-events-auto w-full max-w-lg rounded-3xl overflow-hidden border border-red-400/35 flex flex-col ${
+          isPrep ? 'my-auto max-h-[90dvh]' : 'mb-2 sm:mb-4 max-h-[72dvh]'
+        }`}
         style={{
           background: 'linear-gradient(180deg, rgba(22, 12, 20, 0.99) 0%, rgba(5, 16, 28, 0.99) 100%)',
           boxShadow: '0 24px 64px rgba(0,0,0,0.72), inset 0 1px 0 rgba(254,202,202,0.16)',
@@ -222,14 +240,6 @@ export function RaidModal({
                       >
                         {targetOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
                         {targetOnline ? L('Çevrimiçi', 'Onlayn', 'Online') : L('Çevrimdışı', 'Oflayn', 'Offline')}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-300/40 text-[10px] font-bold text-amber-100 inline-flex items-center gap-1 font-mono-num">
-                        <Fish className="w-3 h-3" />
-                        {info.snapshot.fish.length} {L('balık', 'balıq', 'fish')} · {formatCoins(info.fishValue)}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-sky-400/15 border border-sky-300/40 text-[10px] font-bold text-sky-100 inline-flex items-center gap-1 font-mono-num">
-                        <Egg className="w-3 h-3" />
-                        {info.snapshot.eggs.filter((e) => !e.collected).length} {L('yumurta', 'yumurta', 'eggs')}
                       </span>
                     </div>
                     <div className="text-[11px] text-sky-200/65 leading-snug">
@@ -418,8 +428,12 @@ export function RaidModal({
                     style={{ width: `${Math.round((shown / Math.max(1, result.events.length)) * 100)}%` }}
                   />
                 </div>
-                <div className="text-[10px] text-sky-200/60 font-mono-num">
-                  {shown} / {result.events.length}
+                <div className="text-[10px] text-sky-200/70">
+                  {L(
+                    'Rakibin akvaryumu açık — düşman balıkları kırmızı işaretli',
+                    'Rəqibin akvariumu açıqdır — düşmən balıqları qırmızı işarəlidir',
+                    "Enemy aquarium is open — enemy fish are marked red"
+                  )}
                 </div>
                 <div className="w-full space-y-1 mt-1">
                   {visibleEvents

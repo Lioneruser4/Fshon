@@ -14,6 +14,7 @@ import {
   RotateCcw,
   RotateCw,
   Shield,
+  Swords,
   UserPlus,
   Users,
   Utensils,
@@ -287,6 +288,7 @@ export default function App() {
   const [playersGiftTarget, setPlayersGiftTarget] = useState<LeaderboardEntry | null>(null);
   const [playersGiftMode, setPlayersGiftMode] = useState<'money' | 'fish' | 'food'>('money');
   const [raidTarget, setRaidTarget] = useState<{ uid: string; displayName: string } | null>(null);
+  const [raidBattleOn, setRaidBattleOn] = useState(false);
   const [visitingSave, setVisitingSave] = useState<GameSaveData | null>(null);
   const [visitingMeta, setVisitingMeta] = useState<LeaderboardEntry | null>(null);
   const [incomingFriendReqCount, setIncomingFriendReqCount] = useState(0);
@@ -775,6 +777,38 @@ export default function App() {
     soundEngine.playTradeComplete();
   }, []);
 
+  // Battle scene: open the target's 3D aquarium and mark enemy fish light red.
+  const handleRaidBattleStart = useCallback(
+    (tank: GameSaveData) => {
+      if (!raidTarget) return;
+      setActiveTab('none');
+      setFeedMode(false);
+      setDecorEditMode(false);
+      setSelectedFishUid(null);
+      setVisitingMeta({
+        uid: raidTarget.uid,
+        displayName: raidTarget.displayName,
+        telegramId: '',
+        telegramUsername: '',
+        hideTelegram: true,
+        balance: 0,
+        netWorth: 0,
+        fishCount: 0,
+        tankLevel: tank.tankLevel,
+        rank: 0,
+      });
+      setVisitingSave(tank);
+      setRaidBattleOn(true);
+    },
+    [raidTarget]
+  );
+
+  const handleRaidBattleEnd = useCallback(() => {
+    setRaidBattleOn(false);
+    setVisitingSave(null);
+    setVisitingMeta(null);
+  }, []);
+
   const dismissRaidReport = useCallback(() => {
     setSave((prev) => (prev.pendingRaidReport ? { ...prev, pendingRaidReport: null } : prev));
   }, []);
@@ -1150,6 +1184,10 @@ export default function App() {
   }, [visitingSave]);
 
   useEffect(() => {
+    sceneRef.current?.setEnemyHighlight(raidBattleOn && Boolean(visitingSave));
+  }, [raidBattleOn, visitingSave]);
+
+  useEffect(() => {
     sceneRef.current?.setSelectedFish(selectedFishUid);
   }, [selectedFishUid]);
 
@@ -1171,10 +1209,10 @@ export default function App() {
   useEffect(() => {
     sceneRef.current?.setSuspended(
       Boolean(
-        activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || Boolean(raidTarget) || miniGameOpen || adminOpen
+        activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || (Boolean(raidTarget) && !raidBattleOn) || miniGameOpen || adminOpen
       )
     );
-  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, raidTarget, miniGameOpen, adminOpen]);
+  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, raidTarget, raidBattleOn, miniGameOpen, adminOpen]);
 
   useEffect(() => {
     sceneRef.current?.setQualityMode(save.qualityMode ?? 'auto');
@@ -2125,7 +2163,7 @@ export default function App() {
         />
       )}
 
-      {screenState === 'playing' && visitingSave && visitingMeta && (
+      {screenState === 'playing' && visitingSave && !raidBattleOn && visitingMeta && (
         <div
           className="fixed left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-4 py-2.5 rounded-2xl border border-sky-300/45 max-w-[96vw]"
           style={{
@@ -2209,7 +2247,29 @@ export default function App() {
         </div>
       )}
 
-      {screenState === 'playing' && visitingSave && selectedFish && (() => {
+      {screenState === 'playing' && raidBattleOn && raidTarget && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-[69] flex items-center gap-2 px-3.5 py-2 rounded-2xl border-2 border-red-400/70 max-w-[94vw] pointer-events-none"
+          style={{
+            top: 'max(12px, calc(env(safe-area-inset-top) + 8px), calc(var(--tg-top-inset, 0px) + 8px))',
+            backgroundColor: 'rgba(42, 12, 22, 0.92)',
+            boxShadow: '0 12px 30px rgba(0,0,0,0.55)',
+          }}
+          data-testid="raid-battle-banner"
+        >
+          <Swords className="w-4 h-4 text-red-300 shrink-0" />
+          <div className="min-w-0">
+            <div className="font-display font-extrabold text-xs sm:text-sm text-white truncate">
+              Saldırı: {raidTarget.displayName}
+            </div>
+            <div className="text-[10px] text-red-100/85 truncate">
+              Düşman balıkları akvaryumda kırmızı işaretli
+            </div>
+          </div>
+        </div>
+      )}
+
+      {screenState === 'playing' && visitingSave && !raidBattleOn && selectedFish && (() => {
         const sp = getSpeciesById(selectedFish.speciesId);
         const r = RARITIES[sp.rarity];
         const value = getFishSellValue(selectedFish);
@@ -2519,6 +2579,8 @@ export default function App() {
           target={raidTarget}
           onToggleSquadFish={handleToggleRaidSquad}
           onRaidComplete={handleRaidComplete}
+          onBattleStart={handleRaidBattleStart}
+          onBattleEnd={handleRaidBattleEnd}
           onClose={() => setRaidTarget(null)}
         />
       )}

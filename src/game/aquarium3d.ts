@@ -51,6 +51,7 @@ export interface Aquarium3DController {
   setTankBounds: (halfWidth: number, maxY: number) => void;
   setQualityMode: (mode: 'auto' | 'low' | 'high') => void;
   setVisitorMode: (enabled: boolean) => void;
+  setEnemyHighlight: (enabled: boolean) => void;
   setSuspended: (suspended: boolean) => void;
   dropFoodAt: (foodId: string, x?: number, y?: number) => void;
   zoomIn: () => void;
@@ -546,6 +547,7 @@ export function createAquarium3D(
 
   let currentQualityMode: 'auto' | 'low' | 'high' = 'auto';
   let visitorMode = false;
+  let enemyHighlight = false;
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
@@ -1754,6 +1756,41 @@ export function createAquarium3D(
     decorSelectRing.visible = false;
   }
 
+  function applyEnemyHighlightToRig(rig: FishRigInstance) {
+    rig.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((m) => {
+        const sm = m as THREE.MeshStandardMaterial;
+        if (!sm || !sm.isMeshStandardMaterial) return;
+        const ud = sm.userData as Record<string, unknown>;
+        if (enemyHighlight) {
+          if (ud.__ehOrig === undefined) {
+            ud.__ehOrig = {
+              color: sm.color.getHex(),
+              emissive: sm.emissive.getHex(),
+              emissiveIntensity: sm.emissiveIntensity,
+            };
+          }
+          const orig = ud.__ehOrig as { color: number; emissive: number; emissiveIntensity: number };
+          const tinted = new THREE.Color(orig.color).lerp(new THREE.Color('#ff5a5a'), 0.45);
+          sm.color.copy(tinted);
+          sm.emissive.set('#ff2f2f');
+          sm.emissiveIntensity = Math.max(0.38, orig.emissiveIntensity);
+          sm.needsUpdate = true;
+        } else if (ud.__ehOrig !== undefined) {
+          const orig = ud.__ehOrig as { color: number; emissive: number; emissiveIntensity: number };
+          sm.color.setHex(orig.color);
+          sm.emissive.setHex(orig.emissive);
+          sm.emissiveIntensity = orig.emissiveIntensity;
+          sm.needsUpdate = true;
+          delete ud.__ehOrig;
+        }
+      });
+    });
+  }
+
   function syncFish(list: OwnedFish[]) {
     const incoming = new Set(list.map((f) => f.uid));
     for (const [uid, sim] of fishMap.entries()) {
@@ -1896,6 +1933,7 @@ export function createAquarium3D(
           sim.rigBaseScale = 1;
           sim.currentGrowth = data.growth;
           sim.group.add(rig.root);
+          if (enemyHighlight) applyEnemyHighlightToRig(rig);
         })
         .catch(() => {});
     });
@@ -3170,6 +3208,12 @@ export function createAquarium3D(
         for (let i = pearls.length - 1; i >= 0; i--) {
           removePearlAt(i);
         }
+      }
+    },
+    setEnemyHighlight(enabled) {
+      enemyHighlight = Boolean(enabled);
+      for (const sim of fishMap.values()) {
+        if (sim.rig) applyEnemyHighlightToRig(sim.rig);
       }
     },
     setSuspended(nextSuspended) {

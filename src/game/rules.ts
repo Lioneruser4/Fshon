@@ -1766,19 +1766,19 @@ export function buyOrEquipTheme(
 
 /**
  * Income balance by wealth (cash + fish value):
- * new/poor players earn more, only rich players earn less.
- * <=100k: x1.6, 100k-400k: 1.6 -> 1.1, 400k-800k: 1.1 -> 1.0,
- * 800k-2M: 1.0 -> 0.55, >=2M: x0.5.
+ * new/poor players earn more, rich players earn much less.
+ * <=100k: x1.35, 100k-400k: 1.35 -> 0.85, 400k-800k: 0.85 -> 0.6,
+ * 800k-2M: 0.6 -> 0.25, >=2M: x0.2.
  */
 export function getIncomeWealthMultiplier(state: GameSaveData): number {
   const ownFish = [...state.fish, ...(state.storedFish ?? [])];
   const fishValue = ownFish.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const wealth = Math.max(0, state.balance) + fishValue;
-  if (wealth <= 100_000) return 1.6;
-  if (wealth <= 400_000) return 1.6 - ((wealth - 100_000) / 300_000) * 0.5;
-  if (wealth <= 800_000) return 1.1 - ((wealth - 400_000) / 400_000) * 0.1;
-  if (wealth <= 2_000_000) return 1.0 - ((wealth - 800_000) / 1_200_000) * 0.45;
-  return 0.5;
+  if (wealth <= 100_000) return 1.35;
+  if (wealth <= 400_000) return 1.35 - ((wealth - 100_000) / 300_000) * 0.5;
+  if (wealth <= 800_000) return 0.85 - ((wealth - 400_000) / 400_000) * 0.25;
+  if (wealth <= 2_000_000) return 0.6 - ((wealth - 800_000) / 1_200_000) * 0.35;
+  return 0.2;
 }
 
 export function getAquariumIncomePerMinute(state: GameSaveData): number {
@@ -1787,8 +1787,8 @@ export function getAquariumIncomePerMinute(state: GameSaveData): number {
   const filterMult = 1 + getUpgradeLevel(state, 'filter') * 0.35;
   const wealthMult = getIncomeWealthMultiplier(state);
   // Düşük pasif gelir: 2 saatte bir toplanır, filtre yükseltmesiyle büyür.
-  // Yeni oyuncuya ekstra, zengine daha az gelir.
-  const base = Math.max(4, Math.round(fishValue * 0.00015 * filterMult));
+  // Yeni oyuncuya ekstra, zengine çok daha az gelir.
+  const base = Math.max(3, Math.round(fishValue * 0.00006 * filterMult));
   return Math.max(1, Math.round(base * wealthMult));
 }
 

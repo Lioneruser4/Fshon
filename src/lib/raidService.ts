@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { getSpeciesById, resolveSpeciesId } from '../game/catalog';
 import {
+  createInitialSaveState,
   executeRaid,
   getOwnedFishTotalValue,
   getRaidBlockReason,
@@ -86,6 +87,45 @@ export interface RaidTargetInfo {
   fishValue: number;
   online: boolean;
   blockReason: string | null;
+  // Read-only aquarium state used to show the target's 3D tank during the battle.
+  tank: GameSaveData;
+}
+
+function buildVisitorTankState(
+  targetUid: string,
+  data: Record<string, unknown>,
+  snapshot: RaidTargetSnapshot
+): GameSaveData {
+  const base = createInitialSaveState(null);
+  const strList = (v: unknown, fallback: string[]): string[] =>
+    Array.isArray(v)
+      ? (v.filter((x) => typeof x === 'string') as string[])
+      : fallback;
+  const decorTransforms =
+    data.decorTransforms && typeof data.decorTransforms === 'object'
+      ? (data.decorTransforms as GameSaveData['decorTransforms'])
+      : undefined;
+  return {
+    ...base,
+    profile: {
+      id: targetUid,
+      name: snapshot.displayName,
+      source: targetUid.startsWith('tg_') ? 'telegram' : 'local',
+      createdAt: Date.now(),
+    },
+    fish: snapshot.fish,
+    storedFish: snapshot.storedFish,
+    eggs: snapshot.eggs,
+    carcasses: [],
+    tankLevel: Math.max(1, Math.min(20, Math.round(num(data.tankLevel, 1)))),
+    storageLevel: Math.max(1, Math.round(num(data.storageLevel, 1))),
+    activeThemeId: typeof data.activeThemeId === 'string' ? data.activeThemeId : 'ocean_blue',
+    ownedThemeIds: strList(data.ownedThemeIds, ['ocean_blue']),
+    ownedDecorIds: strList(data.ownedDecorIds, ['decor_chest']),
+    activeDecorIds: strList(data.activeDecorIds, ['decor_chest']),
+    decorTransforms,
+    pendingRaidReport: null,
+  };
 }
 
 export async function fetchRaidTargetInfo(
@@ -106,6 +146,7 @@ export async function fetchRaidTargetInfo(
         fishValue: getOwnedFishTotalValue(snapshot.fish, snapshot.storedFish),
         online: isTargetOnline(snapshot.onlineAt, nowMs),
         blockReason: getRaidBlockReason(attackerState, snapshot, nowMs),
+        tank: buildVisitorTankState(targetUid, data, snapshot),
       },
     };
   } catch {
