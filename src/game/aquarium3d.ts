@@ -43,6 +43,7 @@ export interface Aquarium3DController {
   syncDecorations: (activeIds: string[], transforms?: Record<string, DecorTransform>) => void;
   setDecorEditMode: (enabled: boolean, selectedDecorId?: string | null) => void;
   setFeedMode: (enabled: boolean) => void;
+  setOwnerAggression: (value: number) => void;
   setLightMode: (mode: AquariumLightMode) => void;
   setThemeColors: (sceneBg: string, wallBg: string) => void;
   setScreenState: (state: GameScreenState) => void;
@@ -470,6 +471,8 @@ interface SimFish {
   bumpCooldown: number;
   fightHitCooldown: number;
   heartCooldown: number;
+  scatterTimer: number;
+  scatterFrom: THREE.Vector3;
   bankAngle: number;
   smoothedTurnRate: number;
   curiosity: number;
@@ -1400,6 +1403,32 @@ export function createAquarium3D(
   selectRing.visible = false;
   scene.add(selectRing);
 
+  // Tap wave ripples (expanding ring on the water surface)
+  interface RippleActor {
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    life: number;
+    maxLife: number;
+    delay: number;
+  }
+  const ripples: RippleActor[] = [];
+  const rippleGeo = new THREE.RingGeometry(0.8, 1.0, 48);
+  function spawnRipple(x: number, y: number, delay = 0) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#bae6fd',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(rippleGeo, mat);
+    mesh.position.set(x, y, 1.2);
+    mesh.scale.setScalar(1.2);
+    mesh.renderOrder = 6;
+    scene.add(mesh);
+    ripples.push({ mesh, mat, life: 0, maxLife: 0.95, delay });
+  }
+
   const decorSelectRing = new THREE.Mesh(
     new THREE.RingGeometry(4.2, 4.9, 36),
     new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.85, side: THREE.DoubleSide })
@@ -1411,6 +1440,7 @@ export function createAquarium3D(
 
   let decorEditMode = false;
   let feedModeActive = false;
+  let ownerAggression = 0;
   let selectedDecorId: string | null = null;
   let draggingDecorId: string | null = null;
   const _floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1750,6 +1780,8 @@ export function createAquarium3D(
         bumpCooldown: 0,
         fightHitCooldown: 1.5 + Math.random() * 2.0,
         heartCooldown: 2.0 + Math.random() * 3.0,
+        scatterTimer: 0,
+        scatterFrom: new THREE.Vector3(),
         bankAngle: 0,
         smoothedTurnRate: 0,
         curiosity:
@@ -2067,6 +2099,28 @@ export function createAquarium3D(
       return;
     }
 
+    // 0. Water tap wave: ripple effect + scatter nearby fish (breaks up fights!)
+    if (raycaster.ray.intersectPlane(_rayPlane, _hitPoint)) {
+      const wx = _hitPoint.x;
+      const wy = _hitPoint.y + 1.5;
+      spawnRipple(wx, wy, 0);
+      spawnRipple(wx, wy, 0.12);
+      const scatterR = 30;
+      for (let i = 0; i < cachedFishArray.length; i++) {
+        const sim = cachedFishArray[i];
+        const dx = sim.pos.x - wx;
+        const dy = sim.pos.y - wy;
+        if (dx * dx + dy * dy <= scatterR * scatterR) {
+          sim.scatterTimer = Math.max(sim.scatterTimer, 1.5 + Math.random() * 0.7);
+          sim.scatterFrom.set(wx, wy, sim.pos.z);
+          sim.socialMode = 'flee';
+          sim.partnerUid = null;
+          sim.socialTimer = 0;
+          sim.restTimer = 0;
+        }
+      }
+    }
+
     // 1. Half-eaten carcasses (trash discard) — disabled in view-only visitor mode
     if (!visitorMode) {
       const cHits = raycaster.intersectObjects(carcassHitGroup.children, false);
@@ -2344,6 +2398,27 @@ export function createAquarium3D(
       }
     }
 
+    // Tap wave ripple animation (expanding + fading rings)
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i];
+      rp.life += dt;
+      const t = rp.life - rp.delay;
+      if (t < 0) {
+        rp.mat.opacity = 0;
+        continue;
+      }
+      const p = Math.min(1, t / rp.maxLife);
+      if (p >= 1) {
+        scene.remove(rp.mesh);
+        rp.mat.dispose();
+        ripples.splice(i, 1);
+        continue;
+      }
+      const s = 1.2 + p * 26;
+      rp.mesh.scale.set(s, s, 1);
+      rp.mat.opacity = Math.pow(1 - p, 1.6) * 0.8;
+    }
+
     // Living ecosystem steering: personalities + Boids schooling + obstacle avoidance + momentum + spine-flex!
     let selectedSim: SimFish | null = null;
 
@@ -2359,6 +2434,7 @@ export function createAquarium3D(
       sim.bumpCooldown = Math.max(0, sim.bumpCooldown - dt);
       sim.fightHitCooldown = Math.max(0, sim.fightHitCooldown - dt);
       sim.heartCooldown = Math.max(0, sim.heartCooldown - dt);
+      sim.scatterTimer = Math.max(0, sim.scatterTimer - dt);
       sim.wanderTimer -= dt;
       sim.socialTimer -= dt;
       sim.stuckTimer += dt;
@@ -2395,8 +2471,32 @@ export function createAquarium3D(
       let threatShark: SimFish | null = null;
       let desiredAnimState: FishAnimState = 'swim';
 
+      // 0. Tap wave scatter: fish near the tap point dart away and fights break up.
+      const scattering = sim.scatterTimer > 0;
+      if (scattering) {
+        sim.socialMode = 'flee';
+        sim.partnerUid = null;
+        sim.restTimer = 0;
+        desiredAnimState = 'flee';
+        _v2.subVectors(sim.pos, sim.scatterFrom);
+        _v2.z = 0;
+        if (_v2.lengthSq() < 0.01) _v2.set(fIdx % 2 === 0 ? 1 : -1, 0.45, 0);
+        _v2.normalize();
+        const jink = Math.sin(elapsed * 6.6 + fIdx * 2.3) * 0.36;
+        _v3.set(
+          sim.pos.x + (_v2.x - _v2.y * jink) * 15.0,
+          sim.pos.y + (_v2.y + 0.22) * 10.0,
+          sim.pos.z + (_v2.x * jink) * 7.0
+        );
+        _v3.x = THREE.MathUtils.clamp(_v3.x, BOUNDS.minX + 1.6, BOUNDS.maxX - 1.6);
+        _v3.y = THREE.MathUtils.clamp(_v3.y, BOUNDS.minY + 1.2, BOUNDS.maxY - 1.2);
+        _v3.z = THREE.MathUtils.clamp(_v3.z, BOUNDS.minZ + 1.2, BOUNDS.maxZ - 1.2);
+        desiredTarget = _v3;
+        speedMult = sim.baseSpeedScale * 2.05;
+      }
+
       // 1. Seek food pellets (highest priority — interrupts resting immediately!)
-      if (pellets.length > 0 && sim.data.hunger < 99.95) {
+      if (!scattering && pellets.length > 0 && sim.data.hunger < 99.95) {
         let nearestIdx = -1;
         let bestDist = 16 + sim.curiosity * 6;
         for (let i = 0; i < pellets.length; i++) {
@@ -2424,7 +2524,7 @@ export function createAquarium3D(
             callbacks.onFishFedWithFood(sim.data.uid, eaten.foodId);
           }
         }
-      } else if (screenState === 'playing' && sp.isShark && sim.data.hunger < 32) {
+      } else if (!scattering && screenState === 'playing' && sp.isShark && sim.data.hunger < 32 + ownerAggression * 22) {
         // 2. Real-life predators ONLY hunt/bite when genuinely hungry (<32%), with long cooldowns!
         const targetData = pickSharkTarget(sim.data, cachedOwnedData);
         if (targetData) {
@@ -2451,7 +2551,7 @@ export function createAquarium3D(
 
       // 3. Predator threat check for peaceful species — ONLY real-life wild predators trigger scatters!
       const isWildPred = isWildPredatorSpecies(sp);
-      if (!seekingFood && !huntingPrey && !isWildPred && cachedFishArray.length > 1) {
+      if (!scattering && !seekingFood && !huntingPrey && !isWildPred && cachedFishArray.length > 1) {
         let threatDist = 13.5 + (1 - sim.boldness) * 5.0;
         for (let j = 0; j < cachedFishArray.length; j++) {
           const other = cachedFishArray[j];
@@ -2470,7 +2570,7 @@ export function createAquarium3D(
       // - Default wide corner-to-corner roaming across the FULL aquarium!
       // - Same-species schooling smoothly glides along shared sweeping waypoints.
       // - Only real-life wild predators chase, patrol in packs, or skirmish.
-      if (!seekingFood && !huntingPrey) {
+      if (!seekingFood && !huntingPrey && !scattering) {
         if (threatShark) {
           sim.socialMode = 'flee';
           sim.restTimer = 0;
@@ -2511,7 +2611,7 @@ export function createAquarium3D(
             }
 
             if (isWildPred) {
-              const isPredHungry = sim.data.hunger < 35;
+              const isPredHungry = sim.data.hunger < 35 + ownerAggression * 20;
               // When full, real-life predators mostly roam/school and only occasionally chase (harmlessly).
               // Real skirmishes happen only when genuinely hungry!
               if (isPredHungry && preyLikeTarget && roll < 0.18) {
@@ -2535,7 +2635,13 @@ export function createAquarium3D(
               // Personality-driven autonomous decision making!
               const restChance = sim.personality === 'lazy' ? 0.14 : sim.personality === 'shy' ? 0.08 : 0.03;
               const schoolChance = sim.personality === 'social' ? 0.52 : sim.personality === 'playful' ? 0.34 : 0.22;
-              if (sim.restCooldown <= 0 && roll < restChance) {
+              // Rich owners: even peaceful fish start skirmishes.
+              const aggressiveSparChance = ownerAggression >= 0.3 && preyLikeTarget ? 0.06 + ownerAggression * 0.14 : 0;
+              if (preyLikeTarget && roll < aggressiveSparChance) {
+                sim.socialMode = 'group_fight';
+                sim.partnerUid = preyLikeTarget.data.uid;
+                sim.socialTimer = 2.2 + Math.random() * 1.4;
+              } else if (sim.restCooldown <= 0 && roll < restChance) {
                 sim.socialMode = 'rest';
                 sim.restTimer = sim.personality === 'lazy' ? 2.8 + Math.random() * 2.2 : 1.5 + Math.random() * 1.5;
                 sim.restCooldown = sim.personality === 'lazy' ? 12 + Math.random() * 10 : 24 + Math.random() * 16;
@@ -2624,7 +2730,7 @@ export function createAquarium3D(
               if (
                 screenState === 'playing' &&
                 callbacks.onFishFight &&
-                sim.data.hunger < 35 &&
+                sim.data.hunger < 35 + ownerAggression * 20 &&
                 sim.fightHitCooldown <= 0 &&
                 !getSpeciesById(partner.data.speciesId).isShark &&
                 Math.random() < 0.18
@@ -2951,6 +3057,9 @@ export function createAquarium3D(
     },
     setFeedMode(enabled) {
       feedModeActive = enabled;
+    },
+    setOwnerAggression(value) {
+      ownerAggression = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
     },
     setLightMode(mode) {
       applyLightMode(mode);

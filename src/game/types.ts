@@ -15,6 +15,7 @@ export type DockTab =
   | 'inventory'
   | 'stats'
   | 'market'
+  | 'trade'
   | 'leaderboard'
   | 'players';
 
@@ -185,13 +186,14 @@ export interface OwnedFish {
   speciesId: string;
   nickname: string;
   acquiredAt: number;
-  source: 'starter' | 'shop' | 'egg' | 'case';
+  source: 'starter' | 'shop' | 'egg' | 'case' | 'trade';
   growth: number; // 0.85..2.10 (bigger fish sell for more!)
   hueShift: number;
   hunger: number; // 0..100
   hp: number; // 0..maxHp
   lastEggAt?: number; // timestamp of last laid egg (1 egg every 6 real hours = 2 per 12h)
   rolledSellPrice?: number; // random base value rolled inside species average range when dropped from a case
+  tradeValue?: number; // exact sell value from a Trade-Up (overrides catalog price)
 }
 
 export interface TankEgg {
@@ -310,6 +312,7 @@ export interface GameSaveData {
   wheelFreeSpinBet?: number;
   qualityMode?: 'auto' | 'low' | 'high';
   lastIncomeClaimAt?: number;
+  lastUpkeepDay?: string | null;
   pendingWheelWin?: { ticketId: string; winAmount: number; bet: number; multiplier: number } | null;
   lastDailyRewardDay?: string | null;
   dailyRewardStreak?: number;

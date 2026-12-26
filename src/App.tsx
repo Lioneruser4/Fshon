@@ -72,10 +72,12 @@ import {
   consumeFoodUnit,
   createCaseOpening,
   createInitialSaveState,
+  createTradeUp,
   discardCarcass,
   feedFishWithFood,
   getClaimableRewardsCount,
   getFishSellValue,
+  getOwnerAggression,
   getPendingPassiveIncome,
   getTreasurePearlValue,
   getWheelSpinStatus,
@@ -86,6 +88,7 @@ import {
   isTankAndStorageFull,
   MAX_COLLECTED_EGGS,
   moveFishFromStorageToTank,
+  type TradeUpResult,
   moveFishToStorage,
   parkPendingFish,
   removeFriendFromState,
@@ -1058,6 +1061,10 @@ export default function App() {
   }, [activeSceneSave.fish]);
 
   useEffect(() => {
+    sceneRef.current?.setOwnerAggression(getOwnerAggression(activeSceneSave));
+  }, [activeSceneSave]);
+
+  useEffect(() => {
     sceneRef.current?.syncEggs(activeSceneSave.eggs);
   }, [activeSceneSave.eggs]);
 
@@ -1203,7 +1210,11 @@ export default function App() {
     setSave(res.state);
     setIncomeClock(now);
     soundEngine.playCoin();
-    showToast(`Üretim geliri toplandı: +${formatCoins(res.earned)}`);
+    showToast(
+      res.tax > 0
+        ? `Üretim geliri: +${formatCoins(res.earned)} · Günlük vergi: -${formatCoins(res.tax)}`
+        : `Üretim geliri toplandı: +${formatCoins(res.earned)}`
+    );
   }, [showToast]);
 
   const handleClaimCollectionMilestone = useCallback(
@@ -1618,8 +1629,35 @@ export default function App() {
     setSave(res.state);
     setIncomeClock(now);
     soundEngine.playCoin();
-    showToast(`Akvaryum geliri toplandı: +${formatCoins(res.earned)}`);
+    showToast(
+      res.tax > 0
+        ? `Akvaryum geliri: +${formatCoins(res.earned)} · Günlük vergi: -${formatCoins(res.tax)}`
+        : `Akvaryum geliri toplandı: +${formatCoins(res.earned)}`
+    );
   }, [showToast]);
+
+  const handleTradeUp = useCallback(
+    (fishUids: string[]): TradeUpResult => {
+      if (visitingRef.current) {
+        return { ok: false, error: 'Ziyaret sırasında takas yapılamaz.' };
+      }
+      const res = createTradeUp(saveRef.current, fishUids);
+      if (!res.ok) {
+        showToast(res.error);
+        return res;
+      }
+      setSave(res.state);
+      setSelectedFishUid((prev) => (prev && fishUids.includes(prev) ? null : prev));
+      soundEngine.playHatch();
+      showToast(
+        `Takas tamamlandı: ${res.species.name} (${formatCoins(res.outputValue)})${
+          res.placement === 'storage' ? ' depoya eklendi' : ''
+        }`
+      );
+      return res;
+    },
+    [showToast]
+  );
 
   const handleOpenCase = (caseId: string) => {
     const caseDef = getCaseById(caseId);
@@ -2218,6 +2256,7 @@ export default function App() {
           onToggleDecor={(id) => setSave((p) => toggleDecor(p, id))}
           onMoveDecor={(decorId) => handleToggleDecorEditMode(true, decorId)}
           onOpenCase={handleOpenCase}
+          onTradeUp={handleTradeUp}
           onSellEgg={handleSellEgg}
           onSellAllEggs={handleSellAllEggs}
           onHatchEgg={handleHatchEgg}

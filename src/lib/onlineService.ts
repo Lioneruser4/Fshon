@@ -131,6 +131,9 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
   if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {
     compact.rolledSellPrice = Math.round(f.rolledSellPrice);
   }
+  if (typeof f.tradeValue === 'number' && Number.isFinite(f.tradeValue) && f.tradeValue > 0) {
+    compact.tradeValue = Math.round(f.tradeValue);
+  }
   return compact;
 }
 
@@ -153,6 +156,10 @@ function expandFishFromCloud(raw: OwnedFish): OwnedFish {
     rolledSellPrice:
       typeof raw.rolledSellPrice === 'number' && raw.rolledSellPrice > 0
         ? Math.round(raw.rolledSellPrice)
+        : undefined,
+    tradeValue:
+      typeof raw.tradeValue === 'number' && Number.isFinite(raw.tradeValue) && raw.tradeValue > 0
+        ? Math.round(raw.tradeValue)
         : undefined,
   };
 }

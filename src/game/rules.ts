@@ -262,10 +262,26 @@ export function rollSpeciesCasePrice(_species: FishSpecies, _rng: () => number =
  */
 export function getFishSellValue(fish: OwnedFish): number {
   if (fish.source === 'starter') return 0;
+  if (typeof fish.tradeValue === 'number' && Number.isFinite(fish.tradeValue) && fish.tradeValue > 0) {
+    return Math.max(5, Math.round(fish.tradeValue));
+  }
   const sp = getSpeciesById(fish.speciesId);
   const basePrice = sp.sellPrice;
   const mult = Math.pow(Math.max(0.85, fish.growth), 1.3);
   return Math.max(5, Math.round(basePrice * mult));
+}
+
+/**
+ * Owner aggression 0..1: users with more money and more fish get more aggressive fish.
+ * A new player with only starter fish is 0; a rich collector (fish value + cash) approaches 1.
+ */
+export function getOwnerAggression(state: GameSaveData): number {
+  const ownFish = [...state.fish, ...(state.storedFish ?? [])];
+  const fishValue = ownFish.reduce((sum, f) => sum + getFishSellValue(f), 0);
+  const cashPart = Math.max(0, state.balance - 200_000) * 0.25;
+  const wealthScore = Math.min(1, Math.max(0, (fishValue + cashPart) / 1_500_000));
+  const countScore = Math.min(1, ownFish.length / 25);
+  return Math.min(1, Math.max(0, wealthScore * 0.7 + countScore * 0.3));
 }
 
 export function recordDiscoveredSpecies(state: GameSaveData, speciesId: string): GameSaveData {
@@ -941,13 +957,15 @@ export function applySharkAttack(
 
   const sharkSp = getSpeciesById(shark.speciesId);
   const targetSp = getSpeciesById(target.speciesId);
-  // Real-life predators only attack and kill when genuinely hungry!
-  if (!sharkSp.isShark || targetSp.isShark || shark.hunger >= 35) {
+  const aggression = getOwnerAggression(state);
+  // Rich owners: predators hunt more often; calm tanks only hunt when truly hungry.
+  if (!sharkSp.isShark || targetSp.isShark || shark.hunger >= 35 + aggression * 20) {
     return { state, killed: null, carcass: null, damage: 0 };
   }
 
-  const dmg = Math.max(8, Math.round(sharkSp.attackDamage * 0.45));
-  const nextHp = target.hp - dmg <= targetSp.maxHp * 0.12 ? 0 : Math.max(0, target.hp - dmg);
+  const dmg = Math.max(8, Math.round(sharkSp.attackDamage * (0.45 + aggression * 0.35)));
+  const fatalFrac = 0.12 + aggression * 0.08;
+  const nextHp = target.hp - dmg <= targetSp.maxHp * fatalFrac ? 0 : Math.max(0, target.hp - dmg);
 
   if (nextHp <= 0) {
     const hungerGain = Math.max(40, Math.min(80, Math.round(RARITIES[targetSp.rarity].order * 18 + 26)));
@@ -999,22 +1017,28 @@ export function applyFishFightDamage(
     return { state, killed: null, damage: 0 };
   }
   const attackerSp = getSpeciesById(attacker.speciesId);
+  const aggression = getOwnerAggression(state);
   const isHostile =
+    aggression >= 0.35 ||
     attackerSp.isShark ||
     /piranha|swordfish|marlin|sailfish|lionfish|moray|eel|orca|megalodon|kraken|leviathan|viper/i.test(
       attackerSp.id
     );
-  if (!isHostile || attacker.hunger >= 38) {
+  if (!isHostile || attacker.hunger >= 38 + aggression * 20) {
     return { state, killed: null, damage: 0 };
   }
 
   const victimSp = getSpeciesById(victim.speciesId);
-  const baseDmg = Math.max(2, Math.round(victimSp.maxHp * (0.025 + rng() * 0.025)));
+  const baseDmg = Math.max(
+    2,
+    Math.round(victimSp.maxHp * (0.025 + rng() * 0.025) * (1 + aggression * 0.8))
+  );
   const rawHp = victim.hp - baseDmg;
 
-  // Very rare low-HP fatality only when predator is genuinely hungry
-  const fatalThreshold = Math.max(6, victimSp.maxHp * 0.1);
-  const dies = rawHp <= 0 || (rawHp <= fatalThreshold && rng() < 0.1);
+  // Rich owners fight harder: slightly higher chance of a fatal wound.
+  const fatalThreshold = Math.max(6, victimSp.maxHp * (0.1 + aggression * 0.08));
+  const deathChance = 0.1 + aggression * 0.25;
+  const dies = rawHp <= 0 || (rawHp <= fatalThreshold && rng() < deathChance);
   if (dies && victim.hp <= fatalThreshold) {
     const carcass = createCarcassInstance(victim, 'fight', rng);
     return {
@@ -1756,20 +1780,69 @@ export function getPendingPassiveIncome(state: GameSaveData, nowMs = Date.now())
   return Math.floor(elapsedMin * ratePerMin);
 }
 
+export const UPKEEP_CASH_THRESHOLD = 500_000;
+export const UPKEEP_CASH_RATE = 0.03; // 3% of cash above 500k, once per day
+
+export function getDailyUpkeep(state: GameSaveData): {
+  cashTax: number;
+  fishTax: number;
+  total: number;
+  fishValue: number;
+} {
+  const cashTax = Math.floor(Math.max(0, state.balance - UPKEEP_CASH_THRESHOLD) * UPKEEP_CASH_RATE);
+  const fishValue = [...state.fish, ...(state.storedFish ?? [])].reduce((sum, f) => sum + getFishSellValue(f), 0);
+  const fishTax = Math.round(fishValue * 0.01); // 1% of fish value, once per day
+  return { cashTax, fishTax, total: cashTax + fishTax, fishValue };
+}
+
+/**
+ * Daily money sink: once per calendar day, takes 3% of cash above 500k and 1% of fish value.
+ * Never pushes balance below 0. Players with no fish and <500k cash pay nothing.
+ */
+export function applyDailyUpkeepIfDue(
+  state: GameSaveData,
+  nowMs = Date.now()
+): { state: GameSaveData; charged: number; cashTax: number; fishTax: number } {
+  const today = getDayKey(nowMs);
+  if (state.lastUpkeepDay === today) {
+    return { state, charged: 0, cashTax: 0, fishTax: 0 };
+  }
+  const due = getDailyUpkeep(state);
+  const charged = Math.min(Math.max(0, Math.round(state.balance)), due.total);
+  const cashTax = due.cashTax > 0 ? Math.min(charged, due.cashTax) : 0;
+  const fishTax = Math.max(0, charged - cashTax);
+  if (charged <= 0) {
+    // Nothing to take; still mark the day so it is not charged retroactively later today.
+    return { state: { ...state, lastUpkeepDay: today }, charged: 0, cashTax: 0, fishTax: 0 };
+  }
+  return {
+    state: {
+      ...state,
+      balance: Math.max(0, state.balance - charged),
+      lastUpkeepDay: today,
+    },
+    charged,
+    cashTax,
+    fishTax,
+  };
+}
+
 export function claimPassiveIncome(
   state: GameSaveData,
   nowMs = Date.now()
-): { ok: true; state: GameSaveData; earned: number } | { ok: false; error: string } {
+): { ok: true; state: GameSaveData; earned: number; tax: number } | { ok: false; error: string } {
   const earned = getPendingPassiveIncome(state, nowMs);
   if (earned < 1) {
     return { ok: false, error: 'Henüz toplanacak gelir yok.' };
   }
+  const upkeep = applyDailyUpkeepIfDue(state, nowMs);
   return {
     ok: true,
     earned,
+    tax: upkeep.charged,
     state: {
-      ...state,
-      balance: state.balance + earned,
+      ...upkeep.state,
+      balance: upkeep.state.balance + earned,
       lastIncomeClaimAt: nowMs,
     },
   };
@@ -1997,15 +2070,17 @@ export function buyProductionUnit(
 export function claimProductionIncome(
   state: GameSaveData,
   nowMs = Date.now()
-): { ok: true; state: GameSaveData; earned: number } | { ok: false; error: string } {
+): { ok: true; state: GameSaveData; earned: number; tax: number } | { ok: false; error: string } {
   const earned = getPendingProductionIncome(state, nowMs);
   if (earned <= 0) return { ok: false, error: 'Henüz toplanacak üretim yok.' };
+  const upkeep = applyDailyUpkeepIfDue(state, nowMs);
   return {
     ok: true,
     earned,
+    tax: upkeep.charged,
     state: {
-      ...state,
-      balance: state.balance + earned,
+      ...upkeep.state,
+      balance: upkeep.state.balance + earned,
       productionLastClaimAt: nowMs,
     },
   };
@@ -2072,6 +2147,172 @@ export function getClaimableRewardsCount(state: GameSaveData, nowMs = Date.now()
   return daily + missions + production + collection;
 }
 
+// ============================================================================
+// TRADE-UP (CS:GO style): 5 same-rarity fish -> 1 fish of the next rarity
+// ============================================================================
+
+export type TradeUpInputRarity = 'rare' | 'epic';
+export type TradeUpBand = 'low' | 'mid' | 'high';
+
+export const TRADE_UP_COUNT = 5;
+export const TRADE_UP_TIERS: Record<
+  TradeUpInputRarity,
+  { inputRarity: RarityId; outputRarity: RarityId; inputCount: number }
+> = {
+  rare: { inputRarity: 'rare', outputRarity: 'epic', inputCount: TRADE_UP_COUNT },
+  epic: { inputRarity: 'epic', outputRarity: 'legendary', inputCount: TRADE_UP_COUNT },
+};
+
+export function fileTradeUpPoolForRarity(outputRarity: RarityId): FishSpecies[] {
+  const inCasePool = new Set<string>();
+  for (const c of CASE_CATALOG) {
+    for (const id of c.dropPool ?? []) inCasePool.add(id);
+    if (c.ultraDropId) inCasePool.add(c.ultraDropId);
+    for (const id of Object.keys(c.goldDropWeights ?? {})) inCasePool.add(id);
+  }
+  const fromCases = FISH_CATALOG.filter((sp) => sp.rarity === outputRarity && inCasePool.has(sp.id));
+  const pool = fromCases.length > 0 ? fromCases : FISH_CATALOG.filter((sp) => sp.rarity === outputRarity);
+  return [...pool].sort((a, b) => a.sellPrice - b.sellPrice);
+}
+
+export function rollTradeUpMultiplier(rng: () => number = Math.random): { multiplier: number; band: TradeUpBand } {
+  const r = rng();
+  if (r < 0.7) {
+    // Usually a bit less than the input total (about 70-85%).
+    return { multiplier: 0.7 + rng() * 0.15, band: 'low' };
+  }
+  if (r < 0.97) {
+    // Sometimes slightly above input (100-120%).
+    return { multiplier: 1.0 + rng() * 0.2, band: 'mid' };
+  }
+  // Very rare jackpot: 150%.
+  return { multiplier: 1.5, band: 'high' };
+}
+
+export function getTradeUpValueRange(totalValue: number): { min: number; max: number } {
+  const base = Math.max(0, Math.round(totalValue));
+  return { min: Math.round(base * 0.7), max: Math.round(base * 1.5) };
+}
+
+export function getTradeUpEligibleFish(state: GameSaveData, inputRarity: TradeUpInputRarity): OwnedFish[] {
+  const tier = TRADE_UP_TIERS[inputRarity];
+  const all = [...state.fish, ...(state.storedFish ?? [])];
+  return all.filter((f) => {
+    if (f.source === 'starter') return false;
+    const sp = getSpeciesById(f.speciesId);
+    return sp.rarity === tier.inputRarity;
+  });
+}
+
+export type TradeUpOk = {
+  ok: true;
+  state: GameSaveData;
+  consumed: OwnedFish[];
+  fish: OwnedFish;
+  species: FishSpecies;
+  inputTotal: number;
+  outputValue: number;
+  multiplier: number;
+  band: TradeUpBand;
+  placement: FishPlacement;
+  swappedOut?: OwnedFish;
+};
+export type TradeUpResult = TradeUpOk | { ok: false; error: string };
+
+export function createTradeUp(
+  state: GameSaveData,
+  fishUids: string[],
+  rng: () => number = Math.random
+): TradeUpResult {
+  if (!Array.isArray(fishUids) || fishUids.length !== TRADE_UP_COUNT) {
+    return { ok: false, error: `Takas için tam ${TRADE_UP_COUNT} balık seçmelisin.` };
+  }
+  const uniqueUids = Array.from(new Set(fishUids));
+  if (uniqueUids.length !== TRADE_UP_COUNT) {
+    return { ok: false, error: 'Aynı balığı birden fazla kez seçemezsin.' };
+  }
+
+  const tank = state.fish;
+  const stored = state.storedFish ?? [];
+  const consumed: OwnedFish[] = [];
+  for (const uid of uniqueUids) {
+    const found = tank.find((f) => f.uid === uid) ?? stored.find((f) => f.uid === uid);
+    if (!found) return { ok: false, error: 'Seçilen balıklardan biri artık sende değil.' };
+    consumed.push(found);
+  }
+
+  if (consumed.some((f) => f.source === 'starter')) {
+    return { ok: false, error: 'Ücretsiz başlangıç balıkları takasta kullanılamaz.' };
+  }
+
+  const rarities = new Set(consumed.map((f) => getSpeciesById(f.speciesId).rarity));
+  if (rarities.size !== 1) {
+    return { ok: false, error: 'Takas için 5 balığın da aynı nadirlikte olması gerekir.' };
+  }
+  const inputRarity = Array.from(rarities)[0] as TradeUpInputRarity;
+  const tier = TRADE_UP_TIERS[inputRarity];
+  if (!tier) {
+    return {
+      ok: false,
+      error: 'Takas sadece 5 mavi → 1 mor ve 5 mor → 1 kırmızı için geçerlidir.',
+    };
+  }
+
+  const inputTotal = consumed.reduce((sum, f) => sum + getFishSellValue(f), 0);
+  if (inputTotal <= 0) {
+    return { ok: false, error: 'Bu balıkların takas değeri yok.' };
+  }
+
+  const roll = rollTradeUpMultiplier(rng);
+  const outputValue = Math.max(5, Math.round(inputTotal * roll.multiplier));
+
+  const pool = fileTradeUpPoolForRarity(tier.outputRarity);
+  if (pool.length === 0) {
+    return { ok: false, error: 'Bu nadirlik için takas balığı bulunamadı.' };
+  }
+  const half = Math.max(1, Math.floor(pool.length / 2));
+  const bandPool =
+    roll.band === 'low'
+      ? pool.slice(0, half) // Usually cheaper fish of the rarity
+      : roll.band === 'mid'
+      ? pool.slice(Math.floor(pool.length / 4)) // Mid/upper range
+      : pool.slice(-1); // Jackpot: the most expensive fish of the rarity
+  const species = bandPool[Math.min(bandPool.length - 1, Math.floor(rng() * bandPool.length))];
+
+  const baseFish = createFishInstance(species.id, 'trade', rng);
+  const ratioGrowth = Math.pow(outputValue / Math.max(1, species.sellPrice), 1 / 1.3);
+  const growth = Math.max(MIN_FISH_GROWTH, Math.min(MAX_FISH_GROWTH, Number(ratioGrowth.toFixed(3))));
+  const newFish: OwnedFish = {
+    ...baseFish,
+    growth,
+    tradeValue: outputValue,
+  };
+
+  const consumedSet = new Set(uniqueUids);
+  const remaining: GameSaveData = {
+    ...state,
+    fish: tank.filter((f) => !consumedSet.has(f.uid)),
+    storedFish: stored.filter((f) => !consumedSet.has(f.uid)),
+  };
+  const placed = placeFishWithAutoStorage(remaining, newFish);
+  if (!placed.ok) {
+    return { ok: false, error: placed.error };
+  }
+  return {
+    ok: true,
+    state: recordDiscoveredSpecies(placed.state, species.id),
+    consumed,
+    fish: newFish,
+    species,
+    inputTotal,
+    outputValue,
+    multiplier: roll.multiplier,
+    band: roll.band,
+    placement: placed.placement,
+    swappedOut: placed.swappedOut,
+  };
+}
+
 export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | null = null): GameSaveData {
   if (!raw || typeof raw !== 'object') return createInitialSaveState(fallbackProfile);
   const obj = raw as Record<string, unknown>;
@@ -2129,6 +2370,10 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
               typeof f.lastEggAt === 'number' && Number.isFinite(f.lastEggAt)
                 ? f.lastEggAt
                 : Date.now(),
+            tradeValue:
+              typeof f.tradeValue === 'number' && Number.isFinite(f.tradeValue) && f.tradeValue > 0
+                ? Math.round(f.tradeValue)
+                : undefined,
           };
         })
         .slice(0, MAX_TANK_FISH)
@@ -2219,6 +2464,10 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
               typeof f.lastEggAt === 'number' && Number.isFinite(f.lastEggAt)
                 ? f.lastEggAt
                 : Date.now(),
+            tradeValue:
+              typeof f.tradeValue === 'number' && Number.isFinite(f.tradeValue) && f.tradeValue > 0
+                ? Math.round(f.tradeValue)
+                : undefined,
           };
         })
         .slice(0, MAX_STORED_FISH)
@@ -2298,6 +2547,7 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
       typeof obj.lastIncomeClaimAt === 'number' && Number.isFinite(obj.lastIncomeClaimAt)
         ? obj.lastIncomeClaimAt
         : now,
+    lastUpkeepDay: typeof obj.lastUpkeepDay === 'string' ? obj.lastUpkeepDay : null,
     pendingWheelWin:
       obj.pendingWheelWin &&
       typeof obj.pendingWheelWin === 'object' &&

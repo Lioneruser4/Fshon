@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Archive,
+  ArrowLeftRight,
   ArrowUpCircle,
   BarChart3,
   Box,
@@ -65,10 +66,13 @@ import {
   getFishSellValue,
   getSpeciesDropChanceAnyCase,
   getUpgradeLevel,
+  getTradeUpValueRange,
   getUpgradeNextPrice,
   hasVariableCasePrice,
   isMarketOnlyFish,
   isMarketOnlySpecies,
+  TRADE_UP_TIERS,
+  type TradeUpResult,
 } from '../game/rules';
 import { DockTab, GameSaveData, OwnedFish, UpgradeTrackId } from '../game/types';
 import { soundEngine } from '../game/audio';
@@ -115,6 +119,7 @@ interface HudAndDockProps {
   onToggleDecor: (decorId: string) => void;
   onMoveDecor: (decorId?: string) => void;
   onOpenCase: (caseId: string) => void;
+  onTradeUp: (fishUids: string[]) => TradeUpResult;
   onSellEgg: (eggUid: string) => void;
   onSellAllEggs: () => void;
   onHatchEgg: (eggUid: string) => void;
@@ -176,6 +181,7 @@ export function HudAndDock({
   onToggleDecor,
   onMoveDecor,
   onOpenCase,
+  onTradeUp,
   onSellEgg,
   onSellAllEggs,
   onHatchEgg,
@@ -191,6 +197,10 @@ export function HudAndDock({
 }: HudAndDockProps) {
   const [inventoryView, setInventoryView] = useState<'tank' | 'storage'>('tank');
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [marketView, setMarketView] = useState<'fish' | 'foods'>('fish');
+  const [tradeRarity, setTradeRarity] = useState<'rare' | 'epic'>('rare');
+  const [tradeSelected, setTradeSelected] = useState<string[]>([]);
+  const [tradeResult, setTradeResult] = useState<Extract<TradeUpResult, { ok: true }> | null>(null);
   const t = getText(lang);
   const tankTier = getTankTier(save.tankLevel);
   const nextTankTier = TANK_UPGRADES.find((tier) => tier.level === tankTier.level + 1) ?? null;
@@ -215,6 +225,16 @@ export function HudAndDock({
   const rarePlusCount = sortedFishByValue.filter((row) => row.species.rarity === 'gold' || row.species.rarity === 'legendary').length;
   const sharkCount = sortedFishByValue.filter((row) => row.species.isShark).length;
   const ownedThemeSet = new Set(save.ownedThemeIds ?? ['ocean_blue']);
+  const tradePool = [...save.fish, ...storedFishList].filter((f) => {
+    if (f.source === 'starter') return false;
+    return getSpeciesById(f.speciesId).rarity === TRADE_UP_TIERS[tradeRarity].inputRarity;
+  });
+  const tradeSelectedValid = tradeSelected.filter((uid) => tradePool.some((f) => f.uid === uid));
+  const tradeTotal = tradeSelectedValid.reduce((sum, uid) => {
+    const found = tradePool.find((x) => x.uid === uid);
+    return sum + (found ? getFishSellValue(found) : 0);
+  }, 0);
+  const tradeRange = getTradeUpValueRange(tradeTotal);
 
   return (
     <div className="hud-safe-shell fixed inset-0 z-10 pointer-events-none flex flex-col justify-between">
@@ -406,7 +426,12 @@ export function HudAndDock({
             type="button"
             onClick={() => {
               soundEngine.playTap();
-              onSelectTab(activeTab === 'foods' ? 'none' : 'foods');
+              if (activeTab === 'shop' && marketView === 'foods') {
+                onSelectTab('none');
+              } else {
+                setMarketView('foods');
+                onSelectTab('shop');
+              }
             }}
             className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl sm:rounded-2xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap active:scale-[0.96] transition-transform"
             style={{
@@ -795,8 +820,8 @@ export function HudAndDock({
             >
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="w-7 h-7 rounded-lg bg-[#f5b727]/16 border border-[#f5b727]/35 flex items-center justify-center shrink-0">
-                  {activeTab === 'shop' && <ShoppingBag className="w-4 h-4 text-[#34d399]" />}
-                  {activeTab === 'foods' && <Utensils className="w-4 h-4 text-[#38bdf8]" />}
+                  {activeTab === 'shop' && (marketView === 'foods' ? <Utensils className="w-4 h-4 text-[#38bdf8]" /> : <ShoppingBag className="w-4 h-4 text-[#34d399]" />)}
+                  {activeTab === 'trade' && <ArrowLeftRight className="w-4 h-4 text-[#fbbf24]" />}
                   {activeTab === 'decor' && <Home className="w-4 h-4 text-[#c084fc]" />}
                   {activeTab === 'cases' && <Box className="w-4 h-4 text-[#f87171]" />}
                   {activeTab === 'eggs' && <Sparkles className="w-4 h-4 text-[#22d3ee]" />}
@@ -804,8 +829,8 @@ export function HudAndDock({
                   {activeTab === 'stats' && <BarChart3 className="w-4 h-4 text-[#2dd4bf]" />}
                 </span>
                 <h2 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
-                  {activeTab === 'shop' && `${t.shopTitle} (${SHOP_FISH_CATALOG.length})`}
-                  {activeTab === 'foods' && t.foodsTitle}
+                  {activeTab === 'shop' && (marketView === 'foods' ? t.foodsTitle : `${t.shopTitle} (${SHOP_FISH_CATALOG.length})`)}
+                  {activeTab === 'trade' && 'Takas'}
                   {activeTab === 'decor' && t.decorTitle}
                   {activeTab === 'cases' && t.casesTitle}
                   {activeTab === 'eggs' && `${t.eggsTitle} (${save.eggs.length})`}
@@ -841,8 +866,44 @@ export function HudAndDock({
               data-testid="drawer-scroll-panel"
               className="flex-1 min-h-0 p-3.5 sm:p-4 overflow-y-auto overscroll-contain touch-pan-y drawer-scroll"
             >
-              {/* FISH SHOP TAB — Case-exclusive fish are NOT sold here! */}
+              {/* MARKET SUB-TABS: Fish + Foods under one combined dock button */}
               {activeTab === 'shop' && (
+                <div className="flex gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTap();
+                      setMarketView('fish');
+                    }}
+                    className="px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer border transition-all"
+                    style={{
+                      backgroundColor: marketView === 'fish' ? '#f5b727' : 'rgba(255,255,255,0.08)',
+                      borderColor: marketView === 'fish' ? '#fef08a' : 'rgba(186,230,253,0.25)',
+                      color: marketView === 'fish' ? '#041824' : '#e0f2fe',
+                    }}
+                  >
+                    {t.tabShop}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTap();
+                      setMarketView('foods');
+                    }}
+                    className="px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer border transition-all"
+                    style={{
+                      backgroundColor: marketView === 'foods' ? '#f5b727' : 'rgba(255,255,255,0.08)',
+                      borderColor: marketView === 'foods' ? '#fef08a' : 'rgba(186,230,253,0.25)',
+                      color: marketView === 'foods' ? '#041824' : '#e0f2fe',
+                    }}
+                  >
+                    {t.tabFoods}
+                  </button>
+                </div>
+              )}
+
+              {/* FISH SHOP TAB — Case-exclusive fish are NOT sold here! */}
+              {activeTab === 'shop' && marketView === 'fish' && (
                 <div className="space-y-3">
                   <div className="rounded-xl p-2.5 border border-[#f5b727]/40 bg-[#f5b727]/10 flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -1014,8 +1075,8 @@ export function HudAndDock({
                 </div>
               )}
 
-              {/* FOODS TAB */}
-              {activeTab === 'foods' && (
+              {/* FOODS TAB (inside combined Market) */}
+              {activeTab === 'shop' && marketView === 'foods' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {FOOD_CATALOG.map((food) => {
                     const r = RARITIES[food.rarity];
@@ -1084,6 +1145,193 @@ export function HudAndDock({
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {/* TRADE-UP TAB: 5 same-rarity fish -> 1 next-rarity fish */}
+              {activeTab === 'trade' && (
+                <div className="space-y-3">
+                  <div className="rounded-xl p-2.5 border border-amber-300/35 bg-amber-400/10 text-[11px] text-sky-100/90">
+                    {lang === 'en'
+                      ? 'Trade 5 fish of the same rarity for 1 fish of the next rarity. Result value is based on the total value of the 5 fish: usually ~70-85%, sometimes 100-120%, very rarely 150%. Starter fish cannot be traded.'
+                      : lang === 'az'
+                      ? 'Eyni nadirlikdə 5 balığı növbəti nadirlikdə 1 balığa dəyiş. Nəticənin dəyəri 5 balığın ümumi dəyərinə görədir: adətən ~70-85%, bəzən 100-120%, çox nadir hallarda 150%. Başlanğıc balıqlar dəyişdirilə bilməz.'
+                      : 'Aynı nadirlikte 5 balığı bir üst nadirlikte 1 balıkla değiştir. Sonucun değeri 5 balığın toplam değerine göre belirlenir: genelde ~%70-85, bazen %100-120, çok nadiren %150. Başlangıç balıkları takas edilemez.'}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {(['rare', 'epic'] as const).map((tierId) => {
+                      const tier = TRADE_UP_TIERS[tierId];
+                      const active = tradeRarity === tierId;
+                      return (
+                        <button
+                          key={tierId}
+                          type="button"
+                          data-testid={`trade-tier-${tierId}`}
+                          onClick={() => {
+                            soundEngine.playTap();
+                            setTradeRarity(tierId);
+                            setTradeSelected([]);
+                            setTradeResult(null);
+                          }}
+                          className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer border transition-all"
+                          style={{
+                            backgroundColor: active ? '#f5b727' : 'rgba(255,255,255,0.08)',
+                            borderColor: active ? '#fef08a' : 'rgba(186,230,253,0.25)',
+                            color: active ? '#041824' : '#e0f2fe',
+                          }}
+                        >
+                          {rarityLabel(tier.inputRarity, lang)} → {rarityLabel(tier.outputRarity, lang)}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {tradeResult && (
+                    <div className="rounded-xl p-3 border border-[#4ade80]/50 bg-[#052e1b]/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold text-[#86efac] uppercase tracking-wide">
+                          {lang === 'en' ? 'Trade result' : lang === 'az' ? 'Dəyişmə nəticəsi' : 'Takas sonucu'}
+                        </div>
+                        <div className="font-display font-extrabold text-sm text-white truncate">
+                          {tradeResult.species.name}{' '}
+                          <span style={{ color: RARITIES[tradeResult.species.rarity].color }}>
+                            ({rarityLabel(tradeResult.species.rarity, lang)})
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono-num text-sky-100/85">
+                          {lang === 'en' ? 'Value' : 'Değer'}:{' '}
+                          <strong className="text-[#fde047]">{formatCoins(tradeResult.outputValue)}</strong>
+                          {' · '}
+                          {tradeResult.outputValue >= tradeResult.inputTotal ? '+' : ''}
+                          {Math.round((tradeResult.outputValue / Math.max(1, tradeResult.inputTotal) - 1) * 100)}%
+                          {tradeResult.placement === 'storage'
+                            ? ` · ${lang === 'en' ? 'Stored' : lang === 'az' ? 'Anbara' : 'Depoya'} eklendi`
+                            : ''}
+                        </div>
+                      </div>
+                      <FishPreviewIcon species={tradeResult.species} className="w-20 h-13 shrink-0" />
+                      <button
+                        type="button"
+                        onClick={() => setTradeResult(null)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-[#041824] bg-[#4ade80] cursor-pointer"
+                      >
+                        {lang === 'en' ? 'OK' : 'Tamam'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl p-2.5 border border-sky-200/20 bg-[#0b273c]/80 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-sky-100">
+                      {lang === 'en' ? 'Selected' : lang === 'az' ? 'Seçilib' : 'Seçili'}: {tradeSelectedValid.length}/5
+                      {tradeTotal > 0 && (
+                        <span className="ml-2 font-mono-num text-[#fde047]">
+                          {lang === 'en' ? 'Total' : 'Toplam'}: {formatCoins(tradeTotal)}
+                          <span className="text-sky-200/80">
+                            {' · '}
+                            {lang === 'en' ? 'Possible result' : 'Olası sonuç'}: {formatCoins(tradeRange.min)} – {formatCoins(tradeRange.max)}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="trade-submit-btn"
+                      disabled={tradeSelectedValid.length !== 5}
+                      onClick={() => {
+                        const res = onTradeUp(tradeSelectedValid);
+                        if (res.ok) {
+                          setTradeSelected([]);
+                          setTradeResult(res);
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      style={{
+                        backgroundColor: tradeSelectedValid.length === 5 ? '#f5b727' : 'rgba(148,163,184,0.25)',
+                        color: tradeSelectedValid.length === 5 ? '#041824' : '#cbd5e1',
+                      }}
+                    >
+                      {lang === 'en' ? 'Trade (5 → 1)' : lang === 'az' ? 'Dəyiş (5 → 1)' : 'Takas Et (5 → 1)'}
+                    </button>
+                  </div>
+
+                  {tradePool.length < 5 ? (
+                    <div className="rounded-xl p-4 text-center text-xs text-sky-100/75 border border-sky-200/15 bg-[#0b273c]/60">
+                      {lang === 'en'
+                        ? `You need at least 5 ${rarityLabel(TRADE_UP_TIERS[tradeRarity].inputRarity, lang)} fish to trade.`
+                        : lang === 'az'
+                        ? `Dəyişmək üçün ən azı 5 ${rarityLabel(TRADE_UP_TIERS[tradeRarity].inputRarity, lang)} balıq lazımdır.`
+                        : `Takas için en az 5 ${rarityLabel(TRADE_UP_TIERS[tradeRarity].inputRarity, lang)} balık gerekir.`}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {tradePool.map((fish) => {
+                        const sp = getSpeciesById(fish.speciesId);
+                        const r = RARITIES[sp.rarity];
+                        const value = getFishSellValue(fish);
+                        const selected = tradeSelectedValid.includes(fish.uid);
+                        const inTank = save.fish.some((f) => f.uid === fish.uid);
+                        const full = tradeSelectedValid.length >= 5 && !selected;
+                        return (
+                          <button
+                            key={fish.uid}
+                            type="button"
+                            disabled={full}
+                            onClick={() => {
+                              soundEngine.playTap();
+                              setTradeResult(null);
+                              setTradeSelected((prev) => {
+                                const validPrev = prev.filter((uid) => tradePool.some((f) => f.uid === uid));
+                                if (validPrev.includes(fish.uid)) return validPrev.filter((uid) => uid !== fish.uid);
+                                if (validPrev.length >= 5) return validPrev;
+                                return [...validPrev, fish.uid];
+                              });
+                            }}
+                            className="rounded-xl p-2.5 border flex items-center justify-between gap-2 text-left cursor-pointer transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                            style={{
+                              backgroundColor: selected ? 'rgba(34, 80, 60, 0.95)' : 'rgba(11, 36, 54, 0.92)',
+                              borderColor: selected ? '#4ade80' : r.borderTint,
+                              boxShadow: selected ? '0 0 0 2px #4ade80' : 'none',
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-semibold" style={{ color: r.color }}>
+                                {rarityLabel(sp.rarity, lang)}
+                              </div>
+                              <div className="font-display font-bold text-sm text-white truncate">{sp.name}</div>
+                              <div className="text-[11px] font-mono-num text-[#fde047]">
+                                {formatCoins(value)}
+                                <span className="text-sky-200/70">
+                                  {' · '}
+                                  {inTank
+                                    ? lang === 'en'
+                                      ? 'Tank'
+                                      : lang === 'az'
+                                      ? 'Akvarium'
+                                      : 'Tank'
+                                    : lang === 'en'
+                                    ? 'Storage'
+                                    : lang === 'az'
+                                    ? 'Anbar'
+                                    : 'Depo'}
+                                </span>
+                              </div>
+                            </div>
+                            <span
+                              className="w-5 h-5 rounded-md shrink-0 flex items-center justify-center border text-[11px] font-bold"
+                              style={{
+                                borderColor: selected ? '#4ade80' : '#64748b',
+                                backgroundColor: selected ? '#4ade80' : 'transparent',
+                                color: '#041824',
+                              }}
+                            >
+                              {selected ? '✓' : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2045,8 +2293,8 @@ export function HudAndDock({
             >
               {(
                 [
-                  { id: 'shop' as const, label: t.tabShop, Icon: ShoppingBag, badge: 0, bg: 'linear-gradient(180deg, #10b981 0%, #047857 100%)', border: '#6ee7b7', glow: 'rgba(16,185,129,0.42)' },
-                  { id: 'foods' as const, label: t.tabFoods, Icon: Utensils, badge: 0, bg: 'linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%)', border: '#7dd3fc', glow: 'rgba(14,165,233,0.42)' },
+                  { id: 'shop' as const, label: 'Market', Icon: ShoppingBag, badge: 0, bg: 'linear-gradient(180deg, #10b981 0%, #047857 100%)', border: '#6ee7b7', glow: 'rgba(16,185,129,0.42)' },
+                  { id: 'trade' as const, label: 'Takas', Icon: ArrowLeftRight, badge: 0, bg: 'linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%)', border: '#7dd3fc', glow: 'rgba(14,165,233,0.42)' },
                   { id: 'decor' as const, label: t.tabDecor, Icon: Home, badge: 0, bg: 'linear-gradient(180deg, #8b5cf6 0%, #6d28d9 100%)', border: '#c4b5fd', glow: 'rgba(139,92,246,0.42)' },
                   { id: 'cases' as const, label: t.tabCases, Icon: Box, badge: 0, bg: 'linear-gradient(180deg, #ef4444 0%, #b91c1c 100%)', border: '#fca5a5', glow: 'rgba(239,68,68,0.46)' },
                   { id: 'eggs' as const, label: t.tabEggs, Icon: Sparkles, badge: save.eggs.length, bg: 'linear-gradient(180deg, #06b6d4 0%, #0e7490 100%)', border: '#67e8f9', glow: 'rgba(6,182,212,0.42)' },
