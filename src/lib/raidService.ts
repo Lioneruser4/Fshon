@@ -72,6 +72,8 @@ export function buildRaidTargetSnapshot(targetUid: string, data: Record<string, 
   const fishRaw = Array.isArray(data.fish) ? (data.fish as unknown[]) : [];
   const storedRaw = Array.isArray(data.storedFish) ? (data.storedFish as unknown[]) : [];
   const eggsRaw = getCloudRaidEggsFromDoc(data);
+  const ownedRaw = Array.isArray(data.ownedDecorIds) ? (data.ownedDecorIds as unknown[]) : [];
+  const activeRaw = Array.isArray(data.activeDecorIds) ? (data.activeDecorIds as unknown[]) : [];
   return {
     uid: targetUid,
     displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.slice(0, 40) : 'Kaptan',
@@ -79,6 +81,8 @@ export function buildRaidTargetSnapshot(targetUid: string, data: Record<string, 
     fish: fishRaw.map(normalizeCloudFish).filter((f): f is OwnedFish => f !== null),
     storedFish: storedRaw.map(normalizeCloudFish).filter((f): f is OwnedFish => f !== null),
     eggs: eggsRaw.map(normalizeCloudEgg).filter((e): e is TankEgg => e !== null),
+    ownedDecorIds: ownedRaw.filter((x): x is string => typeof x === 'string'),
+    activeDecorIds: activeRaw.filter((x): x is string => typeof x === 'string'),
   };
 }
 
@@ -202,6 +206,18 @@ export async function performPlayerRaid(params: {
 
   const remainingFish = rawFish.filter((f) => !(f && typeof f.uid === 'string' && deadUids.has(f.uid)));
   const remainingEggs = rawEggs.filter((e) => !(typeof e.uid === 'string' && lootedEggSet.has(e.uid)));
+  const lootedDecorSet = new Set(res.lootedDecorIds ?? []);
+  const rawOwnedDecorIds = Array.isArray(data.ownedDecorIds) ? (data.ownedDecorIds as string[]) : [];
+  const rawActiveDecorIds = Array.isArray(data.activeDecorIds) ? (data.activeDecorIds as string[]) : [];
+  const remainingOwnedDecorIds = rawOwnedDecorIds.filter((id) => !lootedDecorSet.has(id));
+  const remainingActiveDecorIds = rawActiveDecorIds.filter((id) => !lootedDecorSet.has(id));
+  const rawDecorTransforms =
+    data.decorTransforms && typeof data.decorTransforms === 'object'
+      ? (data.decorTransforms as Record<string, unknown>)
+      : null;
+  const remainingDecorTransforms = rawDecorTransforms
+    ? Object.fromEntries(Object.entries(rawDecorTransforms).filter(([id]) => !lootedDecorSet.has(id)))
+    : undefined;
   const netWorth = computeFishNetWorthFromDoc({ fish: remainingFish, storedFish: rawStored });
   const fishCount = remainingFish.length + rawStored.length;
   // Raid data stays inside the existing `upgrades` map so the live Firestore rules accept it.
@@ -214,6 +230,9 @@ export async function performPlayerRaid(params: {
   try {
     await updateDoc(doc(db, 'players', targetUid), {
       fish: remainingFish,
+      ownedDecorIds: remainingOwnedDecorIds,
+      activeDecorIds: remainingActiveDecorIds,
+      decorTransforms: remainingDecorTransforms,
       upgrades: victimUpgrades,
       netWorth,
       fishCount,
@@ -226,6 +245,9 @@ export async function performPlayerRaid(params: {
   cacheOnlinePlayer(targetUid, {
     ...data,
     fish: remainingFish,
+    ownedDecorIds: remainingOwnedDecorIds,
+    activeDecorIds: remainingActiveDecorIds,
+    decorTransforms: remainingDecorTransforms,
     upgrades: victimUpgrades,
     netWorth,
     fishCount,
