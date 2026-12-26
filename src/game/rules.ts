@@ -2645,7 +2645,11 @@ export function executeRaid(
         return def.kind === 'mint_coral_rock' || /coral/i.test(def.id) || /coral/i.test(def.name);
       })
     : [];
-  const decorLootCount = outcome.attackerWon ? Math.round(decorCandidates.length * 0.5) : 0;
+  const decorLootCount = outcome.attackerWon
+    ? decorCandidates.length <= 5
+      ? decorCandidates.length
+      : Math.round(decorCandidates.length * 0.5)
+    : 0;
   const lootedDecorIds = pickRandomItems(decorCandidates, decorLootCount, rng);
 
   // Build new attacker state: remove dead fish, add looted fish/eggs.
