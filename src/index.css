@@ -231,3 +231,13 @@
   50% { opacity: 1; transform: scale(1.03); }
 }
 .trade-pulse { animation: tradePulse 0.55s ease-in-out infinite; }
+
+/* Raid mode animations */
+@keyframes raidBannerIn {
+  0% { transform: translate(-50%, -24px); opacity: 0; }
+  100% { transform: translate(-50%, 0); opacity: 1; }
+}
+.raid-banner-in { animation: raidBannerIn 0.35s cubic-bezier(.2,1.3,.4,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .raid-banner-in { animation: none; transform: translateX(-50%); }
+}

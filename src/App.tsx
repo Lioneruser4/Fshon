@@ -28,6 +28,7 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { MarketplaceModal } from './components/MarketplaceModal';
 import { MoneyWheelModal, WheelSpinTicket } from './components/MoneyWheelModal';
 import { LocalTransferPatch, PlayersModal } from './components/PlayersModal';
+import { RaidModal } from './components/RaidModal';
 import { RewardsModal } from './components/RewardsModal';
 import { MiniGameHubModal } from './components/MiniGameHubModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -101,6 +102,7 @@ import {
   sellStoredFish,
   spinMoneyWheel,
   toggleDecor,
+  toggleRaidSquadFish,
   trackMissionProgress,
   upgradeStorage,
   upgradeTank,
@@ -284,6 +286,7 @@ export default function App() {
   const [playersModalTab, setPlayersModalTab] = useState<'friends' | 'search' | 'profile' | 'inbox'>('friends');
   const [playersGiftTarget, setPlayersGiftTarget] = useState<LeaderboardEntry | null>(null);
   const [playersGiftMode, setPlayersGiftMode] = useState<'money' | 'fish' | 'food'>('money');
+  const [raidTarget, setRaidTarget] = useState<{ uid: string; displayName: string } | null>(null);
   const [visitingSave, setVisitingSave] = useState<GameSaveData | null>(null);
   const [visitingMeta, setVisitingMeta] = useState<LeaderboardEntry | null>(null);
   const [incomingFriendReqCount, setIncomingFriendReqCount] = useState(0);
@@ -618,6 +621,30 @@ export default function App() {
     });
   }, [onlineUid]);
 
+  // Online presence heartbeat (raid mode: online players cannot be attacked)
+  useEffect(() => {
+    if (!onlineUid) return;
+    const beat = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!cloudReadyRef.current || visitingRef.current) return;
+      void saveOnlinePlayerState(onlineUid, saveRef.current).catch(() => {});
+    };
+    const timer = window.setInterval(beat, 25_000);
+    const onVis = () => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshOnlineState()
+        .catch(() => {})
+        .then(() => {
+          window.setTimeout(beat, 600);
+        });
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [onlineUid, refreshOnlineState]);
+
   const ensurePlayerReady = useCallback(async (): Promise<string | null> => {
     let targetUid = onlineUid || sanitizePlayerUid(saveRef.current.profile?.id);
     if (!targetUid) {
@@ -719,12 +746,34 @@ export default function App() {
     showToast(`+10 arkadaş yeri açıldı! Toplam: ${res.newCapacity} (-${formatCoins(res.spent)})`);
   }, [showToast]);
 
+  const handleToggleRaidSquad = useCallback(
+    (fishUid: string) => {
+      const res = toggleRaidSquadFish(saveRef.current, fishUid);
+      if (!res.ok) {
+        showToast(res.error);
+        return;
+      }
+      setSave(res.state);
+    },
+    [showToast]
+  );
+
+  const handleRaidComplete = useCallback((next: GameSaveData) => {
+    setSave(next);
+    soundEngine.playTradeComplete();
+  }, []);
+
+  const dismissRaidReport = useCallback(() => {
+    setSave((prev) => (prev.pendingRaidReport ? { ...prev, pendingRaidReport: null } : prev));
+  }, []);
+
   const applyVisitorData = useCallback((targetUid: string, docData: Record<string, unknown>) => {
     const merged = mergeOnlineDocIntoSave(createInitialSaveState(null), docData, { preferCloud: true });
     const visitorState: GameSaveData = {
       ...merged,
       eggs: [],
       carcasses: [],
+      pendingRaidReport: null,
     };
     const meta: LeaderboardEntry = {
       uid: targetUid,
@@ -1110,10 +1159,10 @@ export default function App() {
   useEffect(() => {
     sceneRef.current?.setSuspended(
       Boolean(
-        activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || miniGameOpen || adminOpen
+        activeCase || wheelOpen || rewardsOpen || marketOpen || leaderboardOpen || playersOpen || Boolean(raidTarget) || miniGameOpen || adminOpen
       )
     );
-  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, miniGameOpen, adminOpen]);
+  }, [activeCase, wheelOpen, rewardsOpen, marketOpen, leaderboardOpen, playersOpen, raidTarget, miniGameOpen, adminOpen]);
 
   useEffect(() => {
     sceneRef.current?.setQualityMode(save.qualityMode ?? 'auto');
@@ -2443,9 +2492,22 @@ export default function App() {
           onFriendRequestsChanged={() => void refreshFriendRequestsMeta(onlineUid)}
           onInboxUnreadChange={setUnreadInboxCount}
           onVisitPlayer={(targetUid) => void handleVisitPlayer(targetUid)}
+          onAttackPlayer={(t) => setRaidTarget(t)}
           onToggleHideTelegram={handleToggleHideTelegram}
           onToast={showToast}
           onClose={() => setPlayersOpen(false)}
+        />
+      )}
+
+      {raidTarget && onlineUid && (
+        <RaidModal
+          uid={onlineUid}
+          save={save}
+          lang={lang}
+          target={raidTarget}
+          onToggleSquadFish={handleToggleRaidSquad}
+          onRaidComplete={handleRaidComplete}
+          onClose={() => setRaidTarget(null)}
         />
       )}
 
@@ -2689,6 +2751,52 @@ export default function App() {
           }}
         >
           {toast.text}
+        </div>
+      )}
+
+      {/* Incoming Raid Attack Banner */}
+      {save.pendingRaidReport && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-[68] w-[94vw] max-w-md rounded-2xl border-2 border-red-400/80 bg-[#2a0c16] px-4 py-3.5 raid-banner-in"
+          style={{
+            top: 'max(14px, calc(env(safe-area-inset-top) + 10px), calc(var(--tg-top-inset, 0px) + 10px))',
+            boxShadow: '0 16px 38px rgba(0,0,0,0.7), inset 0 1px 0 rgba(254,202,202,0.18)',
+          }}
+          data-testid="raid-incoming-banner"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-red-500/25 border border-red-300/50 flex items-center justify-center shrink-0">
+              <Shield className="w-5 h-5 text-red-200" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="font-display font-extrabold text-sm text-white">
+                {save.pendingRaidReport.attackerName} akvaryumuna saldırdı!
+              </div>
+              <div className="text-[11px] text-red-100/85 mt-0.5 leading-snug">
+                {save.pendingRaidReport.deadFish.length} balığın öldü
+                {save.pendingRaidReport.eggsTaken > 0 ? `, ${save.pendingRaidReport.eggsTaken} yumurtan alındı` : ''}
+                {save.pendingRaidReport.lootedFish.length > 0
+                  ? `, ${save.pendingRaidReport.lootedFish.length} balık ganimet gitti`
+                  : ''}
+                {save.pendingRaidReport.attackerDead.length > 0
+                  ? ` · Saldıranın ${save.pendingRaidReport.attackerDead.length} balığı da öldü`
+                  : ''}
+                .
+              </div>
+              <div className="text-[10px] text-red-200/65 mt-0.5">
+                Ölü balıklar akvaryumda duruyor. İntikam için Oyuncular listesinden{' '}
+                {save.pendingRaidReport.attackerName} adlı oyuncuya saldır.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissRaidReport}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-red-100 cursor-pointer shrink-0"
+              aria-label="Kapat"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 

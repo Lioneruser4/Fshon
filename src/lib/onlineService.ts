@@ -23,8 +23,15 @@ import {
   MarketListingDoc,
   MarketOfferDoc,
 } from '../game/onlineTypes';
-import { BASE_FRIEND_SLOTS, FRIEND_SLOT_STEP, calculateNetWorth, getFishSellValue, makeUid } from '../game/rules';
-import { GameSaveData, OwnedFish, RarityId } from '../game/types';
+import {
+  BASE_FRIEND_SLOTS,
+  FRIEND_SLOT_STEP,
+  applyIncomingRaidReport,
+  calculateNetWorth,
+  getFishSellValue,
+  makeUid,
+} from '../game/rules';
+import { GameSaveData, OwnedFish, RarityId, TankEgg } from '../game/types';
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 function cleanUsername(raw?: string | null): string {
@@ -180,6 +187,21 @@ function compactDecorTransforms(
   return out;
 }
 
+function compactEggsForCloud(eggs?: TankEgg[]): Array<Record<string, unknown>> {
+  if (!Array.isArray(eggs)) return [];
+  return eggs.slice(0, 200).map((e) => ({
+    uid: String(e.uid),
+    speciesId: String(e.speciesId),
+    parentFishUid: String(e.parentFishUid || ''),
+    value: Math.max(0, Math.round(Number(e.value) || 0)),
+    createdAt: Math.round(Number(e.createdAt) || Date.now()),
+    x: Math.round((Number(e.x) || 0.5) * 1000) / 1000,
+    y: Math.round((Number(e.y) || 0.4) * 1000) / 1000,
+    z: Math.round((Number(e.z) || 0) * 1000) / 1000,
+    collected: Boolean(e.collected),
+  }));
+}
+
 function compactFoodInventory(inv?: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = {};
   if (!inv) return out;
@@ -262,6 +284,8 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
     totalEggsSold: Math.max(0, Math.floor(state.totalEggsSold ?? 0)),
     totalPearlsCollected: Math.max(0, Math.floor(state.totalPearlsCollected ?? 0)),
     bestDropValue: Math.max(0, Math.round(state.bestDropValue ?? 0)),
+    eggs: compactEggsForCloud(state.eggs),
+    onlineAt: Date.now(),
     updatedAt: serverTimestamp(),
   };
 
@@ -443,7 +467,7 @@ export function mergeOnlineDocIntoSave(
       ? onlineData.displayName
       : base.profile?.name || 'Kaptan';
 
-  return {
+  const mergedState: GameSaveData = {
     ...base,
     profile: {
       id: base.profile?.id || String(onlineData.uid || 'online'),
@@ -551,6 +575,8 @@ export function mergeOnlineDocIntoSave(
     bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
     lastTickAt: cloudIsNewer ? (cloudUpdatedMs > 0 ? cloudUpdatedMs : Date.now()) : base.lastTickAt,
   };
+  // Apply an incoming PvP raid report written by an attacker (dead fish -> carcasses, loot removed).
+  return applyIncomingRaidReport(mergedState, onlineData.raidReport);
 }
 
 export async function updateTelegramVisibility(
@@ -721,6 +747,7 @@ export async function searchPlayersByTelegram(
         const snapId = await getDocs(qId);
         for (const d of snapId.docs) {
           const data = d.data();
+          cacheOnlinePlayer(d.id, data);
           if (data.hideTelegram) continue;
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
@@ -748,6 +775,7 @@ export async function searchPlayersByTelegram(
         for (const d of snapUser.docs) {
           if (resultsMap.has(d.id)) continue;
           const data = d.data();
+          cacheOnlinePlayer(d.id, data);
           if (data.hideTelegram) continue;
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
@@ -770,6 +798,7 @@ export async function searchPlayersByTelegram(
         const snapRecent = await getDocs(qRecent);
         for (const d of snapRecent.docs) {
           const data = d.data();
+          cacheOnlinePlayer(d.id, data);
           resultsMap.set(d.id, {
             uid: String(data.uid || d.id),
             displayName: String(data.displayName || 'Kaptan'),
@@ -790,6 +819,7 @@ export async function searchPlayersByTelegram(
         const snapUid = await getDoc(doc(db, 'players', cleaned));
         if (snapUid.exists()) {
           const data = snapUid.data();
+          cacheOnlinePlayer(snapUid.id, data);
           resultsMap.set(snapUid.id, {
             uid: String(data.uid || snapUid.id),
             displayName: String(data.displayName || 'Kaptan'),

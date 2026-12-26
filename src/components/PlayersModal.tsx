@@ -11,6 +11,7 @@ import {
   Lock,
   Search,
   Send,
+  Swords,
   User,
   UserMinus,
   UserPlus,
@@ -20,7 +21,7 @@ import {
 import { formatCoins, getFoodById, getSpeciesById } from '../game/catalog';
 import { LangCode } from '../game/i18n';
 import { FriendRequestDoc, InboxEventDoc, LeaderboardEntry } from '../game/onlineTypes';
-import { getFriendCapacity, getNextFriendSlotPrice } from '../game/rules';
+import { getFriendCapacity, getNextFriendSlotPrice, isTargetOnline } from '../game/rules';
 import { GameSaveData } from '../game/types';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
@@ -72,6 +73,7 @@ interface PlayersModalProps {
   onFriendRequestsChanged?: () => void;
   onInboxUnreadChange?: (count: number) => void;
   onVisitPlayer: (targetUid: string) => void;
+  onAttackPlayer?: (target: { uid: string; displayName: string }) => void;
   onToggleHideTelegram?: (hidden: boolean) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
@@ -96,6 +98,7 @@ export function PlayersModal({
   onFriendRequestsChanged,
   onInboxUnreadChange,
   onVisitPlayer,
+  onAttackPlayer,
   onToggleHideTelegram,
   onToast,
   onClose,
@@ -163,6 +166,11 @@ export function PlayersModal({
 
   const friendUids = save.friendUids ?? [];
   const friendSet = new Set(friendUids);
+  const isPlayerOnline = (playerUid: string): boolean => {
+    const docData = getCachedOnlinePlayer(playerUid);
+    const onlineAt = typeof docData?.onlineAt === 'number' ? (docData.onlineAt as number) : 0;
+    return isTargetOnline(onlineAt);
+  };
   const friendCapacity = getFriendCapacity(save);
   const nextSlotPrice = getNextFriendSlotPrice(save);
 
@@ -678,6 +686,10 @@ export function PlayersModal({
                           )}
                         </div>
                         <div className="text-[11px] text-sky-200/70 truncate font-mono-num">
+                          <span className={isPlayerOnline(p.uid) ? 'text-emerald-300' : 'text-slate-400'}>
+                            {isPlayerOnline(p.uid) ? L('● Çevrimiçi', '● Onlayn', '● Online') : L('● Çevrimdışı', '● Oflayn', '● Offline')}
+                          </span>{' '}
+                          ·{' '}
                           {p.hideTelegram
                             ? `${p.fishCount} ${L('balık', 'balıq', 'fish')} · ${formatCoins(p.netWorth)}`
                             : `${p.telegramUsername ? `@${p.telegramUsername}` : p.telegramId ? `TG: ${p.telegramId}` : L('Oyuncu', 'Oyunçu', 'Player')} · ${p.fishCount} ${L('balık', 'balıq', 'fish')} · ${formatCoins(p.netWorth)}`}
@@ -692,6 +704,16 @@ export function PlayersModal({
                           <Eye className="w-3.5 h-3.5" />
                           {L('Akvaryum', 'Akvarium', 'Tank')}
                         </button>
+                        {onAttackPlayer && (
+                          <button
+                            type="button"
+                            onClick={() => onAttackPlayer({ uid: p.uid, displayName: p.displayName })}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-400/40 text-red-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Swords className="w-3.5 h-3.5" />
+                            {L('Saldır', 'Hücum et', 'Attack')}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -823,6 +845,10 @@ export function PlayersModal({
                             )}
                           </div>
                           <div className="text-[11px] text-sky-200/70 truncate font-mono-num">
+                            <span className={isPlayerOnline(p.uid) ? 'text-emerald-300' : 'text-slate-400'}>
+                              {isPlayerOnline(p.uid) ? L('● Çevrimiçi', '● Onlayn', '● Online') : L('● Çevrimdışı', '● Oflayn', '● Offline')}
+                            </span>{' '}
+                            ·{' '}
                             {p.hideTelegram
                               ? formatCoins(p.netWorth)
                               : `${p.telegramUsername ? `@${p.telegramUsername}` : L('Username yok', 'Username yoxdur', 'No username')} · TG: ${p.telegramId || '—'} · ${formatCoins(p.netWorth)}`}
@@ -872,6 +898,16 @@ export function PlayersModal({
                               <Eye className="w-3.5 h-3.5" />
                               Akvaryum
                             </button>
+                            {onAttackPlayer && (
+                              <button
+                                type="button"
+                                onClick={() => onAttackPlayer({ uid: p.uid, displayName: p.displayName })}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-400/40 text-red-200 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Swords className="w-3.5 h-3.5" />
+                                Saldır
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {

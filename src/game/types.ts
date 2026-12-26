@@ -186,7 +186,7 @@ export interface OwnedFish {
   speciesId: string;
   nickname: string;
   acquiredAt: number;
-  source: 'starter' | 'shop' | 'egg' | 'case' | 'trade';
+  source: 'starter' | 'shop' | 'egg' | 'case' | 'trade' | 'raid';
   growth: number; // 0.85..2.10 (bigger fish sell for more!)
   hueShift: number;
   hunger: number; // 0..100
@@ -194,6 +194,27 @@ export interface OwnedFish {
   lastEggAt?: number; // timestamp of last laid egg (1 egg every 6 real hours = 2 per 12h)
   rolledSellPrice?: number; // random base value rolled inside species average range when dropped from a case
   tradeValue?: number; // exact sell value from a Trade-Up (overrides catalog price)
+}
+
+export interface RaidFishLite {
+  uid: string;
+  speciesId: string;
+  growth: number;
+  value: number;
+}
+
+/** Incoming raid report written to the victim's player document by the attacker. */
+export interface RaidReport {
+  attackerUid: string;
+  attackerName: string;
+  attackedAt: number; // ms timestamp
+  attackerWon: boolean;
+  deadFish: RaidFishLite[]; // defender fish that died in battle
+  lootedFish: RaidFishLite[]; // defender fish taken as loot (subset of deadFish)
+  lootedEggUids: string[]; // tank egg uids taken as loot
+  eggsTaken: number;
+  attackerDead: Array<{ speciesId: string; value: number }>;
+  attackerLoot: Array<{ speciesId: string; value: number }>;
 }
 
 export interface TankEgg {
@@ -313,6 +334,12 @@ export interface GameSaveData {
   qualityMode?: 'auto' | 'low' | 'high';
   lastIncomeClaimAt?: number;
   lastUpkeepDay?: string | null;
+  // Raid mode (local only unless noted)
+  raidSquad?: string[]; // persistent attacker squad fish uids (max 5)
+  raidTargets?: Record<string, number>; // targetUid -> last attack ms (24h same-target cooldown)
+  raidCooldownUntil?: number; // rich-player attack break (6-10h)
+  lastRaidHandledAt?: number; // newest incoming report already applied
+  pendingRaidReport?: RaidReport | null; // unread incoming attack banner
   pendingWheelWin?: { ticketId: string; winAmount: number; bet: number; multiplier: number } | null;
   lastDailyRewardDay?: string | null;
   dailyRewardStreak?: number;

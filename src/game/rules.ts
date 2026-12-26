@@ -36,6 +36,8 @@ import {
   ProductionUnitId,
   RarityId,
   RouletteItem,
+  RaidFishLite,
+  RaidReport,
   TankCarcass,
   TankEgg,
   UpgradeTrackId,
@@ -2335,6 +2337,452 @@ export function createTradeUp(
   };
 }
 
+// ============================================================================
+// RAID MODE (PvP aquarium attacks)
+// ============================================================================
+
+export const RAID_SQUAD_SIZE = 5;
+export const RAID_MIN_TARGET_FISH_VALUE = 100_000;
+export const RAID_SAME_TARGET_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const RAID_ONLINE_WINDOW_MS = 60 * 1000;
+export const RAID_RICH_WEALTH_THRESHOLD = 800_000;
+export const RAID_RICH_COOLDOWN_MIN_MS = 6 * 60 * 60 * 1000;
+export const RAID_RICH_COOLDOWN_MAX_MS = 10 * 60 * 60 * 1000;
+export const RAID_EGG_LOOT_RATE = 0.8;
+export const RAID_FISH_LOOT_RATE = 0.4;
+const RAID_PREDATOR_RE =
+  /piranha|swordfish|marlin|sailfish|lionfish|moray|eel|orca|megalodon|kraken|leviathan|viper|shark|hammerhead|barracuda/i;
+
+export interface RaidTargetSnapshot {
+  uid: string;
+  displayName: string;
+  onlineAt: number;
+  fish: OwnedFish[];
+  storedFish: OwnedFish[];
+  eggs: TankEgg[];
+}
+
+export function getOwnedFishTotalValue(fish: OwnedFish[], storedFish: OwnedFish[] = []): number {
+  return [...fish, ...storedFish].reduce((sum, f) => sum + getFishSellValue(f), 0);
+}
+
+export function getPlayerWealth(state: GameSaveData): number {
+  return Math.max(0, state.balance) + getOwnedFishTotalValue(state.fish, state.storedFish ?? []);
+}
+
+export function isTargetOnline(onlineAt: number | undefined | null, nowMs = Date.now()): boolean {
+  if (typeof onlineAt !== 'number' || !Number.isFinite(onlineAt) || onlineAt <= 0) return false;
+  return nowMs - onlineAt < RAID_ONLINE_WINDOW_MS;
+}
+
+export function isRaidAggressiveFish(fish: OwnedFish): boolean {
+  const sp = getSpeciesById(fish.speciesId);
+  return Boolean(sp.isShark) || RAID_PREDATOR_RE.test(sp.id);
+}
+
+/**
+ * Battle power. Value (rarity/price) is the base: expensive fish resist well even if peaceful.
+ * Predators get a bigger bonus. Gold fish resistance stays high because power scales with value.
+ */
+export function getRaidFishPower(fish: OwnedFish, side: 'attacker' | 'defender', richAttacker = false): number {
+  const value = Math.max(0, getFishSellValue(fish));
+  const strength = Math.sqrt(value + 40);
+  const aggressive = isRaidAggressiveFish(fish);
+  let power: number;
+  if (side === 'attacker') {
+    power = strength * (aggressive ? 1.5 : 0.8) + (aggressive ? 8 : 3);
+    if (richAttacker) power *= 0.85; // rich attacker penalty: fish lose a bit of strength
+  } else {
+    power = strength * (aggressive ? 1.45 : 1.05) + (aggressive ? 8 : 3);
+    if (richAttacker) power *= 1.25; // poor defender gets extra resistance against rich raiders
+  }
+  return Math.max(1, power);
+}
+
+export function getRaidSquadFish(state: GameSaveData): OwnedFish[] {
+  const all = [...state.fish, ...(state.storedFish ?? [])];
+  const out: OwnedFish[] = [];
+  for (const uid of state.raidSquad ?? []) {
+    const found = all.find((f) => f.uid === uid);
+    if (found && !out.some((f) => f.uid === found.uid)) out.push(found);
+    if (out.length >= RAID_SQUAD_SIZE) break;
+  }
+  return out;
+}
+
+export function toggleRaidSquadFish(
+  state: GameSaveData,
+  fishUid: string
+): { ok: true; state: GameSaveData } | { ok: false; error: string } {
+  const all = [...state.fish, ...(state.storedFish ?? [])];
+  if (!all.some((f) => f.uid === fishUid)) {
+    return { ok: false, error: 'Balık bulunamadı.' };
+  }
+  const prev = getRaidSquadFish(state).map((f) => f.uid);
+  if (prev.includes(fishUid)) {
+    return { ok: true, state: { ...state, raidSquad: prev.filter((uid) => uid !== fishUid) } };
+  }
+  if (prev.length >= RAID_SQUAD_SIZE) {
+    return { ok: false, error: `Saldırı timine en fazla ${RAID_SQUAD_SIZE} balık seçebilirsin.` };
+  }
+  return { ok: true, state: { ...state, raidSquad: [...prev, fishUid] } };
+}
+
+export function getRaidBlockReason(
+  attackerState: GameSaveData,
+  target: Pick<RaidTargetSnapshot, 'uid' | 'onlineAt' | 'fish' | 'storedFish'>,
+  nowMs = Date.now()
+): string | null {
+  const formatLeft = (ms: number): string => {
+    const totalMin = Math.max(1, Math.floor(ms / 60000));
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return h > 0 ? `${h} sa ${m} dk` : `${m} dk`;
+  };
+  const targetValue = getOwnedFishTotalValue(target.fish, target.storedFish ?? []);
+  if (targetValue < RAID_MIN_TARGET_FISH_VALUE) {
+    return `Toplam balık değeri ${formatShortPrice(RAID_MIN_TARGET_FISH_VALUE).replace('$', '')}$ altındaki oyunculara saldırılamaz.`;
+  }
+  if (isTargetOnline(target.onlineAt, nowMs)) {
+    return 'Rakip şu an oyunda. Sadece çevrimdışı oyunculara saldırabilirsin.';
+  }
+  if (target.fish.length === 0) {
+    return 'Rakibin akvaryumunda balık yok.';
+  }
+  const cooldownUntil = attackerState.raidCooldownUntil ?? 0;
+  if (cooldownUntil > nowMs) {
+    return `Saldırı molası: ${formatLeft(cooldownUntil - nowMs)} sonra tekrar saldırabilirsin.`;
+  }
+  const lastAtk = attackerState.raidTargets?.[target.uid] ?? 0;
+  if (lastAtk > 0 && nowMs - lastAtk < RAID_SAME_TARGET_COOLDOWN_MS) {
+    return `Bu hesaba günde 1 kez saldırabilirsin. Kalan: ${formatLeft(RAID_SAME_TARGET_COOLDOWN_MS - (nowMs - lastAtk))}.`;
+  }
+  if (getRaidSquadFish(attackerState).length === 0) {
+    return 'Önce saldırı timine en az 1 balık seç.';
+  }
+  return null;
+}
+
+export interface RaidBattleEvent {
+  kind: 'attackerKilledDefender' | 'defenderKilledAttacker';
+  killerSpeciesId: string;
+  victimSpeciesId: string;
+}
+
+export interface RaidBattleOutcome {
+  attackerWon: boolean;
+  events: RaidBattleEvent[];
+  attackerAlive: OwnedFish[];
+  attackerDead: OwnedFish[];
+  defenderAlive: OwnedFish[];
+  defenderDead: OwnedFish[];
+}
+
+export function simulateRaidBattle(
+  attackerFish: OwnedFish[],
+  defenderFish: OwnedFish[],
+  richAttacker: boolean,
+  rng: () => number = Math.random
+): RaidBattleOutcome {
+  const aAlive = attackerFish.map((f) => ({ f, power: getRaidFishPower(f, 'attacker', richAttacker) }));
+  const dAlive = defenderFish.map((f) => ({ f, power: getRaidFishPower(f, 'defender', richAttacker) }));
+  const events: RaidBattleEvent[] = [];
+  const attackerDead: OwnedFish[] = [];
+  const defenderDead: OwnedFish[] = [];
+
+  while (aAlive.length > 0 && dAlive.length > 0) {
+    const ai = Math.min(aAlive.length - 1, Math.floor(rng() * aAlive.length));
+    const di = Math.min(dAlive.length - 1, Math.floor(rng() * dAlive.length));
+    const a = aAlive[ai];
+    const d = dAlive[di];
+    const pA = a.power / (a.power + d.power);
+    if (rng() < pA) {
+      events.push({
+        kind: 'attackerKilledDefender',
+        killerSpeciesId: a.f.speciesId,
+        victimSpeciesId: d.f.speciesId,
+      });
+      defenderDead.push(d.f);
+      dAlive.splice(di, 1);
+    } else {
+      events.push({
+        kind: 'defenderKilledAttacker',
+        killerSpeciesId: d.f.speciesId,
+        victimSpeciesId: a.f.speciesId,
+      });
+      attackerDead.push(a.f);
+      aAlive.splice(ai, 1);
+    }
+  }
+
+  return {
+    attackerWon: dAlive.length === 0 && aAlive.length > 0,
+    events,
+    attackerAlive: aAlive.map((x) => x.f),
+    attackerDead,
+    defenderAlive: dAlive.map((x) => x.f),
+    defenderDead,
+  };
+}
+
+function pickRandomItems<T>(list: T[], count: number, rng: () => number): T[] {
+  const arr = [...list];
+  const out: T[] = [];
+  const n = Math.max(0, Math.min(arr.length, count));
+  for (let i = 0; i < n; i++) {
+    const idx = Math.min(arr.length - 1, Math.floor(rng() * arr.length));
+    out.push(arr[idx]);
+    arr.splice(idx, 1);
+  }
+  return out;
+}
+
+function raidFishLite(f: OwnedFish): RaidFishLite {
+  return { uid: f.uid, speciesId: f.speciesId, growth: f.growth, value: getFishSellValue(f) };
+}
+
+export interface RaidResult {
+  ok: true;
+  targetUid: string;
+  targetName: string;
+  attackerWon: boolean;
+  events: RaidBattleEvent[];
+  attackerDead: Array<{ speciesId: string; value: number }>;
+  attackerAliveCount: number;
+  defenderDeadCount: number;
+  defenderAliveCount: number;
+  lootFish: Array<{ speciesId: string; value: number }>;
+  eggsTaken: number;
+  deadDefenderFish: RaidFishLite[];
+  lootedDefenderFish: RaidFishLite[];
+  lootedEggUids: string[];
+  richAfter: boolean;
+  cooldownUntil: number;
+  report: RaidReport;
+  newState: GameSaveData;
+}
+
+export type RaidExecution = RaidResult | { ok: false; error: string };
+
+/**
+ * Runs a full PvP raid: validates, simulates battle, moves loot to the attacker,
+ * returns the new attacker state and the victim report.
+ */
+export function executeRaid(
+  attackerState: GameSaveData,
+  attackerUid: string,
+  attackerName: string,
+  target: RaidTargetSnapshot,
+  nowMs = Date.now(),
+  rng: () => number = Math.random
+): RaidExecution {
+  const block = getRaidBlockReason(attackerState, target, nowMs);
+  if (block) return { ok: false, error: block };
+
+  const squad = getRaidSquadFish(attackerState);
+  const richBefore = getPlayerWealth(attackerState) >= RAID_RICH_WEALTH_THRESHOLD;
+  const outcome = simulateRaidBattle(squad, target.fish, richBefore, rng);
+  const attackerDeadUids = new Set(outcome.attackerDead.map((f) => f.uid));
+
+  // Loot: 2 of every 5 defeated fish (only if attacker won), 80% of uncollected tank eggs.
+  const lootCandidates = outcome.defenderDead.filter((f) => getFishSellValue(f) > 0);
+  const lootCount = outcome.attackerWon ? Math.round(lootCandidates.length * RAID_FISH_LOOT_RATE) : 0;
+  const lootedDefender = pickRandomItems(lootCandidates, lootCount, rng);
+  const tankEggs = outcome.attackerWon ? target.eggs.filter((e) => !e.collected) : [];
+  const eggCount = outcome.attackerWon ? Math.round(tankEggs.length * RAID_EGG_LOOT_RATE) : 0;
+  const lootedEggs = pickRandomItems(tankEggs, eggCount, rng);
+
+  // Build new attacker state: remove dead fish, add looted fish/eggs.
+  let nextState: GameSaveData = {
+    ...attackerState,
+    fish: attackerState.fish.filter((f) => !attackerDeadUids.has(f.uid)),
+    storedFish: (attackerState.storedFish ?? []).filter((f) => !attackerDeadUids.has(f.uid)),
+    totalFishDied: attackerState.totalFishDied + outcome.attackerDead.length,
+  };
+
+  const lootFishAdded: OwnedFish[] = [];
+  for (const victimFish of lootedDefender) {
+    const sp = getSpeciesById(victimFish.speciesId);
+    const cloned: OwnedFish = {
+      ...victimFish,
+      uid: makeUid('fish', rng),
+      source: 'raid',
+      nickname: '',
+      acquiredAt: nowMs,
+      hunger: 80,
+      hp: sp.maxHp,
+      lastEggAt: nowMs,
+    };
+    const placed = placeFishWithAutoStorage(nextState, cloned);
+    if (placed.ok) {
+      nextState = placed.state;
+      lootFishAdded.push(cloned);
+    }
+  }
+
+  const lootEggsAdded: TankEgg[] = lootedEggs.map((e) => ({
+    ...e,
+    uid: makeUid('egg', rng),
+    parentFishUid: '',
+    collected: false,
+    createdAt: e.createdAt || nowMs,
+  }));
+  if (lootEggsAdded.length > 0) {
+    nextState = {
+      ...nextState,
+      eggs: [...nextState.eggs, ...lootEggsAdded].slice(-(MAX_COLLECTED_EGGS + MAX_TANK_EGGS)),
+    };
+  }
+
+  // Same-target cooldown (24h).
+  const prevTargets = attackerState.raidTargets ?? {};
+  const nextTargets: Record<string, number> = {};
+  for (const [k, v] of Object.entries(prevTargets)) {
+    if (typeof v === 'number' && Number.isFinite(v)) nextTargets[k] = v;
+  }
+  nextTargets[target.uid] = nowMs;
+  const targetKeys = Object.keys(nextTargets).slice(-100);
+  const cappedTargets: Record<string, number> = {};
+  for (const k of targetKeys) cappedTargets[k] = nextTargets[k];
+
+  // Rich attacker balancing: if still rich after the raid, a 6-10 hour attack break starts.
+  const richAfter = getPlayerWealth(nextState) >= RAID_RICH_WEALTH_THRESHOLD;
+  const cooldownUntil = richAfter
+    ? nowMs + Math.round(RAID_RICH_COOLDOWN_MIN_MS + rng() * (RAID_RICH_COOLDOWN_MAX_MS - RAID_RICH_COOLDOWN_MIN_MS))
+    : 0;
+  nextState = {
+    ...nextState,
+    raidTargets: cappedTargets,
+    raidCooldownUntil: richAfter ? cooldownUntil : 0,
+    raidSquad: getRaidSquadFish(nextState).map((f) => f.uid),
+  };
+
+  const deadDefenderLite = outcome.defenderDead.map(raidFishLite);
+  const lootedLites = lootedDefender.map(raidFishLite);
+  const attackerDeadLite = outcome.attackerDead.map((f) => ({
+    speciesId: f.speciesId,
+    value: getFishSellValue(f),
+  }));
+  const attackerLootLite = lootFishAdded.map((f) => ({
+    speciesId: f.speciesId,
+    value: getFishSellValue(f),
+  }));
+
+  const report: RaidReport = {
+    attackerUid,
+    attackerName: attackerName || 'Kaptan',
+    attackedAt: nowMs,
+    attackerWon: outcome.attackerWon,
+    deadFish: deadDefenderLite,
+    lootedFish: lootedLites,
+    lootedEggUids: lootedEggs.map((e) => e.uid),
+    eggsTaken: lootEggsAdded.length,
+    attackerDead: attackerDeadLite,
+    attackerLoot: attackerLootLite,
+  };
+
+  return {
+    ok: true,
+    targetUid: target.uid,
+    targetName: target.displayName || 'Kaptan',
+    attackerWon: outcome.attackerWon,
+    events: outcome.events,
+    attackerDead: attackerDeadLite,
+    attackerAliveCount: outcome.attackerAlive.length,
+    defenderDeadCount: outcome.defenderDead.length,
+    defenderAliveCount: outcome.defenderAlive.length,
+    lootFish: attackerLootLite,
+    eggsTaken: lootEggsAdded.length,
+    deadDefenderFish: deadDefenderLite,
+    lootedDefenderFish: lootedLites,
+    lootedEggUids: report.lootedEggUids,
+    richAfter,
+    cooldownUntil,
+    report,
+    newState: nextState,
+  };
+}
+
+export function sanitizeRaidReport(raw: unknown): RaidReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const attackedAt = typeof o.attackedAt === 'number' && Number.isFinite(o.attackedAt) ? o.attackedAt : 0;
+  if (attackedAt <= 0) return null;
+  const lite = (v: unknown): RaidFishLite | null => {
+    if (!v || typeof v !== 'object') return null;
+    const r = v as Record<string, unknown>;
+    if (typeof r.speciesId !== 'string' || !r.speciesId) return null;
+    return {
+      uid: typeof r.uid === 'string' ? r.uid : '',
+      speciesId: r.speciesId,
+      growth: typeof r.growth === 'number' && Number.isFinite(r.growth) ? r.growth : 1,
+      value: typeof r.value === 'number' && Number.isFinite(r.value) ? Math.max(0, Math.round(r.value)) : 0,
+    };
+  };
+  const liteList = (v: unknown): RaidFishLite[] =>
+    Array.isArray(v)
+      ? v.map(lite).filter((x): x is RaidFishLite => x !== null && Boolean(x.speciesId)).slice(0, 200)
+      : [];
+  const simpleList = (v: unknown): Array<{ speciesId: string; value: number }> =>
+    Array.isArray(v)
+      ? v
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .filter((x) => typeof x.speciesId === 'string')
+          .map((x) => ({
+            speciesId: String(x.speciesId),
+            value: typeof x.value === 'number' && Number.isFinite(x.value) ? Math.max(0, Math.round(x.value)) : 0,
+          }))
+          .slice(0, 20)
+      : [];
+  return {
+    attackerUid: typeof o.attackerUid === 'string' ? o.attackerUid.slice(0, 128) : '',
+    attackerName: typeof o.attackerName === 'string' ? o.attackerName.slice(0, 40) : 'Kaptan',
+    attackedAt,
+    attackerWon: Boolean(o.attackerWon),
+    deadFish: liteList(o.deadFish),
+    lootedFish: liteList(o.lootedFish),
+    lootedEggUids: Array.isArray(o.lootedEggUids)
+      ? (o.lootedEggUids as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 200)
+      : [],
+    eggsTaken: typeof o.eggsTaken === 'number' && Number.isFinite(o.eggsTaken) ? Math.max(0, Math.floor(o.eggsTaken)) : 0,
+    attackerDead: simpleList(o.attackerDead),
+    attackerLoot: simpleList(o.attackerLoot),
+  };
+}
+
+/** Applies an unread raid report to the victim's local state (dead fish -> carcasses, loot removed). */
+export function applyIncomingRaidReport(state: GameSaveData, rawReport: unknown): GameSaveData {
+  const report = sanitizeRaidReport(rawReport);
+  if (!report) return state;
+  if (report.attackedAt <= (state.lastRaidHandledAt ?? 0)) return state;
+  if (report.attackerUid && state.profile?.id && report.attackerUid === state.profile.id) {
+    return { ...state, lastRaidHandledAt: report.attackedAt };
+  }
+  const removedFishUids = new Set<string>();
+  for (const f of report.deadFish) if (f.uid) removedFishUids.add(f.uid);
+  for (const f of report.lootedFish) if (f.uid) removedFishUids.add(f.uid);
+  const removedEggUids = new Set(report.lootedEggUids);
+
+  const carcasses: TankCarcass[] = report.deadFish.map((df) =>
+    createCarcassInstance(
+      { speciesId: df.speciesId, growth: df.growth, uid: df.uid } as OwnedFish,
+      'fight'
+    )
+  );
+
+  return {
+    ...state,
+    fish: state.fish.filter((f) => !removedFishUids.has(f.uid)),
+    storedFish: (state.storedFish ?? []).filter((f) => !removedFishUids.has(f.uid)),
+    eggs: state.eggs.filter((e) => !removedEggUids.has(e.uid)),
+    carcasses: [...state.carcasses, ...carcasses].slice(-MAX_TANK_CARCASSES),
+    raidSquad: (state.raidSquad ?? []).filter((uid) => !removedFishUids.has(uid)),
+    totalFishDied: state.totalFishDied + report.deadFish.length,
+    lastRaidHandledAt: report.attackedAt,
+    pendingRaidReport: report,
+  };
+}
+
 export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | null = null): GameSaveData {
   if (!raw || typeof raw !== 'object') return createInitialSaveState(fallbackProfile);
   const obj = raw as Record<string, unknown>;
@@ -2691,6 +3139,29 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
           )
         )
       : [],
+    raidSquad: Array.isArray(obj.raidSquad)
+      ? Array.from(
+          new Set((obj.raidSquad as unknown[]).filter((x): x is string => typeof x === 'string'))
+        ).slice(0, RAID_SQUAD_SIZE)
+      : [],
+    raidTargets: (() => {
+      const out: Record<string, number> = {};
+      if (obj.raidTargets && typeof obj.raidTargets === 'object') {
+        for (const [k, v] of Object.entries(obj.raidTargets as Record<string, unknown>)) {
+          if (typeof k === 'string' && typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+        }
+      }
+      return out;
+    })(),
+    raidCooldownUntil:
+      typeof obj.raidCooldownUntil === 'number' && Number.isFinite(obj.raidCooldownUntil)
+        ? Math.max(0, obj.raidCooldownUntil)
+        : 0,
+    lastRaidHandledAt:
+      typeof obj.lastRaidHandledAt === 'number' && Number.isFinite(obj.lastRaidHandledAt)
+        ? Math.max(0, obj.lastRaidHandledAt)
+        : 0,
+    pendingRaidReport: sanitizeRaidReport(obj.pendingRaidReport),
   };
 }
 
