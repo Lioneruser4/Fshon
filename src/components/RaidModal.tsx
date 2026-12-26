@@ -16,8 +16,8 @@ import { LangCode } from '../game/i18n';
 import {
   RAID_SQUAD_SIZE,
   getFishSellValue,
+  getAutoRaidSquad,
   getRaidBlockReason,
-  getRaidSquadFish,
   isRaidAggressiveFish,
   isTargetOnline,
   type RaidResult,
@@ -94,7 +94,12 @@ export function RaidModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.uid]);
 
-  const squad = useMemo(() => getRaidSquadFish(save), [save]);
+  const targetFishCount = info?.snapshot.fish.length ?? 0;
+  const targetAggressiveCount = info?.snapshot.fish.filter((f) => isRaidAggressiveFish(f)).length ?? 0;
+  const squad = useMemo(
+    () => getAutoRaidSquad(save, targetFishCount, targetAggressiveCount),
+    [save, targetFishCount, targetAggressiveCount]
+  );
   const squadUidSet = useMemo(() => new Set(squad.map((f) => f.uid)), [squad]);
   const ownedFish = useMemo(
     () =>
@@ -267,117 +272,21 @@ export function RaidModal({
                 </div>
               )}
 
-              {/* Persistent squad */}
-              <div
-                className="rounded-2xl p-3 border-2"
-                style={{
-                  borderColor: squad.length > 0 ? '#f87171' : 'rgba(186,230,253,0.22)',
-                  background:
-                    squad.length > 0
-                      ? 'radial-gradient(circle at 50% 0%, rgba(248,113,113,0.14) 0%, rgba(6,25,40,0.96) 70%)'
-                      : 'rgba(6, 25, 40, 0.82)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-red-100/90">
-                    <Swords className="w-3.5 h-3.5 text-red-300" />
-                    {L('Saldırı Timin', 'Hücum Dəstən', 'Your Attack Squad')}
-                    <span className="font-mono-num text-amber-200">
-                      {squad.length}/{RAID_SQUAD_SIZE}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-sky-200/60">
-                    {L('Seçim kalıcıdır', 'Seçim qalıcıdır', 'Selection is saved')}
-                  </span>
+              {/* Auto squad info */}
+              <div className="rounded-2xl p-3 border-2 border-red-300/40 bg-red-500/5">
+                <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-red-100/90 mb-1.5">
+                  {L('Otomatik saldırı timi', 'Avtomatik hücum dəstəsi', 'Automatic attack squad')}
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {Array.from({ length: RAID_SQUAD_SIZE }).map((_, slot) => {
-                    const fish = squad[slot];
-                    if (!fish) {
-                      return (
-                        <div
-                          key={`empty-${slot}`}
-                          className="aspect-square rounded-xl border-2 border-dashed border-sky-200/20 flex items-center justify-center text-sky-200/30 text-lg font-bold"
-                        >
-                          +
-                        </div>
-                      );
-                    }
-                    const sp = getSpeciesById(fish.speciesId);
-                    return (
-                      <button
-                        key={fish.uid}
-                        type="button"
-                        onClick={() => onToggleSquadFish(fish.uid)}
-                        className="aspect-square rounded-xl border-2 border-red-300/60 bg-red-500/10 flex flex-col items-center justify-center overflow-hidden cursor-pointer relative"
-                        title={sp.name}
-                      >
-                        <FishPreviewIcon species={sp} className="w-full h-[70%]" />
-                        <span className="text-[9px] font-bold text-white truncate w-full px-0.5 text-center">
-                          {sp.name}
-                        </span>
-                      </button>
-                    );
-                  })}
+                <div className="text-xs text-sky-200/80">
+                  {L(
+                    `Saldırgan balıkların otomatik seçilir. Bu saldırıda ${squad.length} balık gönderilecek.`,
+                    `Hücumçu balıqların avtomatik seçilir. Bu hücumda ${squad.length} balıq göndəriləcək.`,
+                    `Your aggressive fish are selected automatically. ${squad.length} fish will be sent in this attack.`
+                  )}
                 </div>
-              </div>
-
-              {/* Fish picker grid */}
-              <div>
-                <div className="text-[11px] font-bold text-sky-200/80 mb-1.5">
-                  {L('Balıkların — dokun, saldırı timine ekle/çıkar', 'Balıqların — toxun, hücum dəstəsinə əlavə et/çıxar', 'Your fish — tap to add/remove from squad')}
-                </div>
-                <div className="grid grid-cols-4 gap-1.5" data-testid="raid-fish-grid">
-                  {ownedFish.map((fish) => {
-                    const sp = getSpeciesById(fish.speciesId);
-                    const selected = squadUidSet.has(fish.uid);
-                    const value = getFishSellValue(fish);
-                    const aggressive = isRaidAggressiveFish(fish);
-                    return (
-                      <button
-                        key={fish.uid}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          soundEngine.playTap();
-                          onToggleSquadFish(fish.uid);
-                        }}
-                        className={`relative rounded-xl border-2 p-1 flex flex-col items-center gap-0.5 cursor-pointer transition-all active:scale-[0.97] overflow-hidden ${
-                          selected
-                            ? 'border-amber-300 bg-amber-400/15'
-                            : 'border-white/10 bg-[#08203a] hover:border-sky-300/40'
-                        }`}
-                        style={
-                          !selected && value === 0
-                            ? { opacity: 0.78 }
-                            : undefined
-                        }
-                      >
-                        {selected && (
-                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-amber-300 text-[#041824] flex items-center justify-center z-10">
-                            <Check className="w-3 h-3" />
-                          </span>
-                        )}
-                        <FishPreviewIcon species={sp} className="w-full h-12" />
-                        <span className="text-[9px] font-bold text-white truncate w-full text-center leading-tight">
-                          {sp.name}
-                        </span>
-                        <span className="text-[9px] font-mono-num font-bold text-amber-200 leading-none">
-                          {value > 0 ? formatCoins(value) : '$0'}
-                        </span>
-                        <span
-                          className="text-[8px] font-bold leading-none"
-                          style={{ color: RARITIES[sp.rarity].color }}
-                        >
-                          {aggressive ? L('Saldırgan', 'Hücumçu', 'Aggressive') : L('Barışçıl', 'Sülhsevər', 'Peaceful')}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {ownedFish.length === 0 && (
-                  <div className="text-xs text-sky-200/60 text-center py-4">
-                    {L('Hiç balığın yok.', 'Heç balığın yoxdur.', 'You have no fish.')}
+                {squad.length === 0 && (
+                  <div className="text-xs text-red-200 mt-1">
+                    {L('Saldırgan balığın yok.', 'Hücumçu balığın yoxdur.', 'You have no aggressive fish.')}
                   </div>
                 )}
               </div>
