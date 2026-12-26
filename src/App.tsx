@@ -1123,11 +1123,6 @@ export default function App() {
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
-    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 900;
-    if (isMobile) {
-      setSceneFailed(true);
-      return;
-    }
     let ctrl: Aquarium3DController | null = null;
     try {
       ctrl = createAquarium3D(
