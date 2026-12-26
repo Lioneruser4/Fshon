@@ -84,6 +84,7 @@ import {
   isMarketOnlyFish,
   isMarketOnlySpecies,
   isTankAndStorageFull,
+  MAX_COLLECTED_EGGS,
   moveFishFromStorageToTank,
   moveFishToStorage,
   parkPendingFish,
@@ -836,6 +837,10 @@ export default function App() {
       if (visitingRef.current) return;
       const target = saveRef.current.eggs.find((e) => e.uid === eggUid);
       if (!target) return;
+      if (saveRef.current.eggs.filter((e) => e.collected).length >= MAX_COLLECTED_EGGS) {
+        showToast('Yumurta bölümü dolu. Önce yumurtaları sat veya çatlat.');
+        return;
+      }
       const sp = getSpeciesById(target.speciesId);
       soundEngine.playEggCollect();
       setSave((prev) =>
@@ -848,7 +853,7 @@ export default function App() {
           1
         )
       );
-      showToast(`${sp.name} yumurtası toplandı (${formatCoins(target.value)})!`);
+      showToast(`${sp.name} yumurtası toplandı (${formatCoins(target.value)})! Yumurtalar bölümüne eklendi.`);
     },
     [showToast]
   );

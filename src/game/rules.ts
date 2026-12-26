@@ -45,6 +45,7 @@ export const SAVE_VERSION = 5;
 export const MAX_TANK_FISH = 100; // Hard upper cap (level 14 eternal ocean aquarium)
 export const MAX_STORED_FISH = 1000; // Hard upper cap (storage level 10)
 export const MAX_TANK_EGGS = 24;
+export const MAX_COLLECTED_EGGS = 100;
 export const MAX_TANK_CARCASSES = 18;
 export const MIN_FISH_GROWTH = 0.42; // Small baby (yavru) starting scale
 export const BABY_START_GROWTH = 0.42;
@@ -637,7 +638,7 @@ export function createEggInstance(
     uid: makeUid('egg', rng),
     speciesId: species.id,
     parentFishUid: parentFish.uid,
-    value: Math.max(10, Math.round(species.eggValue * growthBonus * 2.0)),
+    value: Math.max(10, Math.min(10000, Math.round(species.eggValue * growthBonus * 2.0))),
     createdAt: Date.now(),
     x: Number((0.14 + rng() * 0.72).toFixed(3)),
     y: Number((0.28 + rng() * 0.44).toFixed(3)),
@@ -768,7 +769,8 @@ export function applyRealTimeElapsed(
   const starved: OwnedFish[] = [];
   const newCarcasses: TankCarcass[] = [];
   const newEggs: TankEgg[] = [];
-  // Only uncollected eggs count toward the tank egg cap (collected eggs are pruned).
+  // Uncollected eggs wait in the tank; collected eggs stay in the Eggs tab until sold or hatched.
+  const collectedEggs = state.eggs.filter((e) => e.collected).slice(-MAX_COLLECTED_EGGS);
   const activeEggsBefore = state.eggs.filter((e) => !e.collected);
   let totalEggCount = activeEggsBefore.length;
 
@@ -804,7 +806,7 @@ export function applyRealTimeElapsed(
       nowMs - nextLastEggAt >= fishEggIntervalMs
     ) {
       const laid = createEggInstance(fish);
-      laid.value = Math.round(laid.value * eggValueMult);
+      laid.value = Math.min(10000, Math.round(laid.value * eggValueMult));
       laid.createdAt = nowMs;
       newEggs.push(laid);
       uncollectedParents.add(fish.uid);
@@ -838,7 +840,7 @@ export function applyRealTimeElapsed(
   }
 
   const combinedCarcasses = [...state.carcasses, ...newCarcasses].slice(-MAX_TANK_CARCASSES);
-  const combinedEggs = [...activeEggsBefore, ...newEggs].slice(-MAX_TANK_EGGS);
+  const combinedEggs = [...collectedEggs, ...activeEggsBefore, ...newEggs].slice(-(MAX_COLLECTED_EGGS + MAX_TANK_EGGS));
 
   return {
     starved,
@@ -2137,7 +2139,7 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
         .filter((e) => Boolean(e && typeof e.uid === 'string' && typeof e.speciesId === 'string'))
         .map((e) => ({ ...e, speciesId: resolveSpeciesId(e.speciesId) }))
         .filter((e) => validSpecies.has(e.speciesId))
-        .slice(0, MAX_TANK_EGGS)
+        .slice(0, MAX_COLLECTED_EGGS + MAX_TANK_EGGS)
     : [];
 
   const carcasses = Array.isArray(obj.carcasses)
