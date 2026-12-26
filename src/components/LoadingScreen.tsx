@@ -21,6 +21,8 @@ export function LoadingScreen({ onDone, durationMs = 3000 }: LoadingScreenProps)
 
   // Real animated 3D swimming fish on the loading screen!
   useEffect(() => {
+    const mobileLoad = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 900;
+    if (mobileLoad) return; // Skip heavy 3D on phones
     const host = stageRef.current;
     if (!host) return;
 
