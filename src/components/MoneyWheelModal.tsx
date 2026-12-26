@@ -3,7 +3,7 @@ import { Clock, Disc3, Gift, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { WHEEL_SEGMENTS, formatCoins } from '../game/catalog';
 import { LangCode, getText } from '../game/i18n';
-import { WHEEL_MAX_BET, WheelSpinStatus } from '../game/rules';
+import { WheelSpinStatus } from '../game/rules';
 
 export interface WheelSpinTicket {
   ticketId: string;
@@ -69,7 +69,7 @@ export function MoneyWheelModal({
 }: MoneyWheelModalProps) {
   const t = getText(lang);
   const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
-  const [bet, setBet] = useState<number>(() => Math.min(100, Math.max(25, Math.min(balance, WHEEL_MAX_BET))));
+  const [bet, setBet] = useState<number>(() => Math.min(100, Math.max(25, Math.floor(balance))));
   const [useFreeMode, setUseFreeMode] = useState<boolean>(() => spinStatus.freeRemaining > 0);
   const [rotationDeg, setRotationDeg] = useState(0);
   const [spinning, setSpinning] = useState(false);
@@ -131,7 +131,7 @@ export function MoneyWheelModal({
       ? Math.max(0, spinStatus.windowStartAt + 12 * 60 * 60 * 1000 - nowTick)
       : spinStatus.resetInMs;
 
-  const maxAllowedBet = Math.max(0, Math.min(Math.floor(balance), WHEEL_MAX_BET));
+  const maxAllowedBet = Math.max(0, Math.floor(balance));
   const safeBet = Math.max(0, Math.min(Math.round(bet), maxAllowedBet));
   const activeFree = useFreeMode && spinStatus.freeRemaining > 0;
   const displayStake = activeFree ? spinStatus.freeSpinBet : safeBet;
@@ -388,7 +388,7 @@ export function MoneyWheelModal({
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200/80 mb-1.5 flex items-center justify-between gap-2">
                   <span>{t.wheelBet}</span>
-                  <span className="font-mono-num text-amber-300">{L('Maks', 'Maks', 'Max')} {formatCoins(WHEEL_MAX_BET)}</span>
+                  <span className="font-mono-num text-amber-300">{L('Maks', 'Maks', 'Max')} {formatCoins(maxAllowedBet)}</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {BET_PRESETS.map((amt) => {

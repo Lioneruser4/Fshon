@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { assetUrl } from './paths';
-import { renderSharedThumbnail } from './thumbnailRenderer';
+import {
+  getPersistedThumbnail,
+  getPersistedThumbnailSync,
+  renderSharedThumbnail,
+  savePersistedThumbnail,
+} from './thumbnailRenderer';
 import { DecorDefinition } from './types';
 
 const dracoLoader = new DRACOLoader();
@@ -1710,7 +1715,8 @@ function ensureDecorThumbScene(): boolean {
   const dh = isMobileDevice ? 96 : 128;
   if (!decorScene) {
     decorScene = new THREE.Scene();
-    decorScene.add(new THREE.HemisphereLight('#e0faff', '#235e78', 1.95));
+    decorScene.add(new THREE.AmbientLight('#eef8ff', 0.9));
+    decorScene.add(new THREE.HemisphereLight('#e0faff', '#235e78', 1.85));
     const key = new THREE.DirectionalLight('#fff8e6', 2.5);
     key.position.set(5, 7, 6);
     decorScene.add(key);
@@ -1807,6 +1813,17 @@ async function processDecorThumbQueue() {
     const def = decorThumbQueue.shift()!;
     decorQueuedIds.delete(def.id);
     if (decorThumbCache.has(def.id)) continue;
+    const persistKey = `decor:${def.id}`;
+    const persisted = await getPersistedThumbnail(persistKey);
+    if (persisted) {
+      decorThumbCache.set(def.id, persisted);
+      const subs = decorThumbListeners.get(def.id);
+      if (subs) {
+        subs.forEach((cb) => cb(persisted));
+        decorThumbListeners.delete(def.id);
+      }
+      continue;
+    }
     let group: THREE.Group | null = null;
     try {
       ensureDecorThumbScene();
@@ -1818,8 +1835,9 @@ async function processDecorThumbQueue() {
       const dataUrl = await renderSharedThumbnail(decorScene, decorCam, dw, dh);
       decorScene.remove(group);
 
-      if (dataUrl && dataUrl.length > 500) {
+      if (dataUrl && dataUrl.length > 400) {
         decorThumbCache.set(def.id, dataUrl);
+        savePersistedThumbnail(persistKey, dataUrl);
         const subs = decorThumbListeners.get(def.id);
         if (subs) {
           subs.forEach((cb) => cb(dataUrl));
@@ -1836,14 +1854,21 @@ async function processDecorThumbQueue() {
 }
 
 export function getCachedDecorThumbnail(decorId: string): string | null {
-  return decorThumbCache.get(decorId) ?? null;
+  const mem = decorThumbCache.get(decorId);
+  if (mem) return mem;
+  const persisted = getPersistedThumbnailSync(`decor:${decorId}`);
+  if (persisted) {
+    decorThumbCache.set(decorId, persisted);
+    return persisted;
+  }
+  return null;
 }
 
 export function subscribeDecorThumbnail(
   def: DecorDefinition,
   cb: (url: string) => void
 ): () => void {
-  const existing = decorThumbCache.get(def.id);
+  const existing = getCachedDecorThumbnail(def.id);
   if (existing) {
     cb(existing);
     return () => {};

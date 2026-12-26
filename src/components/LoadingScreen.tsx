@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { LangCode } from '../game/i18n';
-import { ModelPreloadProgress, preloadFishModels } from '../game/modelCache';
+import { fetchModelArrayBuffer, ModelPreloadProgress, preloadFishModels } from '../game/modelCache';
+import { assetUrl } from '../game/paths';
+import { holdThumbnailRenderer } from '../game/thumbnailRenderer';
 
 interface LoadingScreenProps {
   onDone: () => void;
@@ -9,10 +14,13 @@ interface LoadingScreenProps {
   lang?: LangCode;
 }
 
+const DOLPHIN_MODEL = 'models/fish/mint_bottlenose_dolphin.glb';
+
 /**
- * Lightweight zero-WebGL loading splash that downloads & caches all compressed
- * fish GLB models once to persistent browser storage (Cache API) so return
- * visits load instantly with zero re-downloads and zero extra GPU/WebGL contexts.
+ * Displays a crisp, bright swimming 3D dolphin during loading while downloading
+ * & caching all compressed fish GLB models once to persistent browser storage.
+ * Releases its WebGLRenderer completely BEFORE invoking onDone so only 1 WebGL
+ * context is ever active at a time!
  */
 export function LoadingScreen({
   onDone,
@@ -21,12 +29,202 @@ export function LoadingScreen({
   lang = 'tr',
 }: LoadingScreenProps) {
   const [fading, setFading] = useState(false);
+  const [dolphinReady, setDolphinReady] = useState(false);
+  const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const barFillRef = useRef<HTMLDivElement | null>(null);
   const pctTextRef = useRef<HTMLSpanElement | null>(null);
   const statusTextRef = useRef<HTMLSpanElement | null>(null);
   const doneCalledRef = useRef(false);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
+
+  const disposeDolphinRef = useRef<(() => void) | null>(null);
+
+  // Mount standalone 3D swimming dolphin (holds thumbnail renderer so max contexts = 1)
+  useEffect(() => {
+    const host = canvasHostRef.current;
+    if (!host) return;
+    const releaseHold = holdThumbnailRenderer();
+
+    let disposed = false;
+    let rafId = 0;
+    let renderer: THREE.WebGLRenderer | null = null;
+    let scene: THREE.Scene | null = null;
+    let dolphinPivot: THREE.Group | null = null;
+    let meshRoot: THREE.Object3D | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      if (scene) {
+        scene.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (m.isMesh) {
+            m.geometry?.dispose();
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            mats.forEach((mat) => {
+              if (!mat) return;
+              const std = mat as THREE.MeshStandardMaterial;
+              std.map?.dispose();
+              std.normalMap?.dispose();
+              std.roughnessMap?.dispose();
+              std.emissiveMap?.dispose();
+              mat.dispose();
+            });
+          }
+        });
+        scene.clear();
+        scene = null;
+      }
+      if (renderer) {
+        try {
+          renderer.dispose();
+        } catch {
+          // ignore
+        }
+        renderer = null;
+      }
+      if (canvas && canvas.parentElement === host) {
+        host.removeChild(canvas);
+      }
+      canvas = null;
+      dolphinPivot = null;
+      meshRoot = null;
+      releaseHold();
+    };
+    disposeDolphinRef.current = cleanup;
+
+    try {
+      const w = Math.max(180, host.clientWidth || 240);
+      const h = Math.max(110, host.clientHeight || 150);
+      canvas = document.createElement('canvas');
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.display = 'block';
+      host.appendChild(canvas);
+
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: true,
+        powerPreference: 'low-power',
+        stencil: false,
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.28;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.setClearColor(0x000000, 0);
+      renderer.setSize(w, h, false);
+
+      scene = new THREE.Scene();
+      scene.add(new THREE.AmbientLight('#e6f7ff', 0.95));
+      scene.add(new THREE.HemisphereLight('#e0faff', '#1d617c', 1.8));
+      const key = new THREE.DirectionalLight('#fff8e6', 2.2);
+      key.position.set(3.2, 2.8, 3.0);
+      scene.add(key);
+      const rim = new THREE.DirectionalLight('#7dd3fc', 1.15);
+      rim.position.set(-2.8, 1.4, -2.0);
+      scene.add(rim);
+
+      const cam = new THREE.PerspectiveCamera(32, w / h, 0.1, 20);
+      cam.position.set(2.3, 0.25, 0.65);
+      cam.lookAt(0, 0, 0);
+
+      const draco = new DRACOLoader();
+      draco.setDecoderPath(assetUrl('draco/gltf/'));
+      const loader = new GLTFLoader();
+      loader.setDRACOLoader(draco);
+
+      void fetchModelArrayBuffer(assetUrl(DOLPHIN_MODEL))
+        .then((buf) => {
+          if (disposed || !scene) return;
+          const resolvedUrl = assetUrl(DOLPHIN_MODEL);
+          const basePath = resolvedUrl.slice(0, resolvedUrl.lastIndexOf('/') + 1);
+          loader.parse(
+            buf,
+            basePath,
+            (gltf) => {
+              if (disposed || !scene) return;
+              const model = gltf.scene;
+              model.traverse((obj) => {
+                const m = obj as THREE.Mesh;
+                if (!m.isMesh || !m.material) return;
+                const mats = Array.isArray(m.material) ? m.material : [m.material];
+                const nextMats = mats.map((mat) => {
+                  const std = mat as THREE.MeshStandardMaterial;
+                  if (!std.isMeshStandardMaterial) return mat.clone();
+                  const clean = new THREE.MeshStandardMaterial({
+                    color: std.map ? new THREE.Color('#f1f9ff') : std.color.clone(),
+                    map: std.map,
+                    normalMap: std.normalMap,
+                    roughnessMap: std.roughnessMap,
+                    metalness: Math.min(0.14, std.metalness ?? 0.08),
+                    roughness: Math.max(0.28, Math.min(0.65, std.roughness ?? 0.38)),
+                    side: THREE.FrontSide,
+                  });
+                  if (clean.map) clean.map.colorSpace = THREE.SRGBColorSpace;
+                  return clean;
+                });
+                m.material = Array.isArray(m.material) ? nextMats : nextMats[0];
+              });
+
+              const box = new THREE.Box3().setFromObject(model);
+              const size = new THREE.Vector3();
+              const center = new THREE.Vector3();
+              box.getSize(size);
+              box.getCenter(center);
+              const maxDim = Math.max(0.01, size.x, size.y, size.z);
+              const s = 1.65 / maxDim;
+              model.scale.setScalar(s);
+              model.position.copy(center.negate().multiplyScalar(s));
+
+              dolphinPivot = new THREE.Group();
+              meshRoot = model;
+              dolphinPivot.add(model);
+              scene.add(dolphinPivot);
+              setDolphinReady(true);
+
+              const t0 = performance.now();
+              const animate = (now: number) => {
+                if (disposed || !renderer || !scene || !dolphinPivot) return;
+                const t = (now - t0) * 0.001;
+                dolphinPivot.position.y = Math.sin(t * 2.2) * 0.09;
+                dolphinPivot.rotation.y = 0.28 + Math.sin(t * 1.45) * 0.2;
+                dolphinPivot.rotation.x = Math.sin(t * 2.2 + 0.6) * 0.1;
+                dolphinPivot.rotation.z = Math.cos(t * 1.6) * 0.06;
+                if (meshRoot) {
+                  meshRoot.scale.z = (1.65 / maxDim) * (1 + Math.sin(t * 3.8) * 0.025);
+                }
+                try {
+                  renderer.render(scene, cam);
+                } catch {
+                  cleanup();
+                  return;
+                }
+                rafId = requestAnimationFrame(animate);
+              };
+              rafId = requestAnimationFrame(animate);
+            },
+            () => {
+              // Keep graceful emblem fallback if model parse fails
+            }
+          );
+        })
+        .catch(() => {
+          // Graceful fallback if offline
+        });
+    } catch {
+      cleanup();
+    }
+
+    return () => {
+      disposeDolphinRef.current = null;
+      cleanup();
+    };
+  }, []);
 
   useEffect(() => {
     const start = performance.now();
@@ -35,7 +233,7 @@ export function LoadingScreen({
     let fadeTimer = 0;
     let finished = false;
     const minDuration = Math.max(700, durationMs);
-    const maxWaitMs = 28_000;
+    const maxWaitMs = 24_000;
     const hasModels = modelFiles.length > 0;
 
     let dlDone = !hasModels;
@@ -71,7 +269,6 @@ export function LoadingScreen({
       const timeP = Math.min(1, Math.max(0, elapsedMs / minDuration));
       const dlP = hasModels && dlTotal > 0 ? Math.min(1, dlLoaded / dlTotal) : 1;
 
-      // Show real download progress when fetching uncached fish; smooth animation when cached
       const allCached = dlTotal > 0 && dlCachedHits >= dlTotal;
       const p = allCached
         ? timeP
@@ -108,6 +305,9 @@ export function LoadingScreen({
         holdTimer = window.setTimeout(() => {
           setFading(true);
           fadeTimer = window.setTimeout(() => {
+            // Fully destroy the dolphin WebGL context BEFORE mounting the main aquarium!
+            disposeDolphinRef.current?.();
+            disposeDolphinRef.current = null;
             if (!doneCalledRef.current) {
               doneCalledRef.current = true;
               onDoneRef.current();
@@ -137,40 +337,30 @@ export function LoadingScreen({
       }}
       aria-label="onFish yükleniyor"
     >
-      {/* Crisp lightweight vector emblem (no extra WebGL context!) */}
-      <div className="relative w-36 h-24 sm:w-44 sm:h-28 mb-2 flex items-center justify-center">
+      {/* 3D Swimming Dolphin Stage (disposed completely before aquarium mounts) */}
+      <div className="relative w-56 h-36 sm:w-64 sm:h-40 mb-1 flex items-center justify-center">
         <div
-          className="absolute inset-0 rounded-full opacity-45 pointer-events-none"
-          style={{ background: 'radial-gradient(circle, rgba(56,189,248,0.55) 0%, rgba(56,189,248,0) 70%)' }}
+          className="absolute inset-2 rounded-full opacity-45 pointer-events-none"
+          style={{ background: 'radial-gradient(circle, rgba(56,189,248,0.58) 0%, rgba(56,189,248,0) 72%)' }}
         />
-        <svg viewBox="0 0 160 100" className="relative w-full h-full drop-shadow-lg" aria-hidden="true">
-          <defs>
-            <linearGradient id="onfish-hero-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#7dd3fc" />
-              <stop offset="55%" stopColor="#0ea5e9" />
-              <stop offset="100%" stopColor="#0369a1" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M20 50 L46 32 L42 50 L46 68 Z"
-            fill="#38bdf8"
-            opacity="0.92"
-          />
-          <path
-            d="M40 50 C52 22, 102 18, 136 50 C102 82, 52 78, 40 50 Z"
-            fill="url(#onfish-hero-grad)"
-            stroke="#bae6fd"
-            strokeWidth="2.5"
-          />
-          <path d="M72 24 C84 10, 98 12, 100 26 Z" fill="#38bdf8" opacity="0.9" />
-          <path d="M74 75 C84 88, 95 86, 97 74 Z" fill="#0284c7" opacity="0.9" />
-          <path d="M62 42 C72 48, 72 56, 62 62" stroke="#e0f2fe" strokeWidth="2.4" fill="none" strokeLinecap="round" opacity="0.7" />
-          <circle cx="114" cy="44" r="5.5" fill="#031a2a" />
-          <circle cx="116" cy="42.2" r="2" fill="#ffffff" />
-          <circle cx="144" cy="34" r="4" fill="#bae6fd" opacity="0.75" />
-          <circle cx="151" cy="22" r="2.6" fill="#e0f2fe" opacity="0.85" />
-          <circle cx="142" cy="18" r="1.8" fill="#ffffff" opacity="0.75" />
-        </svg>
+        <div ref={canvasHostRef} className="relative w-full h-full" />
+        {!dolphinReady && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <svg viewBox="0 0 160 100" className="w-36 h-24 drop-shadow-lg opacity-80" aria-hidden="true">
+              <defs>
+                <linearGradient id="onfish-hero-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#7dd3fc" />
+                  <stop offset="55%" stopColor="#0ea5e9" />
+                  <stop offset="100%" stopColor="#0369a1" />
+                </linearGradient>
+              </defs>
+              <path d="M20 50 L46 32 L42 50 L46 68 Z" fill="#38bdf8" opacity="0.92" />
+              <path d="M40 50 C52 22, 102 18, 136 50 C102 82, 52 78, 40 50 Z" fill="url(#onfish-hero-grad)" stroke="#bae6fd" strokeWidth="2.5" />
+              <circle cx="114" cy="44" r="5.5" fill="#031a2a" />
+              <circle cx="116" cy="42.2" r="2" fill="#ffffff" />
+            </svg>
+          </div>
+        )}
       </div>
 
       {/* Main Game Title */}

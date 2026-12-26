@@ -19,7 +19,7 @@ import {
   styleRigAsCarcass,
 } from './fishModels3d';
 import { pickSharkTarget } from './rules';
-import { registerSharedThumbnailRenderer, unregisterSharedThumbnailRenderer } from './thumbnailRenderer';
+
 import { DecorTransform, FishPersonality, GameScreenState, OwnedFish, TankCarcass, TankEgg } from './types';
 
 export type AquariumLightMode = 'day' | 'reef' | 'night';
@@ -54,6 +54,7 @@ export interface Aquarium3DController {
   setOwnerAggression: (level: number) => void;
   setEnemyHighlight: (enabled: boolean) => void;
   setSuspended: (suspended: boolean) => void;
+  setThrottled: (throttled: boolean) => void;
   dropFoodAt: (foodId: string, x?: number, y?: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -613,7 +614,6 @@ export function createAquarium3D(
   renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
   container.appendChild(renderer.domElement);
-  registerSharedThumbnailRenderer(renderer, () => contextLost || disposed);
 
   const overlayLayer = document.createElement('div');
   overlayLayer.style.position = 'absolute';
@@ -928,6 +928,8 @@ export function createAquarium3D(
   controls.update();
 
   // Bright crystal-clear studio aquarium lighting so every fish color pops vividly!
+  const ambientFill = new THREE.AmbientLight('#e6f6ff', isMobileDevice ? 0.55 : 0.28);
+  scene.add(ambientFill);
   const hemiLight = new THREE.HemisphereLight('#e0f7ff', '#1c5c75', isMobileDevice ? 1.72 : 1.5);
   scene.add(hemiLight);
   const sunKey = new THREE.DirectionalLight('#fff8e6', isMobileDevice ? 2.38 : 2.1);
@@ -2827,6 +2829,7 @@ export function createAquarium3D(
 
   let lastRenderAt = 0;
   let envFrameCounter = 0;
+  let throttled = false;
 
   function tick() {
     if (disposed) return;
@@ -2836,15 +2839,21 @@ export function createAquarium3D(
       return;
     }
     const now = performance.now();
-    const targetFrameMs = isSoftwareGl
+    const targetFrameMs = throttled
+      ? 200
+      : isSoftwareGl
       ? 80
       : currentQualityMode === 'low'
-      ? 40
+      ? 45
       : isMobileDevice
-      ? (currentQualityMode === 'high' ? 24 : 33)
+      ? (currentQualityMode === 'high' ? 28 : 38)
       : 16;
     if (targetFrameMs > 0 && lastRenderAt > 0 && now - lastRenderAt < targetFrameMs - 2) {
-      frameId = requestAnimationFrame(tick);
+      if (throttled) {
+        frameId = window.setTimeout(tick, 120);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
       return;
     }
     const dt = Math.min(Math.max((now - lastTime) * 0.001, 0.001), 0.08);
@@ -2954,6 +2963,12 @@ export function createAquarium3D(
         lastTime = performance.now();
       }
     },
+    setThrottled(nextThrottled) {
+      throttled = Boolean(nextThrottled);
+      if (!throttled) {
+        lastTime = performance.now();
+      }
+    },
     setTankBounds(halfWidth: number, maxY: number) {
       BOUNDS.minX = -halfWidth;
       BOUNDS.maxX = halfWidth;
@@ -3002,7 +3017,6 @@ export function createAquarium3D(
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
       controls.dispose();
-      unregisterSharedThumbnailRenderer(renderer);
       if (envTex) {
         envTex.dispose();
         envTex = null;

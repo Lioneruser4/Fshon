@@ -364,11 +364,12 @@ function pickRarityWeightedFish(
     const price = Math.max(100, sp.sellPrice);
     if (rarity === 'gold' || rarity === 'legendary') {
       // More expensive fish are rarer, and sharks/predators are rarer than peaceful whales/fish of similar price!
-      const priceFactor = 1 / Math.pow(price, 1.9);
-      const sharkFactor = sp.isShark ? 0.42 : 1.0;
+      const priceFactor = 1 / Math.pow(price, 1.45);
+      const sharkFactor = sp.isShark ? 0.5 : 1.0;
       return priceFactor * sharkFactor;
     }
-    return 1 / Math.pow(price, 0.85);
+    // Near-uniform variety inside common/rare/epic so players don't keep pulling the exact same 1-2 cheapest fish!
+    return 1 / Math.pow(price, 0.12);
   });
   const total = weights.reduce((s, w) => s + w, 0);
   const roll = Math.min(0.999999, Math.max(0, rng())) * total;
@@ -1496,7 +1497,9 @@ export function spinMoneyWheel(
     return { ok: false, error: 'Ücretsiz çevirme hakkın kalmadı!' };
   }
 
-  const effectiveBet = wantFree ? WHEEL_FREE_SPIN_BET : Math.min(WHEEL_MAX_BET, Math.round(bet));
+  const effectiveBet = wantFree
+    ? WHEEL_FREE_SPIN_BET
+    : Math.min(Math.max(0, Math.floor(state.balance)), Math.round(bet));
   if (!Number.isFinite(effectiveBet) || effectiveBet <= 0) {
     return { ok: false, error: 'Geçerli bir bahis seç.' };
   }

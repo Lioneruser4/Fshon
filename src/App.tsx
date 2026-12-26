@@ -1126,8 +1126,9 @@ export default function App() {
     });
   }, []);
 
-  // Mount flat-2D-camera 3D aquarium once
+  // Mount flat-2D-camera 3D aquarium ONLY after LoadingScreen's 3D dolphin disposes (strictly 1 WebGL context!)
   useEffect(() => {
+    if (showLoading) return;
     const container = mountRef.current;
     if (!container) return;
     let ctrl: Aquarium3DController | null = null;
@@ -1168,6 +1169,7 @@ export default function App() {
       sceneRef.current = null;
     };
   }, [
+    showLoading,
     handleEggClickInWorld,
     handleCarcassClick,
     handlePearlClick,
@@ -1178,6 +1180,31 @@ export default function App() {
     handleFishFight,
     handleDecorSelectInWorld,
     handleDecorMoveInWorld,
+  ]);
+
+  // Throttle background 3D frame rate when any full-screen modal is open to save battery & eliminate mobile lag
+  useEffect(() => {
+    const modalOpen =
+      activeTab !== 'none' ||
+      Boolean(activeCase) ||
+      wheelOpen ||
+      rewardsOpen ||
+      miniGameOpen ||
+      adminOpen ||
+      marketOpen ||
+      leaderboardOpen ||
+      playersOpen;
+    sceneRef.current?.setThrottled(modalOpen);
+  }, [
+    activeTab,
+    activeCase,
+    wheelOpen,
+    rewardsOpen,
+    miniGameOpen,
+    adminOpen,
+    marketOpen,
+    leaderboardOpen,
+    playersOpen,
   ]);
 
   const activeSceneSave = visitingSave ?? save;

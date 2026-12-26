@@ -1,10 +1,16 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { fetchModelArrayBuffer } from './modelCache';
 import { assetUrl } from './paths';
 import { buildProceduralApexRig, FishAnimState } from './proceduralSharks3d';
-import { renderSharedThumbnail } from './thumbnailRenderer';
+import {
+  getPersistedThumbnail,
+  getPersistedThumbnailSync,
+  renderSharedThumbnail,
+  savePersistedThumbnail,
+} from './thumbnailRenderer';
 import { FishSpecies } from './types';
 
 export type { FishAnimState };
@@ -49,7 +55,10 @@ const isMobileDevice =
 
 const sharpenedTextures = new WeakSet<THREE.Texture>();
 
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath(assetUrl('draco/gltf/'));
 const loader = new GLTFLoader();
+loader.setDRACOLoader(dracoLoader);
 const templateCache = new Map<string, Promise<LoadedFishTemplate>>();
 const thumbnailCache = new Map<string, string>();
 const thumbnailListeners = new Map<string, Set<(url: string) => void>>();
@@ -251,7 +260,7 @@ function upgradeToRealisticFishMaterial(
   sharpenTex(src.metalnessMap, false);
   sharpenTex(src.emissiveMap, true);
   if (forThumbnail) {
-    // Fast standard material for crisp static 3D thumbnails — keeps exact PBR maps, colors, eyes, gills & patterns with zero extra shader compile stalls
+    // Fast standard material for crisp, bright static 3D thumbnails — clamps metalness so no fish ever renders black without an envMap!
     const thumbMat = new THREE.MeshStandardMaterial({
       name: src.name,
       color: src.color.clone(),
@@ -259,12 +268,12 @@ function upgradeToRealisticFishMaterial(
       normalMap: src.normalMap,
       normalScale: src.normalScale ? src.normalScale.clone() : new THREE.Vector2(1, 1),
       roughnessMap: src.roughnessMap,
-      metalnessMap: src.metalnessMap,
+      metalnessMap: null,
       emissiveMap: src.emissiveMap,
-      roughness: Math.min(0.75, Math.max(0.18, src.roughness)),
-      metalness: src.metalness,
+      roughness: Math.min(0.68, Math.max(0.26, src.roughness)),
+      metalness: Math.min(0.16, Math.max(0, src.metalness)),
       emissive: src.emissive.clone(),
-      emissiveIntensity: src.emissiveIntensity,
+      emissiveIntensity: Math.max(0, src.emissiveIntensity),
       transparent: src.transparent,
       opacity: src.opacity,
       alphaTest: src.alphaTest,
@@ -276,26 +285,41 @@ function upgradeToRealisticFishMaterial(
       thumbMat.color.set('#f8fafc');
       if (species.modelTint) thumbMat.color.lerp(new THREE.Color(species.modelTint), 0.36);
       else if (species.modelPattern && species.modelPattern !== 'sunset_coral') {
-        thumbMat.color.lerp(new THREE.Color(species.primaryColor), 0.22);
+        thumbMat.color.lerp(new THREE.Color(species.primaryColor), 0.28);
       }
       if (species.modelPattern === 'gold_metallic') {
         thumbMat.color.set('#fde047');
-        thumbMat.metalness = 0.65;
-        thumbMat.roughness = 0.24;
-        thumbMat.emissive.set('#854d0e');
-        thumbMat.emissiveIntensity = 0.22;
+        thumbMat.metalness = 0.18;
+        thumbMat.roughness = 0.26;
+        thumbMat.emissive.set('#b45309');
+        thumbMat.emissiveIntensity = 0.34;
+      } else if (species.modelPattern === 'obsidian_gold') {
+        thumbMat.color.set('#475569');
+        thumbMat.emissive.set('#f59e0b');
+        thumbMat.emissiveIntensity = 0.32;
+      } else if (species.modelPattern === 'chrome_mirror') {
+        thumbMat.color.set('#e2e8f0');
+        thumbMat.emissive.set('#38bdf8');
+        thumbMat.emissiveIntensity = 0.24;
+      } else if (species.emissiveColor) {
+        thumbMat.emissive.set(species.emissiveColor);
+        thumbMat.emissiveIntensity = 0.18;
       }
     } else {
       const n = thumbMat.name.toLowerCase();
       if (n.includes('eye')) {
         thumbMat.color.set('#05080f');
-        thumbMat.roughness = 0.08;
+        thumbMat.roughness = 0.12;
       } else if (n.includes('teeth') || n.includes('tooth')) {
         thumbMat.color.set('#f8fafc');
       } else if (n.includes('fin')) {
-        thumbMat.color.lerp(new THREE.Color(species.secondaryColor || species.primaryColor), 0.35);
+        thumbMat.color.lerp(new THREE.Color(species.secondaryColor || species.primaryColor), 0.42);
       } else if (species.modelTint) {
-        thumbMat.color.lerp(new THREE.Color(species.modelTint), 0.35);
+        thumbMat.color.lerp(new THREE.Color(species.modelTint), 0.4);
+      } else if (species.modelPattern === 'gold_metallic') {
+        thumbMat.color.set('#facc15');
+        thumbMat.emissive.set('#a16207');
+        thumbMat.emissiveIntensity = 0.32;
       }
     }
     return thumbMat;
@@ -516,7 +540,16 @@ function upgradeToRealisticFishMaterial(
       iridescence = 0.22;
     }
 
-    mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.42) : clearcoat;
+    if (isMobileDevice) {
+      // Mobile skips PMREM environment map for GPU speed — clamp metalness so gold/chrome/obsidian fish NEVER render black!
+      mat.metalness = Math.min(mat.metalness, 0.2);
+      mat.roughness = Math.max(mat.roughness, 0.26);
+      mat.metalnessMap = null;
+      if (customEnvMap > 0 && mat.emissiveIntensity < 0.2) {
+        mat.emissiveIntensity = 0.22;
+      }
+    }
+    mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.28) : clearcoat;
     mat.clearcoatRoughness = clearcoatRoughness;
     mat.iridescence = isMobileDevice ? 0 : Math.min(iridescence, 0.28);
     mat.iridescenceIOR = iridescenceIOR;
@@ -841,7 +874,15 @@ function upgradeToRealisticFishMaterial(
     mat.emissiveIntensity = 1.0;
   }
 
-  mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.28) : Math.min(clearcoat, 0.42);
+  if (isMobileDevice) {
+    // Keep non-textured metallic/gold Quaternius slots vivid when mobile skips PMREM envMap
+    mat.metalness = Math.min(mat.metalness, 0.2);
+    mat.roughness = Math.max(mat.roughness, 0.26);
+    if (customEnvMap > 0 && mat.emissiveIntensity < 0.22) {
+      mat.emissiveIntensity = 0.24;
+    }
+  }
+  mat.clearcoat = isMobileDevice ? Math.min(clearcoat, 0.22) : Math.min(clearcoat, 0.42);
   mat.clearcoatRoughness = Math.max(clearcoatRoughness, 0.24);
   mat.iridescence = isMobileDevice ? 0 : Math.min(iridescence, 0.18);
   mat.iridescenceIOR = iridescenceIOR;
@@ -1198,18 +1239,19 @@ const thumbQueue: FishSpecies[] = [];
 const queuedIds = new Set<string>();
 
 function ensureThumbScene(): boolean {
-  const tw = isMobileDevice ? 192 : 256;
-  const th = isMobileDevice ? 128 : 168;
+  const tw = isMobileDevice ? 168 : 224;
+  const th = isMobileDevice ? 112 : 148;
   if (!thumbScene) {
     thumbScene = new THREE.Scene();
-    thumbScene.add(new THREE.HemisphereLight(0xdff5ff, 0x1d5f78, 1.95));
-    const key = new THREE.DirectionalLight(0xfff7e6, 2.55);
-    key.position.set(3.2, 2.4, 2.0);
+    thumbScene.add(new THREE.AmbientLight(0xeef8ff, 0.92));
+    thumbScene.add(new THREE.HemisphereLight(0xe0f7ff, 0x286f8c, 1.85));
+    const key = new THREE.DirectionalLight(0xfff7e6, 2.35);
+    key.position.set(3.2, 2.4, 2.2);
     thumbScene.add(key);
-    const fill = new THREE.DirectionalLight(0xbae6fd, 1.25);
-    fill.position.set(2.2, -0.5, 3.0);
+    const fill = new THREE.DirectionalLight(0xbae6fd, 1.3);
+    fill.position.set(2.2, -0.4, 3.0);
     thumbScene.add(fill);
-    const rim = new THREE.DirectionalLight(0x67e8f9, 1.05);
+    const rim = new THREE.DirectionalLight(0x7dd3fc, 0.95);
     rim.position.set(-2.6, 1.2, -2.0);
     thumbScene.add(rim);
   }
@@ -1222,12 +1264,23 @@ function ensureThumbScene(): boolean {
 async function processThumbQueue() {
   if (thumbQueueRunning) return;
   thumbQueueRunning = true;
-  const tw = isMobileDevice ? 192 : 256;
-  const th = isMobileDevice ? 128 : 168;
+  const tw = isMobileDevice ? 168 : 224;
+  const th = isMobileDevice ? 112 : 148;
   while (thumbQueue.length > 0) {
     const sp = thumbQueue.shift()!;
     queuedIds.delete(sp.id);
     if (thumbnailCache.has(sp.id)) continue;
+    const persistKey = `fish:${sp.id}`;
+    const persisted = await getPersistedThumbnail(persistKey);
+    if (persisted) {
+      thumbnailCache.set(sp.id, persisted);
+      const subs = thumbnailListeners.get(sp.id);
+      if (subs) {
+        subs.forEach((cb) => cb(persisted));
+        thumbnailListeners.delete(sp.id);
+      }
+      continue;
+    }
     let rig: FishRigInstance | null = null;
     try {
       ensureThumbScene();
@@ -1264,8 +1317,9 @@ async function processThumbQueue() {
       const dataUrl = await renderSharedThumbnail(thumbScene, thumbCam, tw, th);
       thumbScene.remove(rig.root);
 
-      if (dataUrl && dataUrl.length > 500) {
+      if (dataUrl && dataUrl.length > 400) {
         thumbnailCache.set(sp.id, dataUrl);
+        savePersistedThumbnail(`fish:${sp.id}`, dataUrl);
         const subs = thumbnailListeners.get(sp.id);
         if (subs) {
           subs.forEach((cb) => cb(dataUrl));
@@ -1291,14 +1345,21 @@ async function processThumbQueue() {
 }
 
 export function getCachedFishThumbnail(speciesId: string): string | null {
-  return thumbnailCache.get(speciesId) ?? null;
+  const mem = thumbnailCache.get(speciesId);
+  if (mem) return mem;
+  const persisted = getPersistedThumbnailSync(`fish:${speciesId}`);
+  if (persisted) {
+    thumbnailCache.set(speciesId, persisted);
+    return persisted;
+  }
+  return null;
 }
 
 export function subscribeFishThumbnail(
   species: FishSpecies,
   cb: (url: string) => void
 ): () => void {
-  const existing = thumbnailCache.get(species.id);
+  const existing = getCachedFishThumbnail(species.id);
   if (existing) {
     cb(existing);
     return () => {};

@@ -1,6 +1,6 @@
 import { assetUrl } from './paths';
 
-const CACHE_NAME = 'onfish-models-v1';
+const CACHE_NAME = 'onfish-models-v2';
 
 // In-memory deduplication for concurrent fetches (stores promises temporarily, never duplicates GPU textures)
 const inFlightFetches = new Map<string, Promise<ArrayBuffer>>();
