@@ -545,12 +545,13 @@ export function createAquarium3D(
     window.innerWidth <= 900 ||
     ('ontouchstart' in window && navigator.maxTouchPoints > 1);
 
-  let currentQualityMode: 'auto' | 'low' | 'high' = 'auto';
+  let currentQualityMode: 'auto' | 'low' | 'high' = isMobileDevice ? 'low' : 'auto';
   let visitorMode = false;
   let enemyHighlight = false;
   const getTargetDpr = () => {
     if (isSoftwareGl) return 1;
     const raw = window.devicePixelRatio || 1;
+    if (isMobileDevice) return 1.0;
     if (currentQualityMode === 'low') return Math.min(raw, 1.0);
     if (currentQualityMode === 'high') return Math.min(raw, isMobileDevice ? 1.55 : 2.0);
     return Math.min(raw, isMobileDevice ? 1.35 : 1.75);
@@ -560,7 +561,7 @@ export function createAquarium3D(
   let height = Math.max(240, container.clientHeight || window.innerHeight);
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && !isMobileDevice,
     powerPreference: 'high-performance',
     stencil: false,
   });
@@ -1153,7 +1154,7 @@ export function createAquarium3D(
     return new THREE.CanvasTexture(c);
   };
   const shaftTex = createSunShaftTex();
-  const shaftCount = isMobileDevice ? 3 : 5;
+  const shaftCount = isMobileDevice ? 2 : 5;
   for (let i = 0; i < shaftCount; i++) {
     const mat = new THREE.MeshBasicMaterial({
       map: shaftTex,
@@ -1175,7 +1176,7 @@ export function createAquarium3D(
   }
 
   // Subtle sparkling water dust motes inside the tank
-  const MOTE_COUNT = isMobileDevice ? 22 : 60;
+  const MOTE_COUNT = isMobileDevice ? 10 : 60;
   const motePositions = new Float32Array(MOTE_COUNT * 3);
   for (let i = 0; i < MOTE_COUNT; i++) {
     motePositions[i * 3] = (Math.random() - 0.5) * 42;
@@ -1247,7 +1248,7 @@ export function createAquarium3D(
   anemoneGroups.forEach((ag) => scene.add(ag));
 
   // Instanced smooth reef pebbles enclosed inside the tall rectangular tank
-  const PEBBLE_COUNT = isMobileDevice ? 26 : 58;
+  const PEBBLE_COUNT = isMobileDevice ? 12 : 58;
   const pebbleGeo = new THREE.DodecahedronGeometry(0.45, 1);
   const pebbleInst = new THREE.InstancedMesh(
     pebbleGeo,
@@ -1277,7 +1278,7 @@ export function createAquarium3D(
   scene.add(pebbleInst);
 
   // Instanced seagrass/kelp tucked neatly inside the tank corners & back glass, taller for mobile fullscreen
-  const KELP_COUNT = isMobileDevice ? 20 : 44;
+  const KELP_COUNT = isMobileDevice ? 8 : 44;
   const kelpShape = new THREE.Shape();
   kelpShape.moveTo(-0.22, 0);
   kelpShape.quadraticCurveTo(-0.38, 2.5, -0.06, 5.2);
@@ -1306,7 +1307,7 @@ export function createAquarium3D(
   scene.add(kelpInst);
 
   // Crisp rising aquarium air bubbles across the tall panoramic tank
-  const BUBBLE_COUNT = isMobileDevice ? 14 : 52;
+  const BUBBLE_COUNT = isMobileDevice ? 6 : 52;
   const bubbleInst = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.15, 6, 6),
     new THREE.MeshBasicMaterial({
@@ -3130,7 +3131,7 @@ export function createAquarium3D(
       : currentQualityMode === 'low'
       ? 33
       : isMobileDevice && currentQualityMode !== 'high'
-      ? 26
+      ? 50
       : 0;
     if (targetFrameMs > 0 && lastRenderAt > 0 && now - lastRenderAt < targetFrameMs - 2) {
       frameId = requestAnimationFrame(tick);
