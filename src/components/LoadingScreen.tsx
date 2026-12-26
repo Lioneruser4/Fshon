@@ -1,16 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
+import { LangCode } from '../game/i18n';
+import { ModelPreloadProgress, preloadFishModels } from '../game/modelCache';
 
 interface LoadingScreenProps {
   onDone: () => void;
   durationMs?: number;
+  modelFiles?: string[];
+  lang?: LangCode;
 }
 
 /**
- * Lightweight zero-WebGL loading splash so mobile devices and Telegram WebViews
- * never open a second concurrent WebGL context during startup (prevents black
- * screen / context loss and reduces initial GPU heat).
+ * Lightweight zero-WebGL loading splash that downloads & caches all compressed
+ * fish GLB models once to persistent browser storage (Cache API) so return
+ * visits load instantly with zero re-downloads and zero extra GPU/WebGL contexts.
  */
-export function LoadingScreen({ onDone, durationMs = 2400 }: LoadingScreenProps) {
+export function LoadingScreen({
+  onDone,
+  durationMs = 2000,
+  modelFiles = [],
+  lang = 'tr',
+}: LoadingScreenProps) {
   const [fading, setFading] = useState(false);
   const barFillRef = useRef<HTMLDivElement | null>(null);
   const pctTextRef = useRef<HTMLSpanElement | null>(null);
@@ -24,23 +33,78 @@ export function LoadingScreen({ onDone, durationMs = 2400 }: LoadingScreenProps)
     let raf = 0;
     let holdTimer = 0;
     let fadeTimer = 0;
-    const safeDuration = Math.max(700, durationMs);
+    let finished = false;
+    const minDuration = Math.max(700, durationMs);
+    const maxWaitMs = 28_000;
+    const hasModels = modelFiles.length > 0;
+
+    let dlDone = !hasModels;
+    let dlLoaded = 0;
+    let dlTotal = modelFiles.length;
+    let dlCachedHits = 0;
+
+    const L = (tr: string, az: string, en: string) =>
+      lang === 'en' ? en : lang === 'az' ? az : tr;
+
     if (barFillRef.current) barFillRef.current.style.transform = 'scaleX(0)';
     if (pctTextRef.current) pctTextRef.current.textContent = '0%';
-    if (statusTextRef.current) statusTextRef.current.textContent = 'Yükleniyor...';
+    if (statusTextRef.current) {
+      statusTextRef.current.textContent = hasModels
+        ? L('Balıklar kontrol ediliyor...', 'Balıqlar yoxlanılır...', 'Checking fish models...')
+        : L('Yükleniyor...', 'Yüklənir...', 'Loading...');
+    }
+
+    if (hasModels) {
+      void preloadFishModels(modelFiles, (prog: ModelPreloadProgress) => {
+        dlLoaded = prog.loaded;
+        dlTotal = prog.total || 1;
+        dlCachedHits = prog.cachedHits;
+        if (prog.done) {
+          dlDone = true;
+        }
+      });
+    }
 
     const tick = (now: number) => {
+      if (finished) return;
       const elapsedMs = now - start;
-      const p = Math.min(1, Math.max(0, elapsedMs / safeDuration));
+      const timeP = Math.min(1, Math.max(0, elapsedMs / minDuration));
+      const dlP = hasModels && dlTotal > 0 ? Math.min(1, dlLoaded / dlTotal) : 1;
+
+      // Show real download progress when fetching uncached fish; smooth animation when cached
+      const allCached = dlTotal > 0 && dlCachedHits >= dlTotal;
+      const p = allCached
+        ? timeP
+        : Math.min(1, Math.max(timeP * 0.15, dlP * 0.92 + (dlDone ? 0.08 : 0)));
       const pct = Math.min(100, Math.round(p * 100));
+
       if (barFillRef.current) barFillRef.current.style.transform = `scaleX(${p})`;
       if (pctTextRef.current) pctTextRef.current.textContent = `${pct}%`;
-      if (p < 1) {
+
+      if (statusTextRef.current && hasModels) {
+        if (dlDone && allCached) {
+          statusTextRef.current.textContent = L('Önbellekten hazır!', 'Keşdən hazırdır!', 'Ready from cache!');
+        } else if (dlDone) {
+          statusTextRef.current.textContent = L('Hazır!', 'Hazırdır!', 'Ready!');
+        } else {
+          statusTextRef.current.textContent = L(
+            `Balıklar indiriliyor (${dlLoaded}/${dlTotal})`,
+            `Balıqlar endirilir (${dlLoaded}/${dlTotal})`,
+            `Downloading fish (${dlLoaded}/${dlTotal})`
+          );
+        }
+      }
+
+      const readyToExit = (timeP >= 1 && dlDone) || elapsedMs >= maxWaitMs;
+      if (!readyToExit) {
         raf = requestAnimationFrame(tick);
       } else {
+        finished = true;
         if (barFillRef.current) barFillRef.current.style.transform = 'scaleX(1)';
         if (pctTextRef.current) pctTextRef.current.textContent = '100%';
-        if (statusTextRef.current) statusTextRef.current.textContent = 'Hazır!';
+        if (statusTextRef.current) {
+          statusTextRef.current.textContent = L('Hazır!', 'Hazırdır!', 'Ready!');
+        }
         holdTimer = window.setTimeout(() => {
           setFading(true);
           fadeTimer = window.setTimeout(() => {
@@ -54,10 +118,12 @@ export function LoadingScreen({ onDone, durationMs = 2400 }: LoadingScreenProps)
     };
     raf = requestAnimationFrame(tick);
     return () => {
+      finished = true;
       cancelAnimationFrame(raf);
       window.clearTimeout(holdTimer);
       window.clearTimeout(fadeTimer);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [durationMs]);
 
   return (

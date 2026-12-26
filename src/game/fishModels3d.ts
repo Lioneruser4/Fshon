@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { fetchModelArrayBuffer } from './modelCache';
 import { assetUrl } from './paths';
 import { buildProceduralApexRig, FishAnimState } from './proceduralSharks3d';
 import { renderSharedThumbnail } from './thumbnailRenderer';
@@ -862,44 +863,50 @@ export function loadFishTemplate(modelFile: string): Promise<LoadedFishTemplate>
   const resolvedUrl = assetUrl(modelFile);
   let promise = templateCache.get(resolvedUrl);
   if (!promise) {
-    promise = new Promise<LoadedFishTemplate>((resolve, reject) => {
-      loader.load(
-        resolvedUrl,
-        (gltf) => {
-          // Only run CPU normal welding on low-poly Quaternius meshes — high-poly Mint PBR meshes are already sculpted smooth!
-          const smoothed = new Set<THREE.BufferGeometry>();
-          gltf.scene.traverse((obj) => {
-            if ((obj as THREE.Mesh).isMesh) {
-              const mesh = obj as THREE.Mesh;
-              const posAttr = mesh.geometry?.attributes?.position;
-              if (mesh.geometry && !smoothed.has(mesh.geometry) && posAttr && posAttr.count <= 4500) {
-                smoothed.add(mesh.geometry);
-                smoothGeometryNormals(mesh.geometry);
-              }
-            }
-          });
+    promise = fetchModelArrayBuffer(resolvedUrl)
+      .then(
+        (arrayBuf) =>
+          new Promise<LoadedFishTemplate>((resolve, reject) => {
+            const basePath = resolvedUrl.slice(0, resolvedUrl.lastIndexOf('/') + 1);
+            loader.parse(
+              arrayBuf,
+              basePath,
+              (gltf) => {
+                // Only run CPU normal welding on low-poly Quaternius meshes — high-poly Mint PBR meshes are already sculpted smooth!
+                const smoothed = new Set<THREE.BufferGeometry>();
+                gltf.scene.traverse((obj) => {
+                  if ((obj as THREE.Mesh).isMesh) {
+                    const mesh = obj as THREE.Mesh;
+                    const posAttr = mesh.geometry?.attributes?.position;
+                    if (mesh.geometry && !smoothed.has(mesh.geometry) && posAttr && posAttr.count <= 4500) {
+                      smoothed.add(mesh.geometry);
+                      smoothGeometryNormals(mesh.geometry);
+                    }
+                  }
+                });
 
-          gltf.scene.updateMatrixWorld(true);
-          const box = new THREE.Box3().setFromObject(gltf.scene);
-          const size = new THREE.Vector3();
-          const center = new THREE.Vector3();
-          box.getSize(size);
-          box.getCenter(center);
-          const maxDim = Math.max(0.001, size.x, size.y, size.z);
-          resolve({
-            gltf,
-            normScale: 1.0 / maxDim,
-            centerOffset: center.negate(),
-            size,
-          } as LoadedFishTemplate);
-        },
-        undefined,
-        (err) => {
-          templateCache.delete(resolvedUrl);
-          reject(err);
-        }
-      );
-    });
+                gltf.scene.updateMatrixWorld(true);
+                const box = new THREE.Box3().setFromObject(gltf.scene);
+                const size = new THREE.Vector3();
+                const center = new THREE.Vector3();
+                box.getSize(size);
+                box.getCenter(center);
+                const maxDim = Math.max(0.001, size.x, size.y, size.z);
+                resolve({
+                  gltf,
+                  normScale: 1.0 / maxDim,
+                  centerOffset: center.negate(),
+                  size,
+                } as LoadedFishTemplate);
+              },
+              reject
+            );
+          })
+      )
+      .catch((err) => {
+        templateCache.delete(resolvedUrl);
+        throw err;
+      });
     templateCache.set(resolvedUrl, promise);
   }
   return promise;

@@ -37,6 +37,7 @@ import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './gam
 import { soundEngine } from './game/audio';
 import {
   DECOR_CATALOG,
+  FISH_CATALOG,
   RARITIES,
   STORAGE_UPGRADES,
   TANK_THEMES,
@@ -2185,7 +2186,19 @@ export default function App() {
         </div>
       )}
 
-      {showLoading && <LoadingScreen durationMs={3000} onDone={() => setShowLoading(false)} />}
+      {showLoading && (
+        <LoadingScreen
+          durationMs={2000}
+          lang={lang}
+          modelFiles={Array.from(
+            new Set([
+              ...save.fish.map((f) => getSpeciesById(f.speciesId).modelFile),
+              ...FISH_CATALOG.map((sp) => sp.modelFile),
+            ])
+          )}
+          onDone={() => setShowLoading(false)}
+        />
+      )}
 
       {(screenState === 'login' || screenState === 'title') && (
         <TitleScreen
