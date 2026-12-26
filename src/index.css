@@ -213,3 +213,21 @@
     animation: none;
   }
 }
+
+/* Trade-up contract animations */
+@keyframes tradeSlotIn {
+  from { transform: scale(0.5); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.trade-slot-in { animation: tradeSlotIn 0.22s cubic-bezier(.2,1.3,.4,1) both; }
+@keyframes tradeRevealPop {
+  0% { transform: scale(0.55) rotate(-6deg); opacity: 0; }
+  60% { transform: scale(1.08) rotate(2deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.trade-reveal-pop { animation: tradeRevealPop 0.55s cubic-bezier(.2,1.4,.4,1) both; }
+@keyframes tradePulse {
+  0%, 100% { opacity: 0.65; transform: scale(0.98); }
+  50% { opacity: 1; transform: scale(1.03); }
+}
+.trade-pulse { animation: tradePulse 0.55s ease-in-out infinite; }

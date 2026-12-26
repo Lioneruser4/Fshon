@@ -1648,7 +1648,6 @@ export default function App() {
       }
       setSave(res.state);
       setSelectedFishUid((prev) => (prev && fishUids.includes(prev) ? null : prev));
-      soundEngine.playHatch();
       showToast(
         `Takas tamamlandı: ${res.species.name} (${formatCoins(res.outputValue)})${
           res.placement === 'storage' ? ' depoya eklendi' : ''

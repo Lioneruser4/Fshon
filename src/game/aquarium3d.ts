@@ -601,9 +601,20 @@ export function createAquarium3D(
   // Clear underwater surround without atmospheric fog
   scene.background = new THREE.Color('#041524');
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  pmrem.dispose();
+  let envTexture: THREE.Texture | null = null;
+  const rebuildEnvironment = () => {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const rt = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      envTexture?.dispose();
+      envTexture = rt.texture;
+      scene.environment = envTexture;
+      pmrem.dispose();
+    } catch {
+      // ignore environment build failure
+    }
+  };
+  rebuildEnvironment();
 
   // Procedural deep-ocean vertical gradient + sunlit surface glow + distant reef silhouettes
   const backdropCanvas = document.createElement('canvas');
@@ -1076,6 +1087,46 @@ export function createAquarium3D(
       renderer.toneMappingExposure = 1.0;
     }
   };
+
+  // WebGL context loss recovery: rebuild env map & recompile materials so fish/decor never stay black.
+  let contextRestoredCount = 0;
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    contextRestoredCount += 1;
+    try {
+      renderer.setPixelRatio(contextRestoredCount > 1 ? 1 : Math.min(getTargetDpr(), 1.25));
+      renderer.setSize(width, height);
+      rebuildEnvironment();
+      applyLightMode(currentLightMode);
+      const refreshTexture = (t: unknown) => {
+        if (t && typeof t === 'object' && 'needsUpdate' in t) {
+          (t as { needsUpdate: boolean }).needsUpdate = true;
+        }
+      };
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          const anyM = m as unknown as Record<string, unknown>;
+          [
+            'map',
+            'normalMap',
+            'roughnessMap',
+            'metalnessMap',
+            'emissiveMap',
+            'aoMap',
+            'alphaMap',
+          ].forEach((key) => refreshTexture(anyM[key]));
+          m.needsUpdate = true;
+        });
+      });
+      backdropTex.needsUpdate = true;
+    } catch {
+      // ignore restore races
+    }
+    lastTime = performance.now();
+  });
 
   // Subtle soft angled volumetric light shafts descending from the water surface
   const rayPlanes: THREE.Mesh[] = [];
@@ -2018,10 +2069,20 @@ export function createAquarium3D(
   const ndc = new THREE.Vector2();
   let downX = 0;
   let downY = 0;
+  let activePointerId: number | null = null;
+  let pointerMoved = false;
+  const TAP_MOVE_LIMIT = 9;
 
   const onPointerDown = (e: PointerEvent) => {
-    downX = e.clientX;
-    downY = e.clientY;
+    if (activePointerId === null) {
+      activePointerId = e.pointerId;
+      downX = e.clientX;
+      downY = e.clientY;
+      pointerMoved = e.pointerType === 'mouse' && e.button !== 0;
+    } else if (activePointerId !== e.pointerId) {
+      // Second finger: pinch / multi-touch is never a point tap.
+      pointerMoved = true;
+    }
 
     if (screenState === 'playing' && decorEditMode) {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -2050,6 +2111,12 @@ export function createAquarium3D(
   };
 
   const onPointerMove = (e: PointerEvent) => {
+    if (
+      e.pointerId === activePointerId &&
+      Math.hypot(e.clientX - downX, e.clientY - downY) > TAP_MOVE_LIMIT
+    ) {
+      pointerMoved = true;
+    }
     if (!draggingDecorId) return;
     const inst = decorMap.get(draggingDecorId);
     if (!inst) return;
@@ -2068,6 +2135,12 @@ export function createAquarium3D(
   };
 
   const onPointerUp = (e: PointerEvent) => {
+    const isCancel = e.type === 'pointercancel';
+    const isActive = activePointerId === e.pointerId;
+    const movedTooFar =
+      pointerMoved || Math.hypot(e.clientX - downX, e.clientY - downY) > TAP_MOVE_LIMIT;
+    if (isActive) activePointerId = null;
+
     if (draggingDecorId) {
       const did = draggingDecorId;
       const inst = decorMap.get(did);
@@ -2080,8 +2153,9 @@ export function createAquarium3D(
       return;
     }
 
+    // Dragging the camera (scroll/pan), pinch or a cancelled pointer is never a tap.
+    if (isCancel || !isActive || movedTooFar) return;
     if (screenState !== 'playing') return;
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
     ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -2097,28 +2171,6 @@ export function createAquarium3D(
         updateDecorRing();
       }
       return;
-    }
-
-    // 0. Water tap wave: ripple effect + scatter nearby fish (breaks up fights!)
-    if (raycaster.ray.intersectPlane(_rayPlane, _hitPoint)) {
-      const wx = _hitPoint.x;
-      const wy = _hitPoint.y + 1.5;
-      spawnRipple(wx, wy, 0);
-      spawnRipple(wx, wy, 0.12);
-      const scatterR = 30;
-      for (let i = 0; i < cachedFishArray.length; i++) {
-        const sim = cachedFishArray[i];
-        const dx = sim.pos.x - wx;
-        const dy = sim.pos.y - wy;
-        if (dx * dx + dy * dy <= scatterR * scatterR) {
-          sim.scatterTimer = Math.max(sim.scatterTimer, 1.5 + Math.random() * 0.7);
-          sim.scatterFrom.set(wx, wy, sim.pos.z);
-          sim.socialMode = 'flee';
-          sim.partnerUid = null;
-          sim.socialTimer = 0;
-          sim.restTimer = 0;
-        }
-      }
     }
 
     // 1. Half-eaten carcasses (trash discard) — disabled in view-only visitor mode
@@ -2169,14 +2221,33 @@ export function createAquarium3D(
       }
     }
 
-    // 4. Water tap -> drop currently selected food (disabled in view-only visitor mode)
-    if (!visitorMode && raycaster.ray.intersectPlane(_rayPlane, _hitPoint)) {
+    // 4. Empty-water point tap: feed drop (no wave) OR wave ripple + fish scatter
+    if (raycaster.ray.intersectPlane(_rayPlane, _hitPoint)) {
       const tx = THREE.MathUtils.clamp(_hitPoint.x, BOUNDS.minX + 1.5, BOUNDS.maxX - 1.5);
-      const ty = THREE.MathUtils.clamp(_hitPoint.y + 1.5, 4, BOUNDS.maxY - 0.3);
-      const tz = 0;
-      const usedFoodId = callbacks.onWaterTapFeed(tx, ty, tz);
-      if (usedFoodId) {
-        dropFood(usedFoodId, tx, ty, tz);
+      const wy = _hitPoint.y + 1.5;
+      const ty = THREE.MathUtils.clamp(wy, 4, BOUNDS.maxY - 0.3);
+      // Feed mode: tapping water only drops food. Never create a wave while feeding.
+      if (!visitorMode && feedModeActive) {
+        const usedFoodId = callbacks.onWaterTapFeed(tx, ty, 0);
+        if (usedFoodId) dropFood(usedFoodId, tx, ty, 0);
+        return;
+      }
+      // Clean single point tap on empty water: expanding ripple wave + scatter nearby fish.
+      spawnRipple(tx, wy, 0);
+      spawnRipple(tx, wy, 0.12);
+      const scatterR = 30;
+      for (let i = 0; i < cachedFishArray.length; i++) {
+        const sim = cachedFishArray[i];
+        const dx = sim.pos.x - tx;
+        const dy = sim.pos.y - wy;
+        if (dx * dx + dy * dy <= scatterR * scatterR) {
+          sim.scatterTimer = Math.max(sim.scatterTimer, 1.5 + Math.random() * 0.7);
+          sim.scatterFrom.set(tx, wy, sim.pos.z);
+          sim.socialMode = 'flee';
+          sim.partnerUid = null;
+          sim.socialTimer = 0;
+          sim.restTimer = 0;
+        }
       }
     }
   };
@@ -3077,8 +3148,21 @@ export function createAquarium3D(
     setQualityMode(mode) {
       currentQualityMode = mode;
       renderer.setPixelRatio(getTargetDpr());
-      renderer.shadowMap.enabled = !isSoftwareGl && mode !== 'low' && !isMobileDevice;
+      const nextShadows = !isSoftwareGl && mode !== 'low' && !isMobileDevice;
+      const shadowsChanged = renderer.shadowMap.enabled !== nextShadows;
+      renderer.shadowMap.enabled = nextShadows;
       renderer.setSize(width, height);
+      if (shadowsChanged) {
+        // Shadow toggle changes shader programs; without recompile materials can glitch/black out.
+        scene.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => {
+            if (m) m.needsUpdate = true;
+          });
+        });
+      }
     },
     setVisitorMode(enabled) {
       visitorMode = enabled;

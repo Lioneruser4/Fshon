@@ -66,17 +66,16 @@ import {
   getFishSellValue,
   getSpeciesDropChanceAnyCase,
   getUpgradeLevel,
-  getTradeUpValueRange,
   getUpgradeNextPrice,
   hasVariableCasePrice,
   isMarketOnlyFish,
   isMarketOnlySpecies,
-  TRADE_UP_TIERS,
   type TradeUpResult,
 } from '../game/rules';
 import { DockTab, GameSaveData, OwnedFish, UpgradeTrackId } from '../game/types';
 import { soundEngine } from '../game/audio';
 import { CaseSvg, CoinSvg, DecorPreviewIcon, EggSvg, FishPreviewIcon } from './FishPreviewIcon';
+import { TradeTab } from './TradeTab';
 
 interface HudAndDockProps {
   save: GameSaveData;
@@ -198,9 +197,6 @@ export function HudAndDock({
   const [inventoryView, setInventoryView] = useState<'tank' | 'storage'>('tank');
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [marketView, setMarketView] = useState<'fish' | 'foods'>('fish');
-  const [tradeRarity, setTradeRarity] = useState<'rare' | 'epic'>('rare');
-  const [tradeSelected, setTradeSelected] = useState<string[]>([]);
-  const [tradeResult, setTradeResult] = useState<Extract<TradeUpResult, { ok: true }> | null>(null);
   const t = getText(lang);
   const tankTier = getTankTier(save.tankLevel);
   const nextTankTier = TANK_UPGRADES.find((tier) => tier.level === tankTier.level + 1) ?? null;
@@ -225,16 +221,6 @@ export function HudAndDock({
   const rarePlusCount = sortedFishByValue.filter((row) => row.species.rarity === 'gold' || row.species.rarity === 'legendary').length;
   const sharkCount = sortedFishByValue.filter((row) => row.species.isShark).length;
   const ownedThemeSet = new Set(save.ownedThemeIds ?? ['ocean_blue']);
-  const tradePool = [...save.fish, ...storedFishList].filter((f) => {
-    if (f.source === 'starter') return false;
-    return getSpeciesById(f.speciesId).rarity === TRADE_UP_TIERS[tradeRarity].inputRarity;
-  });
-  const tradeSelectedValid = tradeSelected.filter((uid) => tradePool.some((f) => f.uid === uid));
-  const tradeTotal = tradeSelectedValid.reduce((sum, uid) => {
-    const found = tradePool.find((x) => x.uid === uid);
-    return sum + (found ? getFishSellValue(found) : 0);
-  }, 0);
-  const tradeRange = getTradeUpValueRange(tradeTotal);
 
   return (
     <div className="hud-safe-shell fixed inset-0 z-10 pointer-events-none flex flex-col justify-between">
@@ -1149,191 +1135,7 @@ export function HudAndDock({
               )}
 
               {/* TRADE-UP TAB: 5 same-rarity fish -> 1 next-rarity fish */}
-              {activeTab === 'trade' && (
-                <div className="space-y-3">
-                  <div className="rounded-xl p-2.5 border border-amber-300/35 bg-amber-400/10 text-[11px] text-sky-100/90">
-                    {lang === 'en'
-                      ? 'Trade 5 fish of the same rarity for 1 fish of the next rarity. Result value is based on the total value of the 5 fish: usually ~70-85%, sometimes 100-120%, very rarely 150%. Starter fish cannot be traded.'
-                      : lang === 'az'
-                      ? 'Eyni nadirlikdə 5 balığı növbəti nadirlikdə 1 balığa dəyiş. Nəticənin dəyəri 5 balığın ümumi dəyərinə görədir: adətən ~70-85%, bəzən 100-120%, çox nadir hallarda 150%. Başlanğıc balıqlar dəyişdirilə bilməz.'
-                      : 'Aynı nadirlikte 5 balığı bir üst nadirlikte 1 balıkla değiştir. Sonucun değeri 5 balığın toplam değerine göre belirlenir: genelde ~%70-85, bazen %100-120, çok nadiren %150. Başlangıç balıkları takas edilemez.'}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {(['rare', 'epic'] as const).map((tierId) => {
-                      const tier = TRADE_UP_TIERS[tierId];
-                      const active = tradeRarity === tierId;
-                      return (
-                        <button
-                          key={tierId}
-                          type="button"
-                          data-testid={`trade-tier-${tierId}`}
-                          onClick={() => {
-                            soundEngine.playTap();
-                            setTradeRarity(tierId);
-                            setTradeSelected([]);
-                            setTradeResult(null);
-                          }}
-                          className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer border transition-all"
-                          style={{
-                            backgroundColor: active ? '#f5b727' : 'rgba(255,255,255,0.08)',
-                            borderColor: active ? '#fef08a' : 'rgba(186,230,253,0.25)',
-                            color: active ? '#041824' : '#e0f2fe',
-                          }}
-                        >
-                          {rarityLabel(tier.inputRarity, lang)} → {rarityLabel(tier.outputRarity, lang)}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {tradeResult && (
-                    <div className="rounded-xl p-3 border border-[#4ade80]/50 bg-[#052e1b]/70 flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold text-[#86efac] uppercase tracking-wide">
-                          {lang === 'en' ? 'Trade result' : lang === 'az' ? 'Dəyişmə nəticəsi' : 'Takas sonucu'}
-                        </div>
-                        <div className="font-display font-extrabold text-sm text-white truncate">
-                          {tradeResult.species.name}{' '}
-                          <span style={{ color: RARITIES[tradeResult.species.rarity].color }}>
-                            ({rarityLabel(tradeResult.species.rarity, lang)})
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-mono-num text-sky-100/85">
-                          {lang === 'en' ? 'Value' : 'Değer'}:{' '}
-                          <strong className="text-[#fde047]">{formatCoins(tradeResult.outputValue)}</strong>
-                          {' · '}
-                          {tradeResult.outputValue >= tradeResult.inputTotal ? '+' : ''}
-                          {Math.round((tradeResult.outputValue / Math.max(1, tradeResult.inputTotal) - 1) * 100)}%
-                          {tradeResult.placement === 'storage'
-                            ? ` · ${lang === 'en' ? 'Stored' : lang === 'az' ? 'Anbara' : 'Depoya'} eklendi`
-                            : ''}
-                        </div>
-                      </div>
-                      <FishPreviewIcon species={tradeResult.species} className="w-20 h-13 shrink-0" />
-                      <button
-                        type="button"
-                        onClick={() => setTradeResult(null)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-[#041824] bg-[#4ade80] cursor-pointer"
-                      >
-                        {lang === 'en' ? 'OK' : 'Tamam'}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="rounded-xl p-2.5 border border-sky-200/20 bg-[#0b273c]/80 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-bold text-sky-100">
-                      {lang === 'en' ? 'Selected' : lang === 'az' ? 'Seçilib' : 'Seçili'}: {tradeSelectedValid.length}/5
-                      {tradeTotal > 0 && (
-                        <span className="ml-2 font-mono-num text-[#fde047]">
-                          {lang === 'en' ? 'Total' : 'Toplam'}: {formatCoins(tradeTotal)}
-                          <span className="text-sky-200/80">
-                            {' · '}
-                            {lang === 'en' ? 'Possible result' : 'Olası sonuç'}: {formatCoins(tradeRange.min)} – {formatCoins(tradeRange.max)}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="trade-submit-btn"
-                      disabled={tradeSelectedValid.length !== 5}
-                      onClick={() => {
-                        const res = onTradeUp(tradeSelectedValid);
-                        if (res.ok) {
-                          setTradeSelected([]);
-                          setTradeResult(res);
-                        }
-                      }}
-                      className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      style={{
-                        backgroundColor: tradeSelectedValid.length === 5 ? '#f5b727' : 'rgba(148,163,184,0.25)',
-                        color: tradeSelectedValid.length === 5 ? '#041824' : '#cbd5e1',
-                      }}
-                    >
-                      {lang === 'en' ? 'Trade (5 → 1)' : lang === 'az' ? 'Dəyiş (5 → 1)' : 'Takas Et (5 → 1)'}
-                    </button>
-                  </div>
-
-                  {tradePool.length < 5 ? (
-                    <div className="rounded-xl p-4 text-center text-xs text-sky-100/75 border border-sky-200/15 bg-[#0b273c]/60">
-                      {lang === 'en'
-                        ? `You need at least 5 ${rarityLabel(TRADE_UP_TIERS[tradeRarity].inputRarity, lang)} fish to trade.`
-                        : lang === 'az'
-                        ? `Dəyişmək üçün ən azı 5 ${rarityLabel(TRADE_UP_TIERS[tradeRarity].inputRarity, lang)} balıq lazımdır.`
-                        : `Takas için en az 5 ${rarityLabel(TRADE_UP_TIERS[tradeRarity].inputRarity, lang)} balık gerekir.`}
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {tradePool.map((fish) => {
-                        const sp = getSpeciesById(fish.speciesId);
-                        const r = RARITIES[sp.rarity];
-                        const value = getFishSellValue(fish);
-                        const selected = tradeSelectedValid.includes(fish.uid);
-                        const inTank = save.fish.some((f) => f.uid === fish.uid);
-                        const full = tradeSelectedValid.length >= 5 && !selected;
-                        return (
-                          <button
-                            key={fish.uid}
-                            type="button"
-                            disabled={full}
-                            onClick={() => {
-                              soundEngine.playTap();
-                              setTradeResult(null);
-                              setTradeSelected((prev) => {
-                                const validPrev = prev.filter((uid) => tradePool.some((f) => f.uid === uid));
-                                if (validPrev.includes(fish.uid)) return validPrev.filter((uid) => uid !== fish.uid);
-                                if (validPrev.length >= 5) return validPrev;
-                                return [...validPrev, fish.uid];
-                              });
-                            }}
-                            className="rounded-xl p-2.5 border flex items-center justify-between gap-2 text-left cursor-pointer transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                            style={{
-                              backgroundColor: selected ? 'rgba(34, 80, 60, 0.95)' : 'rgba(11, 36, 54, 0.92)',
-                              borderColor: selected ? '#4ade80' : r.borderTint,
-                              boxShadow: selected ? '0 0 0 2px #4ade80' : 'none',
-                            }}
-                          >
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-semibold" style={{ color: r.color }}>
-                                {rarityLabel(sp.rarity, lang)}
-                              </div>
-                              <div className="font-display font-bold text-sm text-white truncate">{sp.name}</div>
-                              <div className="text-[11px] font-mono-num text-[#fde047]">
-                                {formatCoins(value)}
-                                <span className="text-sky-200/70">
-                                  {' · '}
-                                  {inTank
-                                    ? lang === 'en'
-                                      ? 'Tank'
-                                      : lang === 'az'
-                                      ? 'Akvarium'
-                                      : 'Tank'
-                                    : lang === 'en'
-                                    ? 'Storage'
-                                    : lang === 'az'
-                                    ? 'Anbar'
-                                    : 'Depo'}
-                                </span>
-                              </div>
-                            </div>
-                            <span
-                              className="w-5 h-5 rounded-md shrink-0 flex items-center justify-center border text-[11px] font-bold"
-                              style={{
-                                borderColor: selected ? '#4ade80' : '#64748b',
-                                backgroundColor: selected ? '#4ade80' : 'transparent',
-                                color: '#041824',
-                              }}
-                            >
-                              {selected ? '✓' : ''}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+              {activeTab === 'trade' && <TradeTab save={save} lang={lang} onTradeUp={onTradeUp} />}
 
               {/* DECORATIONS + TANK SIZE UPGRADE TAB (with Real 3D Preview Images!) */}
               {activeTab === 'decor' && (

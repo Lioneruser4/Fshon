@@ -1,10 +1,12 @@
 import { assetUrl } from './paths';
 import { RarityId } from './types';
 
-type SoundKey = 'feed_plop';
+type SoundKey = 'feed_plop' | 'shock' | 'trade_up';
 
 const SOUND_FILES: Record<SoundKey, string> = {
   feed_plop: 'audio/feed_plop.mp3',
+  shock: 'audio/shock.mp3',
+  trade_up: 'audio/trade_up.mp3',
 };
 
 /**
@@ -354,7 +356,19 @@ class AquariumAudio {
     }
   }
 
-  public playCaseReveal(_rarity: RarityId, _itemValue = 0): void {}
+  public playCaseReveal(rarity: RarityId, _itemValue = 0): void {
+    // Shock impact when a purple (epic) or red (legendary) fish drops from a case.
+    if (rarity === 'epic' || rarity === 'legendary') {
+      this.playBuffer('shock', 0.72, rarity === 'legendary' ? 0.92 : 1);
+    } else if (rarity === 'gold') {
+      this.playBuffer('shock', 0.78, 0.88);
+      this.playCasinoBellChord('gold');
+    }
+  }
+
+  public playTradeComplete(): void {
+    this.playBuffer('trade_up', 0.7, 1);
+  }
 
   public playBite(): void {}
 
