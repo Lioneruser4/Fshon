@@ -2831,7 +2831,7 @@ export default function App() {
       {/* Incoming Raid Attack Banner */}
       {save.pendingRaidReport && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-[68] w-[94vw] max-w-md rounded-2xl border-2 border-red-400/80 bg-[#2a0c16] px-4 py-3.5 raid-banner-in"
+          className="fixed left-1/2 z-[68] w-[94vw] max-w-md rounded-2xl border-2 border-red-400/80 bg-[#2a0c16] px-4 py-3.5 raid-banner-in"
           style={{
             top: 'max(14px, calc(env(safe-area-inset-top) + 10px), calc(var(--tg-top-inset, 0px) + 10px))',
             boxShadow: '0 16px 38px rgba(0,0,0,0.7), inset 0 1px 0 rgba(254,202,202,0.18)',
