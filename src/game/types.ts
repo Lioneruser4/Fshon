@@ -53,7 +53,7 @@ export interface FishSpecies {
   buyPrice: number;
   sellPrice: number; // Base sell price at growth 1.0
   eggValue: number;
-  starvationHours: number; // 12h common, 24h rare, 48h epic, 60h legendary, 72h gold
+  starvationHours: number; // 24h for all fish (tank fish die if not fed within 24h)
   maxHp: number;
   attackDamage: number; // Only sharks deal damage
   eggIntervalSec: number;

@@ -2297,7 +2297,7 @@ export function createAquarium3D(
       pearlSpawnTimer -= dt;
       if (pearlSpawnTimer <= 0) {
         spawnTreasurePearl();
-        pearlSpawnTimer = 14 + Math.random() * 10;
+        pearlSpawnTimer = 60 + Math.random() * 60;
       }
     }
     for (let i = pearls.length - 1; i >= 0; i--) {

@@ -91,7 +91,7 @@ function SharkEscapeGame({
 
   const finishGame = () => {
     const s = stateRef.current;
-    const cash = Math.max(45, Math.min(3200, Math.round(s.score * 1.45)));
+    const cash = Math.max(15, Math.min(450, Math.round(s.score * 0.3)));
     const food = s.score >= 220 ? 4 : s.score >= 120 ? 2 : s.score >= 55 ? 1 : 0;
     setFinalResult({ score: s.score, cash, food });
     setPhase('done');
@@ -795,7 +795,7 @@ function FishingTimingGame({
       setFeedback({ text: L('KAÇTI!', 'QAÇDI!', 'MISSED!'), color: '#fda4af' });
       soundEngine.playBite();
       if (a.castsLeft <= 0) {
-        const cash = Math.max(40, Math.min(3500, Math.round(a.score * 1.15)));
+        const cash = Math.max(15, Math.min(500, Math.round(a.score * 0.25)));
         const food = a.caught >= 8 ? 4 : a.caught >= 4 ? 2 : a.caught >= 2 ? 1 : 0;
         setFinalResult({ score: a.score, cash, food, caught: a.caught });
         setPhase('done');

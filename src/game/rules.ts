@@ -609,7 +609,7 @@ export function createFishInstance(
   speciesId: string,
   source: OwnedFish['source'],
   rng: () => number = Math.random,
-  initialHunger = 88
+  initialHunger = 100
 ): OwnedFish {
   const species = getSpeciesById(speciesId);
   const now = Date.now();
@@ -740,8 +740,8 @@ export function pickSharkTarget(
 }
 
 /**
- * Real-time elapsed hunger drain based on rarity lifespan:
- * common = 12h, rare = 24h, epic = 48h, legendary = 60h, gold = 72h.
+ * Real-time elapsed hunger drain: every fish in the tank starves to 0 in 24h
+ * (starvationHours = 24 for all species). Fish in storage (storedFish) do not starve.
  * Starved fish become persistent carcasses floating in water until tapped to discard.
  */
 export function applyRealTimeElapsed(
@@ -774,7 +774,7 @@ export function applyRealTimeElapsed(
 
   const autoFeedLvl = getUpgradeLevel(state, 'autoFeed');
   const hasStockedFood = Object.values(state.foodInventory ?? {}).some((q) => q > 0);
-  const hungerDrainMult = hasStockedFood && autoFeedLvl > 0 ? Math.max(0.25, 1 - autoFeedLvl * 0.15) : 1;
+  const hungerDrainMult = hasStockedFood && autoFeedLvl > 0 ? Math.max(0.5, 1 - autoFeedLvl * 0.10) : 1;
   const eggBoostLvl = getUpgradeLevel(state, 'eggBoost');
   const eggIntervalMult = Math.max(0.75, 1 - eggBoostLvl * 0.04);
   const growthBoostLvl = getUpgradeLevel(state, 'growthBoost');
@@ -1740,8 +1740,8 @@ export function getAquariumIncomePerMinute(state: GameSaveData): number {
   if (state.fish.length === 0) return 0;
   const fishValue = state.fish.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const filterMult = 1 + getUpgradeLevel(state, 'filter') * 0.35;
-  // Dengeli pasif gelir: oyunculara keyifli kazanç sağlar, filtre yükseltmesiyle büyür.
-  return Math.max(14, Math.round(fishValue * 0.011 * filterMult));
+  // Düşük pasif gelir: 2 saatte bir toplanır, filtre yükseltmesiyle büyür.
+  return Math.max(4, Math.round(fishValue * 0.00015 * filterMult));
 }
 
 export function getPendingPassiveIncome(state: GameSaveData, nowMs = Date.now()): number {
@@ -1750,7 +1750,7 @@ export function getPendingPassiveIncome(state: GameSaveData, nowMs = Date.now())
   const lastClaim = typeof state.lastIncomeClaimAt === 'number' && Number.isFinite(state.lastIncomeClaimAt)
     ? state.lastIncomeClaimAt
     : nowMs;
-  const elapsedMin = Math.max(0, Math.min(24 * 60, (nowMs - lastClaim) / 60000));
+  const elapsedMin = Math.max(0, Math.min(120, (nowMs - lastClaim) / 60000));
   return Math.floor(elapsedMin * ratePerMin);
 }
 
@@ -1929,9 +1929,9 @@ export function claimDailyMission(
 export function getTreasurePearlValue(state: GameSaveData, rng: () => number = Math.random): number {
   const fishValue = state.fish.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const pearlMult = 1 + getUpgradeLevel(state, 'pearlBoost') * 0.5;
-  const base = Math.max(120, Math.min(2_500_000, Math.round((fishValue * 0.036 + state.tankLevel * 85) * pearlMult)));
+  const base = Math.max(10, Math.min(15_000, Math.round((fishValue * 0.0005 + state.tankLevel * 4) * pearlMult)));
   const roll = 0.8 + rng() * 0.9;
-  return Math.max(90, Math.round(base * roll));
+  return Math.max(8, Math.round(base * roll));
 }
 
 // ============================================================================

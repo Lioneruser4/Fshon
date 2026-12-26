@@ -90,7 +90,7 @@ export function StarCatchModal({ lang = 'tr', onComplete, onBack, onClose }: Sta
 
   const endGame = () => {
     const s = stateRef.current;
-    const cash = Math.max(40, Math.min(3200, Math.round(s.score * 1.1)));
+    const cash = Math.max(15, Math.min(450, Math.round(s.score * 0.22)));
     const food = s.score >= 300 ? 4 : s.score >= 160 ? 2 : s.score >= 70 ? 1 : 0;
     setFinalResult({ score: s.score, cash, food, caught: s.caught });
     setPhase('done');
