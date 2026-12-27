@@ -177,14 +177,14 @@ function computeSyncFingerprint(s: GameSaveData): string {
     f: s.fish.map((x) => [
       x.uid,
       x.speciesId,
-      Number(x.growth.toFixed(3)),
+      Number(x.growth.toFixed(4)),
       x.source ?? 'shop',
-      Math.round(x.hunger),
+      Math.round(x.hunger * 10) / 10,
       Math.round(x.hp),
       Math.round((x.lastEggAt ?? 0) / 60000),
     ]),
     eg: s.eggs.filter((e) => !e.collected).map((e) => e.uid),
-    sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(3)), x.source ?? 'shop']),
+    sf: (s.storedFish ?? []).map((x) => [x.uid, x.speciesId, Number(x.growth.toFixed(4)), x.source ?? 'shop']),
     pf: (s.pendingFish ?? []).map((x) => [x.uid, x.speciesId, x.rolledSellPrice ?? 0]),
     u: s.upgrades ?? {},
     ww: s.wheelWindowStartAt ?? 0,
@@ -648,7 +648,7 @@ export default function App() {
       void saveOnlinePlayerState(onlineUid, latest).catch((err) => {
         console.error('Cloud sync error:', err);
       });
-    }, 4000);
+    }, 2000);
     return () => window.clearTimeout(timer);
   }, [onlineUid, save, visitingSave]);
 

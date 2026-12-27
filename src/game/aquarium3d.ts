@@ -2448,7 +2448,7 @@ export function createAquarium3D(
       if (sim.data.uid === selectedFishUid) selectedSim = sim;
 
       // Smooth visual growth transition when eating rarer food!
-      if (sim.rig && Math.abs(sim.currentGrowth - sim.data.growth) > 0.005) {
+      if (sim.rig && Math.abs(sim.currentGrowth - sim.data.growth) > 0.001) {
         sim.currentGrowth = THREE.MathUtils.lerp(sim.currentGrowth, sim.data.growth, Math.min(1, dt * 4));
         sim.rig.root.scale.setScalar(sim.currentGrowth);
         sim.hitMesh.scale.setScalar(Math.max(1.5, sp.scale * 1.35 * sim.currentGrowth));

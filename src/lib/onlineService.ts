@@ -24,6 +24,7 @@ import {
   MarketOfferDoc,
 } from '../game/onlineTypes';
 import {
+  BABY_START_GROWTH,
   BASE_FRIEND_SLOTS,
   FRIEND_SLOT_STEP,
   applyIncomingRaidReport,
@@ -179,9 +180,9 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
     nickname: f.nickname && f.nickname !== sp.name ? f.nickname.slice(0, 24) : '',
     acquiredAt: Math.round(f.acquiredAt || Date.now()),
     source: f.source ?? 'shop',
-    growth: Math.round((f.growth ?? 1) * 100) / 100,
+    growth: Math.round((f.growth ?? BABY_START_GROWTH) * 10000) / 10000,
     hueShift: Math.round((f.hueShift ?? 0) * 100) / 100,
-    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100))),
+    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100)) * 10) / 10,
     hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
   };
   if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {
@@ -198,7 +199,7 @@ function expandFishFromCloud(raw: OwnedFish): OwnedFish {
     nickname: raw.nickname && raw.nickname.trim() ? raw.nickname : sp.name,
     acquiredAt: typeof raw.acquiredAt === 'number' ? raw.acquiredAt : Date.now(),
     source: raw.source ?? 'shop',
-    growth: typeof raw.growth === 'number' ? raw.growth : 1,
+    growth: typeof raw.growth === 'number' && Number.isFinite(raw.growth) ? raw.growth : BABY_START_GROWTH,
     hueShift: typeof raw.hueShift === 'number' ? raw.hueShift : 0,
     hunger: typeof raw.hunger === 'number' ? raw.hunger : 100,
     hp: typeof raw.hp === 'number' ? raw.hp : sp.maxHp,
@@ -460,15 +461,33 @@ export function mergeOnlineDocIntoSave(
     cloudUpdatedMs > 0 &&
     options.localTickAt > cloudUpdatedMs;
 
+  const localFishByUid = new Map(base.fish.map((f) => [f.uid, f]));
   const fish = keepLocalProgress
     ? base.fish
     : Array.isArray(onlineData.fish)
-    ? (onlineData.fish as OwnedFish[]).map(expandFishFromCloud)
+    ? (onlineData.fish as OwnedFish[]).map((raw) => {
+        const exp = expandFishFromCloud(raw);
+        const local = localFishByUid.get(exp.uid);
+        if (!local) return exp;
+        return {
+          ...exp,
+          growth: Math.max(exp.growth, local.growth),
+        };
+      })
     : base.fish;
+  const localStoredByUid = new Map((base.storedFish ?? []).map((f) => [f.uid, f]));
   const storedFish = keepLocalProgress
     ? base.storedFish ?? []
     : Array.isArray(onlineData.storedFish)
-    ? (onlineData.storedFish as OwnedFish[]).map(expandFishFromCloud)
+    ? (onlineData.storedFish as OwnedFish[]).map((raw) => {
+        const exp = expandFishFromCloud(raw);
+        const local = localStoredByUid.get(exp.uid);
+        if (!local) return exp;
+        return {
+          ...exp,
+          growth: Math.max(exp.growth, local.growth),
+        };
+      })
     : base.storedFish ?? [];
   const telegramId = typeof onlineData.telegramId === 'string' ? onlineData.telegramId : base.profile?.telegramId;
   const telegramUsername =
@@ -2341,7 +2360,7 @@ export async function adminSendFish(
     nickname: sp.name,
     acquiredAt: Date.now(),
     source: 'case',
-    growth: 1.05,
+    growth: BABY_START_GROWTH,
     hueShift: 0,
     hunger: 100,
     hp: sp.maxHp,

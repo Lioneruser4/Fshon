@@ -17,6 +17,7 @@ import {
   getCaseById,
   getDecorById,
   getFoodById,
+  getFishStarvationHours,
   getSpeciesById,
   getStorageTier,
   getTankThemeById,
@@ -49,11 +50,11 @@ export const MAX_STORED_FISH = 1000; // Hard upper cap (storage level 10)
 export const MAX_TANK_EGGS = 24;
 export const MAX_COLLECTED_EGGS = 100;
 export const MAX_TANK_CARCASSES = 18;
-export const MIN_FISH_GROWTH = 0.42; // Small baby (yavru) starting scale
-export const BABY_START_GROWTH = 0.42;
-export const ADULT_FISH_GROWTH = 1.0; // Full adult scale after 3 days (72h)
-export const FULL_GROWTH_HOURS = 72; // 3 real days
-export const MAX_FISH_GROWTH = 1.35; // Slight trophy growth beyond adult
+export const MIN_FISH_GROWTH = 0.30; // Small baby (yavru) minimum scale
+export const BABY_START_GROWTH = 0.32; // Newly acquired fish start visibly small
+export const ADULT_FISH_GROWTH = 1.0; // Adult milestone scale
+export const FULL_GROWTH_HOURS = 72; // 3 real days to reach max size
+export const MAX_FISH_GROWTH = 1.35; // Max full-grown trophy size (reached in 3 days)
 export const ROULETTE_LENGTH = 24;
 export const ROULETTE_WINNER_INDEX = 18;
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -795,7 +796,7 @@ export function applyRealTimeElapsed(
 
   const autoFeedLvl = getUpgradeLevel(state, 'autoFeed');
   const hasStockedFood = Object.values(state.foodInventory ?? {}).some((q) => q > 0);
-  const hungerDrainMult = hasStockedFood && autoFeedLvl > 0 ? Math.max(0.5, 1 - autoFeedLvl * 0.10) : 1;
+  const hungerDrainMult = hasStockedFood && autoFeedLvl > 0 ? Math.max(0.75, 1 - autoFeedLvl * 0.05) : 1;
   const eggBoostLvl = getUpgradeLevel(state, 'eggBoost');
   const eggIntervalMult = Math.max(0.75, 1 - eggBoostLvl * 0.04);
   const growthBoostLvl = getUpgradeLevel(state, 'growthBoost');
@@ -803,7 +804,8 @@ export function applyRealTimeElapsed(
 
   for (const fish of state.fish) {
     const sp = getSpeciesById(fish.speciesId);
-    const drain = (100 / Math.max(1, sp.starvationHours)) * elapsedHours * hungerDrainMult;
+    const starvationHours = getFishStarvationHours(sp);
+    const drain = (100 / Math.max(1, starvationHours)) * elapsedHours * hungerDrainMult;
     const nextHunger = Math.max(0, fish.hunger - drain);
     if (nextHunger <= 0) {
       starved.push({ ...fish, hunger: 0 });
@@ -838,13 +840,13 @@ export function applyRealTimeElapsed(
         ? Math.min(sp.maxHp, Number((fish.hp + elapsedHours * 18).toFixed(1)))
         : fish.hp;
 
-    // Natural 3-day (72h) growth curve from baby (0.42) to full adult (1.00) while alive & fed
-    const baseGrowthPerHour = (ADULT_FISH_GROWTH - BABY_START_GROWTH) / FULL_GROWTH_HOURS;
+    // Natural 3-day (72h) growth curve from small baby (0.32) to max size (1.35) while alive & fed
+    const baseGrowthPerHour = (MAX_FISH_GROWTH - BABY_START_GROWTH) / FULL_GROWTH_HOURS;
     const growthBoostMult = 1 + growthBoostLvl * 0.15;
     let nextGrowth = fish.growth;
-    if (nextHunger >= 20 && nextGrowth < ADULT_FISH_GROWTH) {
+    if (nextHunger >= 15 && nextGrowth < MAX_FISH_GROWTH) {
       nextGrowth = Math.min(
-        ADULT_FISH_GROWTH,
+        MAX_FISH_GROWTH,
         Number((nextGrowth + baseGrowthPerHour * elapsedHours * growthBoostMult).toFixed(4))
       );
     }
@@ -2307,11 +2309,8 @@ export function createTradeUp(
   const species = bandPool[Math.min(bandPool.length - 1, Math.floor(rng() * bandPool.length))];
 
   const baseFish = createFishInstance(species.id, 'trade', rng);
-  const ratioGrowth = Math.pow(outputValue / Math.max(1, species.sellPrice), 1 / 1.3);
-  const growth = Math.max(MIN_FISH_GROWTH, Math.min(MAX_FISH_GROWTH, Number(ratioGrowth.toFixed(3))));
   const newFish: OwnedFish = {
     ...baseFish,
-    growth,
     tradeValue: outputValue,
   };
 
