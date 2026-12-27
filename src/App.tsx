@@ -2295,11 +2295,7 @@ export default function App() {
             balance: cur.balance + amt,
             bestDropValue: Math.max(cur.bestDropValue, amt),
           };
-          showToast(
-            res.isPityWin
-              ? `Kayıp Koruması! +${formatCoins(amt)} kazandın!`
-              : `Balık Çarkı: +${formatCoins(amt)}!`
-          );
+          showToast(`Balık Çarkı: +${formatCoins(amt)}!`);
         }
       } else if (w.kind === 'food' && w.foodId) {
         const f = getFoodById(w.foodId);

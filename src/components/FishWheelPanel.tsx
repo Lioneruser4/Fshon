@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Ban, FastForward, Fish, HelpCircle, ShieldCheck, Sparkles } from 'lucide-react';
+import { Ban, FastForward, Fish, HelpCircle, Sparkles } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { RARITIES, formatCoins, getFoodById, getSpeciesById } from '../game/catalog';
 import {
@@ -284,55 +284,34 @@ export function FishWheelPanel({
   const displayItems = activeResult ? activeResult.strip : idlePreview;
   const isRevealed = phase === 'revealed';
   const canSpin = phase !== 'spinning' && balance >= FISH_WHEEL_COST;
-  const lossPct = Math.min(100, Math.round((pity.loss / pity.lossCap) * 100));
   const winner = activeResult?.winner ?? null;
   const winnerRarity = winner ? RARITIES[winner.rarity] ?? RARITIES.common : RARITIES.common;
 
   return (
     <div className="w-full space-y-4">
-      {/* Top Info + Pity Guarantee */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <div className="rounded-2xl border border-[#fde047]/35 bg-[#092438] px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <div>
-            <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-200/80">
-              {L('Çevirme Ücreti', 'Fırlatma Qiyməti', 'Spin Cost')}
-            </div>
-            <div className="font-mono-num font-extrabold text-lg text-[#fde047]">
-              {formatCoins(FISH_WHEEL_COST)}
-            </div>
+      {/* Top Info */}
+      <div className="rounded-2xl border border-[#fde047]/35 bg-[#092438] px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <div>
+          <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-200/80">
+            {L('Çevirme Ücreti', 'Fırlatma Qiyməti', 'Spin Cost')}
           </div>
-          <button
-            type="button"
-            disabled={phase === 'spinning'}
-            onClick={() => setFastMode((v) => !v)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
-              fastMode
-                ? 'bg-sky-400 border-sky-200 text-[#041824]'
-                : 'bg-white/6 border-white/15 text-sky-100'
-            }`}
-          >
-            <FastForward className="w-3.5 h-3.5" />
-            {L('Hızlı', 'Sürətli', 'Fast')}
-          </button>
-        </div>
-
-        <div className="rounded-2xl border border-emerald-400/35 bg-[#07262d] px-3.5 py-2.5 space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-200">
-            <span className="inline-flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {L('Şans Koruması ($50K Garanti)', 'Şans Qoruması ($50K Zəmanət)', 'Pity Shield ($50K Guarantee)')}
-            </span>
-            <span className="font-mono-num">
-              {formatCoins(pity.loss)} / {formatCoins(pity.lossCap)}
-            </span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-black/40 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-emerald-400 to-amber-300 transition-all"
-              style={{ width: `${lossPct}%` }}
-            />
+          <div className="font-mono-num font-extrabold text-lg text-[#fde047]">
+            {formatCoins(FISH_WHEEL_COST)}
           </div>
         </div>
+        <button
+          type="button"
+          disabled={phase === 'spinning'}
+          onClick={() => setFastMode((v) => !v)}
+          className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+            fastMode
+              ? 'bg-sky-400 border-sky-200 text-[#041824]'
+              : 'bg-white/6 border-white/15 text-sky-100'
+          }`}
+        >
+          <FastForward className="w-3.5 h-3.5" />
+          {L('Hızlı', 'Sürətli', 'Fast')}
+        </button>
       </div>
 
       {/* Wide CS:GO-style Horizontal Strip (5–6 big cards visible!) */}
@@ -386,9 +365,7 @@ export function FishWheelPanel({
           }}
         >
           <div className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: winner.kind === 'empty' ? '#cbd5e1' : winnerRarity.color }}>
-            {activeResult.isPityWin
-              ? L('★ ŞANS KORUMASI ÖDÜLÜ! ★', '★ ŞANS QORUMASI MÜKAFATI! ★', '★ PITY REFUND JACKPOT! ★')
-              : winner.kind === 'empty'
+            {winner.kind === 'empty'
               ? L('Boş Geldi', 'Boş Gəldi', 'Missed')
               : activeResult.isShockWin
               ? L('⚡ ŞOK ÖDÜL! ⚡', '⚡ ŞOK MÜKAFAT! ⚡', '⚡ SHOCK DROP! ⚡')
@@ -426,9 +403,9 @@ export function FishWheelPanel({
 
       <p className="text-[11px] text-sky-200/70 text-center leading-snug">
         {L(
-          'İçerik: Yem (%38) · Nakit $5K–$100K (%38) · Balık (%19, kasa oranları: mor/kırmızı/sarı çok nadir) · $0 Boş (%5). $50K kayıp veya 10 kayıp serisinde $50K garanti!',
-          'Məzmun: Yem (38%) · Nağd $5K–$100K (38%) · Balıq (19%, kasa nisbətləri) · $0 Boş (5%). $50K itki və ya 10 uduzmadan sonra $50K zəmanət!',
-          'Pool: Food (38%) · Cash $5K–$100K (38%) · Fish (19%, case odds) · $0 Empty (5%). Guaranteed $50K refund after $50K loss or 10 misses!'
+          'İçerik: Yem (%38) · Nakit $5K–$100K (%38) · Balık (%19, kasa oranları: mor/kırmızı/sarı çok nadir) · $0 Boş (%5).',
+          'Məzmun: Yem (38%) · Nağd $5K–$100K (38%) · Balıq (19%, kasa nisbətləri) · $0 Boş (5%).',
+          'Pool: Food (38%) · Cash $5K–$100K (38%) · Fish (19%, case odds) · $0 Empty (5%).'
         )}
       </p>
     </div>
