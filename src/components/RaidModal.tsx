@@ -154,7 +154,6 @@ export function RaidModal({
       setPhase('battle');
       if (info?.tank) onBattleStart?.(info.tank, squad);
       onRaidComplete(res.newState);
-      soundEngine.playCaseReveal('legendary');
     } catch {
       setAttackError(L('Saldırı başarısız oldu.', 'Hücum alınmadı.', 'Attack failed.'));
     }

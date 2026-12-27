@@ -95,8 +95,6 @@ function SharkEscapeGame({
     const food = s.score >= 220 ? 4 : s.score >= 120 ? 2 : s.score >= 55 ? 1 : 0;
     setFinalResult({ score: s.score, cash, food });
     setPhase('done');
-    if (s.score >= 100) soundEngine.playWheelWin('epic');
-    else soundEngine.playCoin();
     onComplete(cash, food, s.score, L('Köpekbalığından Kaç', 'Akuladan Qaç', 'Shark Escape'));
   };
 
@@ -773,7 +771,6 @@ function FishingTimingGame({
       } else {
         setFeedback({ text: `${L('MÜKEMMEL!', 'MÜKƏMMƏL!', 'PERFECT!')} +${pts} (x${mult})`, color: '#fde047' });
       }
-      soundEngine.playWheelWin('epic');
       randomizeZone(a.streak);
     } else if (dist <= hitHalf) {
       a.streak += 1;

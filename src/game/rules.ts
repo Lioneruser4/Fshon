@@ -3240,6 +3240,8 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
             clean[k as UpgradeTrackId] = Math.max(0, Math.min(def?.maxLevel ?? 5, Math.floor(v)));
           } else if (k === '__seenAnnId' && typeof v === 'string' && v.trim().length > 0 && v.length <= 80) {
             (clean as Record<string, unknown>).__seenAnnId = v.trim();
+          } else if ((k === '__fwLoss' || k === '__fwMiss') && typeof v === 'number' && Number.isFinite(v)) {
+            (clean as Record<string, unknown>)[k] = Math.max(0, Math.round(v));
           }
         }
       }

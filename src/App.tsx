@@ -37,6 +37,12 @@ import { TitleScreen } from './components/TitleScreen';
 import { Aquarium3DController, AquariumLightMode, createAquarium3D } from './game/aquarium3d';
 import { soundEngine } from './game/audio';
 import {
+  FISH_WHEEL_COST,
+  FishWheelSpinResult,
+  createFishWheelSpin,
+  getFishWheelPityStatus,
+} from './game/fishWheel';
+import {
   DECOR_CATALOG,
   FISH_CATALOG,
   RARITIES,
@@ -1422,7 +1428,6 @@ export default function App() {
       }
       setSave(res.state);
       setIncomeClock(now);
-      soundEngine.playCaseReveal('rare');
       showToast(`Üretim tesisi Lv.${res.newLevel} aktif! (-${formatCoins(res.price)})`);
     },
     [showToast]
@@ -1630,7 +1635,6 @@ export default function App() {
       ownedThemeIds: Array.from(new Set([...(prev.ownedThemeIds ?? []), ...allThemes])),
       ownedDecorIds: Array.from(new Set([...prev.ownedDecorIds, ...allDecorIds])),
     }));
-    soundEngine.playCaseReveal('gold');
     showToast('God Mode: Maks tank, depo, tema ve dekorlar açıldı!');
   }, [isAdmin, showToast]);
 
@@ -2047,7 +2051,6 @@ export default function App() {
       return;
     }
     setSave(res.state);
-    soundEngine.playCaseReveal('rare');
     showToast(`${getTankTier(res.newLevel).name[lang]} · ${res.maxFish} ${t.fish}!`);
   }, [lang, showToast, t.fish]);
 
@@ -2058,7 +2061,6 @@ export default function App() {
       return;
     }
     setSave(res.state);
-    soundEngine.playCaseReveal('rare');
     showToast(`${getStorageTier(res.newLevel).name[lang]} · ${res.capacity} slot!`);
   }, [lang, showToast]);
 
@@ -2150,7 +2152,6 @@ export default function App() {
         return;
       }
       setSave(res.state);
-      soundEngine.playCaseReveal('epic');
       showToast(`Yükseltme Lv.${res.newLevel} aktif!`);
     },
     [showToast]
@@ -2244,6 +2245,99 @@ export default function App() {
       return ticket;
     },
     [showToast, handleWheelRevealWin]
+  );
+
+  const claimedFishWheelIdsRef = useRef<Set<string>>(new Set());
+
+  const handleFishWheelSpin = useCallback((): FishWheelSpinResult | null => {
+    const cur = saveRef.current;
+    if (cur.balance < FISH_WHEEL_COST) {
+      showToast(`Balık çarkı için en az ${formatCoins(FISH_WHEEL_COST)} gerekli.`);
+      return null;
+    }
+    const res = createFishWheelSpin(cur);
+    const nextUpgrades = {
+      ...(cur.upgrades ?? {}),
+      __fwLoss: res.nextLoss,
+      __fwMiss: res.nextMissStreak,
+    } as GameSaveData['upgrades'];
+    const next = trackMissionProgress(
+      {
+        ...cur,
+        balance: Math.max(0, cur.balance - FISH_WHEEL_COST),
+        upgrades: nextUpgrades,
+        totalWheelSpins: (cur.totalWheelSpins ?? 0) + 1,
+      },
+      'wheel',
+      1
+    );
+    saveRef.current = next;
+    setSave(next);
+    if (onlineUid && cloudReadyRef.current) {
+      lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+      void saveOnlinePlayerState(onlineUid, next).catch(() => {});
+    }
+    return res;
+  }, [onlineUid, showToast]);
+
+  const handleFishWheelClaim = useCallback(
+    (res: FishWheelSpinResult) => {
+      if (claimedFishWheelIdsRef.current.has(res.ticketId)) return;
+      claimedFishWheelIdsRef.current.add(res.ticketId);
+      const cur = saveRef.current;
+      let next: GameSaveData = cur;
+      const w = res.winner;
+      if (w.kind === 'cash') {
+        const amt = Math.max(0, Math.round(w.amount ?? 0));
+        if (amt > 0) {
+          next = {
+            ...cur,
+            balance: cur.balance + amt,
+            bestDropValue: Math.max(cur.bestDropValue, amt),
+          };
+          showToast(
+            res.isPityWin
+              ? `Kayıp Koruması! +${formatCoins(amt)} kazandın!`
+              : `Balık Çarkı: +${formatCoins(amt)}!`
+          );
+        }
+      } else if (w.kind === 'food' && w.foodId) {
+        const f = getFoodById(w.foodId);
+        const qty = Math.max(1, Math.round(w.foodQty ?? 1));
+        next = {
+          ...cur,
+          foodInventory: { ...cur.foodInventory, [f.id]: (cur.foodInventory[f.id] ?? 0) + qty },
+          selectedFoodId: f.id,
+        };
+        showToast(`Balık Çarkı: ${f.name} x${qty}!`);
+      } else if (w.kind === 'fish' && w.speciesId) {
+        const sp = getSpeciesById(w.speciesId);
+        const placed = addCaseFishWithAutoStorage(cur, w.speciesId);
+        if (placed.ok) {
+          next = placed.state;
+          showToast(
+            placed.placement === 'storage'
+              ? `Balık Çarkı: ${sp.name} depoya eklendi!`
+              : `Balık Çarkı: ${sp.name} akvaryuma eklendi!`
+          );
+        } else {
+          const parked = parkPendingFish(cur, w.speciesId);
+          next = parked.state;
+          showToast(`Yer dolu: ${sp.name} bekleme listesine eklendi!`);
+        }
+      } else {
+        showToast('Balık Çarkı: Boş ($0) geldi.');
+      }
+      if (next !== cur) {
+        saveRef.current = next;
+        setSave(next);
+        if (onlineUid && cloudReadyRef.current) {
+          lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
+          void saveOnlinePlayerState(onlineUid, next).catch(() => {});
+        }
+      }
+    },
+    [onlineUid, showToast]
   );
 
   const handleCycleLightMode = useCallback(() => {
@@ -2631,8 +2725,11 @@ export default function App() {
           balance={save.balance}
           lang={lang}
           spinStatus={getWheelSpinStatus(save)}
+          fishWheelPity={getFishWheelPityStatus(save)}
           onRequestSpin={handleWheelRequestSpin}
           onRevealWin={handleWheelRevealWin}
+          onRequestFishWheelSpin={handleFishWheelSpin}
+          onClaimFishWheelReward={handleFishWheelClaim}
           onClose={() => setWheelOpen(false)}
         />
       )}

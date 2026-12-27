@@ -94,8 +94,6 @@ export function StarCatchModal({ lang = 'tr', onComplete, onBack, onClose }: Sta
     const food = s.score >= 300 ? 4 : s.score >= 160 ? 2 : s.score >= 70 ? 1 : 0;
     setFinalResult({ score: s.score, cash, food, caught: s.caught });
     setPhase('done');
-    if (s.score >= 120) soundEngine.playWheelWin('epic');
-    else soundEngine.playCoin();
     onComplete(cash, food, s.score);
   };
 

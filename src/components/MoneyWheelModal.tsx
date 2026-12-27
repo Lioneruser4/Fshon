@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Disc3, Gift, Sparkles, X } from 'lucide-react';
+import { Fish, Disc3, Clock, Gift, Sparkles, X } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { WHEEL_SEGMENTS, formatCoins } from '../game/catalog';
+import {
+  FISH_WHEEL_COST,
+  FishWheelPityStatus,
+  FishWheelSpinResult,
+} from '../game/fishWheel';
 import { LangCode, getText } from '../game/i18n';
 import { WheelSpinStatus } from '../game/rules';
+import { FishWheelPanel } from './FishWheelPanel';
 
 export interface WheelSpinTicket {
   ticketId: string;
@@ -19,8 +25,11 @@ interface MoneyWheelModalProps {
   balance: number;
   lang: LangCode;
   spinStatus: WheelSpinStatus;
+  fishWheelPity: FishWheelPityStatus;
   onRequestSpin: (bet: number, useFreeSpin?: boolean) => WheelSpinTicket | null;
   onRevealWin: (ticket: WheelSpinTicket) => void;
+  onRequestFishWheelSpin: () => FishWheelSpinResult | null;
+  onClaimFishWheelReward: (result: FishWheelSpinResult) => void;
   onClose: () => void;
 }
 
@@ -63,12 +72,17 @@ export function MoneyWheelModal({
   balance,
   lang,
   spinStatus,
+  fishWheelPity,
   onRequestSpin,
   onRevealWin,
+  onRequestFishWheelSpin,
+  onClaimFishWheelReward,
   onClose,
 }: MoneyWheelModalProps) {
   const t = getText(lang);
   const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
+  const [wheelTab, setWheelTab] = useState<'money' | 'fish'>('money');
+  const [fishSpinning, setFishSpinning] = useState(false);
   const [bet, setBet] = useState<number>(() => Math.min(100, Math.max(25, Math.floor(balance))));
   const [useFreeMode, setUseFreeMode] = useState<boolean>(() => spinStatus.freeRemaining > 0);
   const [rotationDeg, setRotationDeg] = useState(0);
@@ -199,11 +213,11 @@ export function MoneyWheelModal({
       soundEngine.playWheelStop();
       window.setTimeout(() => {
         if (ticket.multiplier >= 10) {
-          soundEngine.playWheelWin('gold');
+          soundEngine.playWheelWin('gold', ticket.winAmount);
         } else if (ticket.multiplier >= 2) {
-          soundEngine.playWheelWin('epic');
+          soundEngine.playWheelWin('epic', ticket.winAmount);
         } else if (ticket.multiplier >= 1) {
-          soundEngine.playWheelWin('common');
+          soundEngine.playWheelWin('common', ticket.winAmount);
         } else {
           soundEngine.playWheelLose();
         }
@@ -252,7 +266,9 @@ export function MoneyWheelModal({
       aria-label={t.wheelTitle}
     >
       <div
-        className="my-auto w-full max-w-3xl max-h-[94dvh] rounded-3xl border border-[#f5b727]/45 flex flex-col overflow-hidden"
+        className={`my-auto w-full ${
+          wheelTab === 'fish' ? 'max-w-5xl' : 'max-w-3xl'
+        } max-h-[94dvh] rounded-3xl border border-[#f5b727]/45 flex flex-col overflow-hidden transition-[max-width] duration-200`}
         style={{
           background: 'linear-gradient(180deg, rgba(10, 38, 60, 0.99) 0%, rgba(5, 20, 34, 0.99) 100%)',
           boxShadow: '0 26px 76px rgba(0,0,0,0.72)',
@@ -264,15 +280,30 @@ export function MoneyWheelModal({
         >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#f5b727]/18 border border-[#f5b727]/40 shrink-0">
-              <Disc3 className={`w-5 h-5 text-[#fde047] ${spinning ? 'animate-spin' : ''}`} />
+              {wheelTab === 'fish' ? (
+                <Fish className={`w-5 h-5 text-[#7dd3fc] ${fishSpinning ? 'animate-pulse' : ''}`} />
+              ) : (
+                <Disc3 className={`w-5 h-5 text-[#fde047] ${spinning ? 'animate-spin' : ''}`} />
+              )}
             </div>
             <div className="min-w-0">
               <h2 className="font-display font-extrabold text-base sm:text-lg text-white leading-tight truncate">
-                {t.wheelTitle}
+                {wheelTab === 'fish'
+                  ? L('Balık Çarkı', 'Balıq Çarxı', 'Fish Wheel')
+                  : t.wheelTitle}
               </h2>
-              <p className="text-[11px] sm:text-xs text-sky-200/80 font-mono-num">
-                {L('Bedava', 'Pulsuz', 'Free')}: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · {L('Bahisli', 'Mərcli', 'Paid')}:{' '}
-                <strong className="text-amber-300">{L('Sınırsız', 'Limitsiz', 'Unlimited')}</strong> · {L('Bedava 12 saatte yenilenir', 'Pulsuz 12 saatdan bir yenilənir', 'Free resets every 12h')}
+              <p className="text-[11px] sm:text-xs text-sky-200/80 font-mono-num truncate">
+                {wheelTab === 'fish' ? (
+                  <>
+                    {L('Çevirme', 'Fırlatma', 'Spin')}: <strong className="text-amber-300">{formatCoins(FISH_WHEEL_COST)}</strong> ·{' '}
+                    {L('Bakiye', 'Balans', 'Balance')}: <strong className="text-emerald-300">{formatCoins(balance)}</strong>
+                  </>
+                ) : (
+                  <>
+                    {L('Bedava', 'Pulsuz', 'Free')}: <strong className="text-emerald-300">{spinStatus.freeRemaining}/{spinStatus.freeMax}</strong> · {L('Bahisli', 'Mərcli', 'Paid')}:{' '}
+                    <strong className="text-amber-300">{L('Sınırsız', 'Limitsiz', 'Unlimited')}</strong> · {L('Bedava 12 saatte yenilenir', 'Pulsuz 12 saatdan bir yenilənir', 'Free resets every 12h')}
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -287,6 +318,50 @@ export function MoneyWheelModal({
           </button>
         </div>
 
+        {/* Two-Wheel Switcher */}
+        <div className="shrink-0 px-3.5 sm:px-6 pt-3 pb-1 border-b border-white/10 bg-[#051827]/70">
+          <div className="grid grid-cols-2 gap-2 max-w-md mx-auto">
+            <button
+              type="button"
+              disabled={spinning || fishSpinning}
+              onClick={() => setWheelTab('money')}
+              className={`min-h-[40px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 transition-colors ${
+                wheelTab === 'money'
+                  ? 'bg-gradient-to-b from-[#fde047] to-[#f59e0b] border-[#fef08a] text-[#041824]'
+                  : 'bg-[#092438] border-white/15 text-sky-100/85 hover:bg-[#0d314b]'
+              }`}
+            >
+              <Disc3 className="w-4 h-4 shrink-0" />
+              {L('Para Çarkı', 'Pul Çarxı', 'Money Wheel')}
+            </button>
+            <button
+              type="button"
+              disabled={spinning || fishSpinning}
+              onClick={() => setWheelTab('fish')}
+              className={`min-h-[40px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 transition-colors ${
+                wheelTab === 'fish'
+                  ? 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-[#bae6fd] text-white'
+                  : 'bg-[#092438] border-white/15 text-sky-100/85 hover:bg-[#0d314b]'
+              }`}
+            >
+              <Fish className="w-4 h-4 shrink-0" />
+              {L('Balık Çarkı · 10K', 'Balıq Çarxı · 10K', 'Fish Wheel · 10K')}
+            </button>
+          </div>
+        </div>
+
+        {wheelTab === 'fish' ? (
+          <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-5">
+            <FishWheelPanel
+              balance={balance}
+              lang={lang}
+              pity={fishWheelPity}
+              onSpinStateChange={setFishSpinning}
+              onRequestSpin={onRequestFishWheelSpin}
+              onClaimReward={onClaimFishWheelReward}
+            />
+          </div>
+        ) : (
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-5 flex flex-col md:flex-row items-center justify-center gap-5">
           <div
             className="relative shrink-0"
@@ -517,6 +592,7 @@ export function MoneyWheelModal({
             </p>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

@@ -499,7 +499,9 @@ export function AdminPanelModal({
 
           {tab === 'reset' && (() => {
             const activeProdCount = Object.values(save.productionLevels ?? {}).filter((v) => (v ?? 0) > 0).length;
-            const activeUpgradeCount = Object.values(save.upgrades ?? {}).filter((v) => typeof v === 'number' && v > 0).length;
+            const activeUpgradeCount = Object.entries(save.upgrades ?? {}).filter(
+              ([k, v]) => !k.startsWith('__') && typeof v === 'number' && v > 0
+            ).length;
             const totalFoodQty = Object.values(save.foodInventory ?? {}).reduce((a, b) => a + Math.max(0, b || 0), 0);
             const resetItems: Array<{
               scope: AdminResetScope;
