@@ -158,9 +158,9 @@ const CASE_FISH_ODDS = {
 
 /**
  * Rolls one reward with tightened house odds:
- * - Foods: 54.0%
+ * - Foods: 69.0%
  * - Cash: $5K (14.5%), $10K (3.5%), $15K (1.2%), $25K (0.55%), $50K (0.20%), $100K (0.05%) => 20.0%
- * - $0 Empty: 18.0%
+ * - $0 Empty: 3.0%
  * - Fish: 8.0% total, using EXACT CASE_CATALOG rarity distribution:
  *   common 7.6576%, rare (blue) 0.224%, epic 0.072%, legendary 0.04%, gold 0.0064%
  * Total = 100.00%
@@ -169,8 +169,8 @@ function rollFishWheelReward(rng: () => number): FishWheelItem {
   const r = rng() * 100;
   let acc = 0;
 
-  // Foods (54%)
-  acc += 54.0;
+  // Foods (69%)
+  acc += 69.0;
   if (r < acc) return pickRandomFood(rng);
 
   // Cash tiers (20%)
@@ -179,8 +179,8 @@ function rollFishWheelReward(rng: () => number): FishWheelItem {
     if (r < acc) return makeCashItem(tier.amount, tier.rarity);
   }
 
-  // Empty $0 (18%)
-  acc += 18.0;
+  // Empty $0 (3%)
+  acc += 3.0;
   if (r < acc) return makeEmptyItem();
 
   // Fish tiers (8.0% total, exact case rarity distribution!)
@@ -198,17 +198,17 @@ function rollFishWheelReward(rng: () => number): FishWheelItem {
 
 /**
  * Filler cards for the visual roulette strip so players see a realistic mix
- * of foods, $0, $5K, common fish, and rare blue/purple/red/gold teases.
+ * of foods, $5K, rare $0, common fish, and rare blue/purple/red/gold teases.
  */
 function rollDisplayStripItem(rng: () => number): FishWheelItem {
   const r = rng() * 100;
-  if (r < 42) return pickRandomFood(rng);
-  if (r < 56) return makeCashItem(5_000, 'common');
-  if (r < 61) return makeCashItem(10_000, 'rare');
-  if (r < 64) return makeCashItem(15_000, 'rare');
-  if (r < 66) return makeCashItem(25_000, 'epic');
-  if (r < 67.2) return makeCashItem(50_000, 'legendary');
-  if (r < 67.8) return makeCashItem(100_000, 'gold');
+  if (r < 51) return pickRandomFood(rng);
+  if (r < 65) return makeCashItem(5_000, 'common');
+  if (r < 70) return makeCashItem(10_000, 'rare');
+  if (r < 73) return makeCashItem(15_000, 'rare');
+  if (r < 75) return makeCashItem(25_000, 'epic');
+  if (r < 76.2) return makeCashItem(50_000, 'legendary');
+  if (r < 76.8) return makeCashItem(100_000, 'gold');
   if (r < 80) return makeEmptyItem();
   // Mostly common fish, rarer colored fish teases
   const fr = rng() * 100;

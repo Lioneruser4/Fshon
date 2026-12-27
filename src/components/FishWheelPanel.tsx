@@ -524,9 +524,9 @@ export function FishWheelPanel({
 
       <p className="text-[11px] text-sky-200/70 text-center leading-snug">
         {L(
-          'İçerik: Yem (%54) · Nakit $5K–$100K (%20) · Balık (%8 — kasayla aynı oran) · $0 Boş (%18).',
-          'Məzmun: Yem (54%) · Nağd $5K–$100K (20%) · Balıq (8% — kasa ilə eyni nisbət) · $0 Boş (18%).',
-          'Pool: Food (54%) · Cash $5K–$100K (20%) · Fish (8% — exact case odds) · $0 Empty (18%).'
+          'İçerik: Yem (%69) · Nakit $5K–$100K (%20) · Balık (%8 — kasayla aynı oran) · $0 Boş (%3).',
+          'Məzmun: Yem (69%) · Nağd $5K–$100K (20%) · Balıq (8% — kasa ilə eyni nisbət) · $0 Boş (3%).',
+          'Pool: Food (69%) · Cash $5K–$100K (20%) · Fish (8% — exact case odds) · $0 Empty (3%).'
         )}
       </p>
     </div>
