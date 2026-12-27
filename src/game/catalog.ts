@@ -3348,18 +3348,18 @@ export function formatHours(hours: number): string {
 /**
  * Dynamic starvation time by fish value/rarity:
  * - Most expensive / gold fish: 48h (2 days)
- * - Legendary / high-value: 36h (1.5 days)
- * - Epic: 28h
- * - Rare: 24h (1 day)
- * - Common / others: 18h (hungry quickly, under 1 day)
+ * - Legendary / high-value: 42h
+ * - Epic: 36h
+ * - Rare: 30h
+ * - Common / lowest: 24h (1 day)
  */
 export function getFishStarvationHours(sp: FishSpecies): number {
   const value = Math.max(0, sp.sellPrice || 0);
   if (sp.rarity === 'gold' || value >= 5000) return 48;
-  if (sp.rarity === 'legendary' || value >= 1500) return 36;
-  if (sp.rarity === 'epic' || value >= 400) return 28;
-  if (sp.rarity === 'rare' || value >= 120) return 24;
-  return 18;
+  if (sp.rarity === 'legendary' || value >= 1500) return 42;
+  if (sp.rarity === 'epic' || value >= 400) return 36;
+  if (sp.rarity === 'rare' || value >= 120) return 30;
+  return 24;
 }
 
 export function formatRemainingLife(hungerPercent: number, starvationHours: number): string {

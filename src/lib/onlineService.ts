@@ -182,7 +182,7 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
     source: f.source ?? 'shop',
     growth: Math.round((f.growth ?? BABY_START_GROWTH) * 10000) / 10000,
     hueShift: Math.round((f.hueShift ?? 0) * 100) / 100,
-    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100)) * 10) / 10,
+    hunger: Math.round(Math.max(0, Math.min(100, f.hunger ?? 100)) * 1000) / 1000,
     hp: Math.round(Math.max(0, f.hp ?? sp.maxHp)),
   };
   if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {

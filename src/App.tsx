@@ -185,7 +185,7 @@ function computeSyncFingerprint(s: GameSaveData): string {
       x.speciesId,
       Number(x.growth.toFixed(4)),
       x.source ?? 'shop',
-      Math.round(x.hunger * 10) / 10,
+      Math.round(x.hunger),
       Math.round(x.hp),
       Math.round((x.lastEggAt ?? 0) / 60000),
     ]),
@@ -406,7 +406,11 @@ export default function App() {
   const persistNow = useCallback(
     (nextState: GameSaveData) => {
       const now = Date.now();
-      const stamped: GameSaveData = { ...nextState, lastTickAt: now };
+      const deltaMs = Math.max(0, now - (nextState.lastTickAt || now));
+      const stamped: GameSaveData =
+        deltaMs >= 1000 && !visitingRef.current
+          ? applyRealTimeElapsed(nextState, deltaMs, now).state
+          : { ...nextState, lastTickAt: nextState.lastTickAt || now };
       saveRef.current = stamped;
       setSave(stamped);
       saveGameSync(stamped);
@@ -1027,7 +1031,12 @@ export default function App() {
   // Ensure offline hunger & egg timers ALWAYS advance even while tab/app is closed or backgrounded
   useEffect(() => {
     const flushTimestamp = () => {
-      saveGameSync({ ...saveRef.current, lastTickAt: Date.now() });
+      const now = Date.now();
+      const current = saveRef.current;
+      const deltaMs = Math.max(0, now - (current.lastTickAt || now));
+      const next = deltaMs >= 1000 ? applyRealTimeElapsed(current, deltaMs, now).state : current;
+      saveRef.current = next;
+      saveGameSync(next);
       flushSaveSync();
     };
     const handleVisibility = () => {
@@ -1430,7 +1439,7 @@ export default function App() {
       }
     }, 10000);
     return () => clearInterval(timer);
-  }, [screenState, showToast]);
+  }, [screenState, visitingSave, showToast]);
 
   // Live passive income clock (updates HUD every 4s so player sees earnings grow smoothly)
   useEffect(() => {
@@ -2319,6 +2328,8 @@ export default function App() {
       ...(cur.upgrades ?? {}),
       __fwLoss: res.nextLoss,
       __fwMiss: res.nextMissStreak,
+      __fwProfit: res.nextProfit,
+      __fwCool: res.nextCooldown,
     } as GameSaveData['upgrades'];
     const next = trackMissionProgress(
       {
@@ -2360,6 +2371,24 @@ export default function App() {
           selectedFoodId: f.id,
         };
         showToast(`Balık Çarkı: ${f.name} x${qty}!`);
+      } else if (w.kind === 'decor' && w.decorId) {
+        const dc = getDecorById(w.decorId);
+        const alreadyOwned = cur.ownedDecorIds.includes(dc.id);
+        if (!alreadyOwned) {
+          next = {
+            ...cur,
+            ownedDecorIds: [...cur.ownedDecorIds, dc.id],
+            activeDecorIds: cur.activeDecorIds.includes(dc.id)
+              ? cur.activeDecorIds
+              : [...cur.activeDecorIds, dc.id],
+            bestDropValue: Math.max(cur.bestDropValue, dc.price),
+          };
+          showToast(`Balık Çarkı: ${dc.name} dekoru akvaryuma eklendi!`);
+        } else {
+          const fallbackAmt = 5_000;
+          next = { ...cur, balance: cur.balance + fallbackAmt };
+          showToast(`Balık Çarkı: +${formatCoins(fallbackAmt)}!`);
+        }
       } else if (w.kind === 'fish' && w.speciesId) {
         const sp = getSpeciesById(w.speciesId);
         const placed = addCaseFishWithAutoStorage(cur, w.speciesId);
@@ -2816,6 +2845,7 @@ export default function App() {
           lang={lang}
           spinStatus={getWheelSpinStatus(save)}
           fishWheelPity={getFishWheelPityStatus(save)}
+          ownedDecorIds={save.ownedDecorIds}
           onRequestSpin={handleWheelRequestSpin}
           onRevealWin={handleWheelRevealWin}
           onRequestFishWheelSpin={handleFishWheelSpin}

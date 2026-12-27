@@ -290,17 +290,7 @@ class AquariumAudio {
   }
 
   public playCaseOpen(): void {
-    if (this.muted || typeof window === 'undefined') return;
-    if (this.playBuffer('case_open', 0.72, 1.0)) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      this.playFilteredClick(ctx, 2100, 3.5, 0.03, 0.2);
-      this.playTone(ctx, 523.25, 0.015, 0.14, 0.12, 'triangle');
-      this.playTone(ctx, 783.99, 0.08, 0.18, 0.14, 'sine');
-    } catch {
-      // ignore
-    }
+    // Removed per user preference — only keep soft ticks and rare reveal sound
   }
 
   public playCaseTick(speedRatio = 1): void {

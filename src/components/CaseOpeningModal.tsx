@@ -3,7 +3,7 @@ import { Check, Clock, FastForward, Fish, HelpCircle, ShoppingBag, Sparkles, X }
 import { soundEngine } from '../game/audio';
 import { formatCoins, getCaseById, getFoodById, getSpeciesById, RARITIES } from '../game/catalog';
 import { LangCode, getText } from '../game/i18n';
-import { formatDropChance, formatSpeciesPriceRange, getFoodCaseDropValue, getSpeciesDropChanceInCase, hasVariableCasePrice, isMarketOnlySpecies } from '../game/rules';
+import { formatSpeciesPriceRange, getFoodCaseDropValue, hasVariableCasePrice, isMarketOnlySpecies } from '../game/rules';
 import { CaseOpeningResult } from '../game/types';
 import { CaseSvg, CoinSvg, FishPreviewIcon } from './FishPreviewIcon';
 
@@ -116,10 +116,6 @@ export function CaseOpeningModal({
   const winnerValue = isFood ? (winnerFood?.packPrice ?? 0) : winnerSellPrice;
   const canOpenAgain = balance >= caseDef.price;
   const isMarketOnly = !isFood && winnerSpecies ? isMarketOnlySpecies(winnerSpecies.id, 'case') : false;
-  const winnerDropPct = useMemo(
-    () => (!isFood && winnerSpecies ? getSpeciesDropChanceInCase(caseDef, winnerSpecies.id) : 0),
-    [caseDef, isFood, winnerSpecies]
-  );
 
   const openingUniqueKey = useMemo(
     () => `${opening.caseId}_${opening.winnerItemId}_${opening.winnerIndex}_${opening.strip[0]?.key ?? ''}`,
@@ -491,15 +487,6 @@ export function CaseOpeningModal({
                 </div>
               ) : winnerSpecies ? (
                 <div className="mt-3 flex flex-col items-center gap-1.5 text-sm text-sky-100/85 font-mono-num">
-                  <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold text-amber-200 bg-amber-950/55 border border-amber-400/35 rounded-full px-3 py-0.5">
-                    <span>
-                      {lang === 'en'
-                        ? `Drop chance: ${formatDropChance(winnerDropPct)}`
-                        : lang === 'az'
-                        ? `Çıxma ehtimalı: ${formatDropChance(winnerDropPct)}`
-                        : `Çıkma olasılığı: ${formatDropChance(winnerDropPct)}`}
-                    </span>
-                  </div>
                   {!isMarketOnly && (
                     <>
                       <div className="flex items-center justify-center gap-4 mt-0.5">

@@ -26,6 +26,7 @@ interface MoneyWheelModalProps {
   lang: LangCode;
   spinStatus: WheelSpinStatus;
   fishWheelPity: FishWheelPityStatus;
+  ownedDecorIds: string[];
   onRequestSpin: (bet: number, useFreeSpin?: boolean) => WheelSpinTicket | null;
   onRevealWin: (ticket: WheelSpinTicket) => void;
   onRequestFishWheelSpin: () => FishWheelSpinResult | null;
@@ -74,6 +75,7 @@ export function MoneyWheelModal({
   lang,
   spinStatus,
   fishWheelPity,
+  ownedDecorIds,
   onRequestSpin,
   onRevealWin,
   onRequestFishWheelSpin,
@@ -358,6 +360,7 @@ export function MoneyWheelModal({
               balance={balance}
               lang={lang}
               pity={fishWheelPity}
+              ownedDecorIds={ownedDecorIds}
               onSpinStateChange={setFishSpinning}
               onRequestSpin={onRequestFishWheelSpin}
               onClaimReward={onClaimFishWheelReward}
@@ -588,9 +591,9 @@ export function MoneyWheelModal({
 
             <p className="text-[11px] text-sky-200/70 text-center leading-snug">
               {L(
-                '12 saatte 10 bedava · Bahisli sınırsız. Çarpanlar: 0x (%30), 0.5x (%22), 1x (%24), 1.5x (%16), 2x (%4.8), 3x (%2.5), 10x (%0.6), 50x★ (%0.1).',
-                '12 saatda 10 pulsuz · Mərcli limitsiz. Vuranlar: 0x (30%), 0.5x (22%), 1x (24%), 1.5x (16%), 2x (4.8%), 3x (2.5%), 10x (0.6%), 50x★ (0.1%).',
-                '10 free / 12h · Unlimited paid. Odds: 0x (30%), 0.5x (22%), 1x (24%), 1.5x (16%), 2x (4.8%), 3x (2.5%), 10x (0.6%), 50x★ (0.1%).'
+                '12 saatte 10 bedava · Bahisli sınırsız.',
+                '12 saatda 10 pulsuz · Mərcli limitsiz.',
+                '10 free / 12h · Unlimited paid.'
               )}
             </p>
           </div>

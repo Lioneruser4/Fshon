@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Ban, Check, FastForward, Fish, HelpCircle, RefreshCw, Sparkles, Square } from 'lucide-react';
+import { Ban, Check, FastForward, Fish, HelpCircle, Home, RefreshCw, Sparkles, Square } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { RARITIES, formatCoins, getFoodById, getSpeciesById } from '../game/catalog';
+import { DECOR_CATALOG, RARITIES, formatCoins, getDecorById, getFoodById, getSpeciesById } from '../game/catalog';
 import {
   FISH_WHEEL_COST,
   FishWheelItem,
@@ -16,6 +16,7 @@ interface FishWheelPanelProps {
   balance: number;
   lang: LangCode;
   pity: FishWheelPityStatus;
+  ownedDecorIds: string[];
   onSpinStateChange: (spinning: boolean) => void;
   onRequestSpin: () => FishWheelSpinResult | null;
   onClaimReward: (result: FishWheelSpinResult) => void;
@@ -93,7 +94,26 @@ function StripCard({
         <div className="flex-1 flex flex-col items-center justify-center px-1.5 pt-1">
           <FishPreviewIcon species={getSpeciesById(item.speciesId)} className="w-[104px] h-[74px]" />
         </div>
-      ) : item.kind === 'cash' ? (
+      ) : item.kind === 'decor' && item.decorId ? (() => {
+        const dc = getDecorById(item.decorId);
+        return (
+          <div className="flex-1 flex flex-col items-center justify-center gap-1.5 px-2">
+            <div
+              className="w-13 h-13 rounded-2xl border flex items-center justify-center"
+              style={{
+                borderColor: `${dc.accentColor}aa`,
+                background: `radial-gradient(circle at 35% 30%, ${dc.accentColor}55, rgba(6,24,38,0.85))`,
+                boxShadow: `0 0 18px ${dc.accentColor}55`,
+              }}
+            >
+              <Home className="w-6 h-6 text-white" />
+            </div>
+            <div className="text-[10px] font-extrabold uppercase tracking-wide" style={{ color: rarity.color }}>
+              Dekor
+            </div>
+          </div>
+        );
+      })() : item.kind === 'cash' ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-1.5 px-2">
           <CoinSvg className="w-12 h-12" />
           <div
@@ -126,6 +146,8 @@ function StripCard({
             ? 'Altın Sürpriz'
             : item.kind === 'fish' && item.speciesId
             ? getSpeciesById(item.speciesId).name
+            : item.kind === 'decor' && item.decorId
+            ? getDecorById(item.decorId).name
             : item.kind === 'cash'
             ? (item.amount ?? 0) >= 50_000
               ? 'Büyük Ödül!'
@@ -144,6 +166,8 @@ function StripCard({
             ? '★ Sarı Balık'
             : item.kind === 'fish'
             ? `${rarity.label} · ${formatCoins(item.estimatedValue)}`
+            : item.kind === 'decor'
+            ? `${rarity.label} Dekor · ${formatCoins(item.estimatedValue)}`
             : item.kind === 'cash'
             ? formatCoins(item.amount ?? 0)
             : `${rarity.label} Yem`}
@@ -156,6 +180,7 @@ function StripCard({
 export function FishWheelPanel({
   balance,
   lang,
+  ownedDecorIds,
   onSpinStateChange,
   onRequestSpin,
   onClaimReward,
@@ -187,20 +212,24 @@ export function FishWheelPanel({
   balanceRef.current = balance;
   fastModeRef.current = fastMode;
 
-  // Placeholder showcase strip when idle so the screen immediately looks alive with 5-6 cards!
+  // Showcase strip when idle — only displays unowned decors so owned items never tease
   const idlePreview = useMemo<FishWheelItem[]>(() => {
+    const ownedSet = new Set(ownedDecorIds ?? []);
+    const unownedDecor = DECOR_CATALOG.find((d) => d.price > 0 && !ownedSet.has(d.id));
     const samples: FishWheelItem[] = [
       { id: 'p1', kind: 'food', rarity: 'common', foodId: 'food_basic', foodQty: 12, estimatedValue: 24, label: 'Standart Yem' },
       { id: 'p2', kind: 'cash', rarity: 'common', amount: 5000, estimatedValue: 5000, label: '$5,000' },
       { id: 'p3', kind: 'fish', rarity: 'rare', speciesId: 'blue_tang', estimatedValue: 180, label: 'Mavi Tang' },
       { id: 'p4', kind: 'cash', rarity: 'gold', amount: 100000, estimatedValue: 100000, label: '$100,000' },
-      { id: 'p5', kind: 'fish', rarity: 'epic', speciesId: 'lionfish', estimatedValue: 900, label: 'Aslan Balığı' },
+      unownedDecor
+        ? { id: 'p5d', kind: 'decor', rarity: unownedDecor.rarity, decorId: unownedDecor.id, estimatedValue: unownedDecor.price, label: unownedDecor.name }
+        : { id: 'p5', kind: 'fish', rarity: 'epic', speciesId: 'lionfish', estimatedValue: 900, label: 'Aslan Balığı' },
       { id: 'p6', kind: 'cash', rarity: 'legendary', amount: 50000, estimatedValue: 50000, label: '$50,000' },
       { id: 'p7', kind: 'food', rarity: 'rare', foodId: 'food_krill', foodQty: 5, estimatedValue: 65, label: 'Vitaminli Krill' },
       { id: 'p8', kind: 'empty', rarity: 'common', amount: 0, estimatedValue: 0, label: '$0' },
     ];
     return samples;
-  }, []);
+  }, [ownedDecorIds]);
 
   const flushClaim = (res: FishWheelSpinResult | null) => {
     if (!res) return;
@@ -257,9 +286,6 @@ export function FishWheelPanel({
     claimedTicketRef.current = null;
     lastTickIdxRef.current = -1;
 
-    soundEngine.playCaseOpen();
-
-    // Wait a tick for strip DOM to mount before measuring viewport width
     requestAnimationFrame(() => {
       const vpW = viewportRef.current?.clientWidth || 780;
       const centerOffset = vpW / 2 - CARD_W / 2;
@@ -401,14 +427,12 @@ export function FishWheelPanel({
 
       {/* Wide CS:GO-style Horizontal Strip (5–6 big cards visible!) */}
       <div className="relative rounded-3xl border-2 border-[#f5b727]/55 bg-[#041320] overflow-hidden py-4">
-        {/* Center Selector Needle */}
         <div className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center justify-between">
           <div className="w-0 h-0 border-l-[11px] border-r-[11px] border-t-[16px] border-l-transparent border-r-transparent border-t-[#fde047]" />
           <div className="w-[3px] flex-1 bg-[#fde047] shadow-[0_0_12px_#fde047]" />
           <div className="w-0 h-0 border-l-[11px] border-r-[11px] border-b-[16px] border-l-transparent border-r-transparent border-b-[#fde047]" />
         </div>
 
-        {/* Left/Right edge fades */}
         <div
           className="pointer-events-none absolute inset-y-0 left-0 w-16 z-10"
           style={{ background: 'linear-gradient(90deg, rgba(4,19,32,0.96) 0%, transparent 100%)' }}
@@ -453,13 +477,15 @@ export function FishWheelPanel({
             {winner.kind === 'empty'
               ? L('Boş Geldi', 'Boş Gəldi', 'Missed')
               : activeResult.isShockWin
-              ? L('⚡ ŞOK ÖDÜL! ⚡', '⚡ ŞOK MÜKAFAT! ⚡', '⚡ SHOCK DROP! ⚡')
+              ? L('⚡ NADİR ÖDÜL! ⚡', '⚡ NADİR MÜKAFAT! ⚡', '⚡ RARE DROP! ⚡')
               : L('Kazandın!', 'Qazandın!', 'You Won!')}
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 mt-0.5">
             <div className="font-display font-extrabold text-lg sm:text-xl text-white">
               {winner.kind === 'fish' && winner.speciesId
                 ? `${getSpeciesById(winner.speciesId).name} (${formatCoins(winner.estimatedValue)})`
+                : winner.kind === 'decor' && winner.decorId
+                ? `${getDecorById(winner.decorId).name} (${L('Dekor', 'Dekor', 'Decor')})`
                 : winner.kind === 'cash'
                 ? `+${formatCoins(winner.amount ?? 0)}`
                 : winner.kind === 'food'
@@ -524,9 +550,9 @@ export function FishWheelPanel({
 
       <p className="text-[11px] text-sky-200/70 text-center leading-snug">
         {L(
-          'İçerik: Yem (%69) · Nakit $5K–$100K (%20) · Balık (%8 — kasayla aynı oran) · $0 Boş (%3).',
-          'Məzmun: Yem (69%) · Nağd $5K–$100K (20%) · Balıq (8% — kasa ilə eyni nisbət) · $0 Boş (3%).',
-          'Pool: Food (69%) · Cash $5K–$100K (20%) · Fish (8% — exact case odds) · $0 Empty (3%).'
+          'İçerik: Balıklar · Dekorlar · Yemler · Nakit $5K–$100K',
+          'Məzmun: Balıqlar · Dekorlar · Yemlər · Nağd $5K–$100K',
+          'Contains: Fish · Decors · Food · Cash $5K–$100K'
         )}
       </p>
     </div>
