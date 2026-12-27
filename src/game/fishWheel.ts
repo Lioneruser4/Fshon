@@ -79,7 +79,7 @@ function isShockReward(item: FishWheelItem): boolean {
 }
 
 const CASH_TIERS: Array<{ amount: number; rarity: RarityId; weight: number }> = [
-  { amount: 5_000, rarity: 'common', weight: 14.0 },
+  { amount: 5_000, rarity: 'common', weight: 13.0 },
   { amount: 10_000, rarity: 'rare', weight: 3.3 },
   { amount: 15_000, rarity: 'rare', weight: 1.0 },
   { amount: 25_000, rarity: 'epic', weight: 0.48 },
@@ -152,11 +152,11 @@ function pickRandomDecor(ownedDecorIds: Set<string>, rng: () => number, dampened
 function pickRandomFishByRarity(rarity: RarityId, rng: () => number): FishWheelItem {
   const pool = FISH_CATALOG.filter((f) => f.rarity === rarity);
   const safePool = pool.length > 0 ? pool : FISH_CATALOG;
-  // Slightly prefer lower/mid priced fish inside common/rare just like cases
+  // Include all fish species of this rarity with only a light preference for lower-value fish
   const sorted = [...safePool].sort((a, b) => a.sellPrice - b.sellPrice);
   let pick = sorted[Math.floor(rng() * sorted.length)];
   if ((rarity === 'common' || rarity === 'rare') && sorted.length > 2) {
-    const u = Math.pow(rng(), 1.35);
+    const u = Math.pow(rng(), 1.08);
     pick = sorted[Math.min(sorted.length - 1, Math.floor(u * sorted.length))];
   }
   return {
@@ -201,14 +201,18 @@ function pickRandomFood(rng: () => number): FishWheelItem {
 }
 
 /**
- * Exact case rarity percentages (matching CASE_CATALOG in catalog.ts):
- * common 95.72%, rare (blue) 2.8%, epic (purple) 0.9%, legendary (red) 0.5%, gold (yellow) 0.08%
+ * Fish Wheel rarity distribution inside the 13% fish bucket:
+ * - common: 87.5% (effective 11.375%)
+ * - rare (blue): 9.0% (effective 1.17% — nudged up slightly)
+ * - epic (purple): 3.0% (effective 0.39% — nudged up slightly)
+ * - legendary (red): 0.42% (effective 0.0546% — kept very rare)
+ * - gold (yellow): 0.08% (effective 0.0104% — kept very rare)
  */
 const CASE_FISH_ODDS = {
-  common: 95.72,
-  rare: 2.8,
-  epic: 0.9,
-  legendary: 0.5,
+  common: 87.5,
+  rare: 9.0,
+  epic: 3.0,
+  legendary: 0.42,
   gold: 0.08,
 };
 
@@ -229,10 +233,10 @@ function rollFishWheelReward(
   const damp = Math.min(1, Math.max(profitHeat, coolHeat * 0.9));
   const isDampened = damp > 0.15;
 
-  // Base weights (sum = 100): Food 66, Cash 19, Fish 8, Decor 4 (if unowned), Empty 3
-  let foodW = 66.0;
+  // Base weights (sum = 100): Food 62, Cash 18, Fish 13, Decor 4 (if unowned), Empty 3
+  let foodW = 62.0;
   let decorW = hasUnownedDecors ? 4.0 : 0.0;
-  let fishW = 8.0;
+  let fishW = 13.0;
   let emptyW = 3.0;
   const cashTiers = CASH_TIERS.map((t) => ({ ...t }));
 
@@ -315,23 +319,23 @@ function rollFishWheelReward(
 function rollDisplayStripItem(ownedDecorIds: Set<string>, rng: () => number): FishWheelItem {
   const hasUnownedDecors = getUnownedDecorPool(ownedDecorIds).length > 0;
   const r = rng() * 100;
-  if (r < 46) return pickRandomFood(rng);
-  if (r < 59) return makeCashItem(5_000, 'common');
-  if (r < 64) return makeCashItem(10_000, 'rare');
-  if (r < 67) return makeCashItem(15_000, 'rare');
-  if (r < 69) return makeCashItem(25_000, 'epic');
-  if (r < 70.2) return makeCashItem(50_000, 'legendary');
-  if (r < 70.8) return makeCashItem(100_000, 'gold');
-  if (r < 74) return makeEmptyItem();
-  if (hasUnownedDecors && r < 82) {
+  if (r < 34) return pickRandomFood(rng);
+  if (r < 45) return makeCashItem(5_000, 'common');
+  if (r < 49) return makeCashItem(10_000, 'rare');
+  if (r < 51.5) return makeCashItem(15_000, 'rare');
+  if (r < 53.5) return makeCashItem(25_000, 'epic');
+  if (r < 54.5) return makeCashItem(50_000, 'legendary');
+  if (r < 55.0) return makeCashItem(100_000, 'gold');
+  if (r < 58) return makeEmptyItem();
+  if (hasUnownedDecors && r < 66) {
     const d = pickRandomDecor(ownedDecorIds, rng, false);
     if (d) return d;
   }
   const fr = rng() * 100;
-  if (fr < 76) return pickRandomFishByRarity('common', rng);
-  if (fr < 90) return pickRandomFishByRarity('rare', rng);
-  if (fr < 96) return pickRandomFishByRarity('epic', rng);
-  if (fr < 99) return pickRandomFishByRarity('legendary', rng);
+  if (fr < 56) return pickRandomFishByRarity('common', rng);
+  if (fr < 80) return pickRandomFishByRarity('rare', rng);
+  if (fr < 92) return pickRandomFishByRarity('epic', rng);
+  if (fr < 98) return pickRandomFishByRarity('legendary', rng);
   return pickRandomFishByRarity('gold', rng);
 }
 

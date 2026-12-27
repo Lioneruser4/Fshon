@@ -28,6 +28,7 @@ import {
   BASE_FRIEND_SLOTS,
   FRIEND_SLOT_STEP,
   applyIncomingRaidReport,
+  applyRealTimeElapsed,
   calculateNetWorth,
   getFishSellValue,
   makeUid,
@@ -188,6 +189,9 @@ function compactFishForCloud(f: OwnedFish): OwnedFish {
   if (typeof f.rolledSellPrice === 'number' && f.rolledSellPrice > 0) {
     compact.rolledSellPrice = Math.round(f.rolledSellPrice);
   }
+  if (typeof f.tradeValue === 'number' && f.tradeValue > 0) {
+    compact.tradeValue = Math.round(f.tradeValue);
+  }
   return compact;
 }
 
@@ -207,6 +211,10 @@ function expandFishFromCloud(raw: OwnedFish): OwnedFish {
     rolledSellPrice:
       typeof raw.rolledSellPrice === 'number' && raw.rolledSellPrice > 0
         ? Math.round(raw.rolledSellPrice)
+        : undefined,
+    tradeValue:
+      typeof raw.tradeValue === 'number' && raw.tradeValue > 0
+        ? Math.round(raw.tradeValue)
         : undefined,
   };
 }
@@ -321,6 +329,7 @@ function buildPlayerPayload(uid: string, state: GameSaveData, isCreate: boolean)
           Object.entries(merged).sort((a, b) => b[1] - a[1]).slice(0, 100)
         );
       }
+      baseUp.__lastTickAt = Math.round(state.lastTickAt || Date.now());
       return baseUp;
     })(),
     wheelWindowStartAt: Math.max(0, Math.round(state.wheelWindowStartAt ?? 0)),
@@ -646,13 +655,30 @@ export function mergeOnlineDocIntoSave(
         ? onlineData.totalPearlsCollected
         : base.totalPearlsCollected,
     bestDropValue: typeof onlineData.bestDropValue === 'number' ? onlineData.bestDropValue : base.bestDropValue,
-    lastTickAt: keepLocalProgress ? base.lastTickAt : Date.now(),
+    lastTickAt: keepLocalProgress
+      ? base.lastTickAt
+      : (() => {
+          const rawCloudTick =
+            onlineUpgrades && typeof onlineUpgrades.__lastTickAt === 'number' && onlineUpgrades.__lastTickAt > 0
+              ? onlineUpgrades.__lastTickAt
+              : cloudUpdatedMs;
+          return rawCloudTick > 0 ? rawCloudTick : Date.now();
+        })(),
   };
 
-  if (cloudRaidReport) {
-    return applyIncomingRaidReport(mergedState, cloudRaidReport);
+  let finalState = mergedState;
+  if (!keepLocalProgress) {
+    const nowMs = Date.now();
+    const offlineMs = nowMs - finalState.lastTickAt;
+    if (offlineMs > 5000) {
+      finalState = applyRealTimeElapsed(finalState, offlineMs, nowMs).state;
+    }
   }
-  return mergedState;
+
+  if (cloudRaidReport) {
+    return applyIncomingRaidReport(finalState, cloudRaidReport);
+  }
+  return finalState;
 }
 
 export async function updateTelegramVisibility(

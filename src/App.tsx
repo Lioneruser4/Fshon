@@ -1946,11 +1946,13 @@ export default function App() {
       }
       persistNow(res.state);
       setSelectedFishUid((prev) => (prev && fishUids.includes(prev) ? null : prev));
-      showToast(
-        `Takas tamamlandı: ${res.species.name} (${formatCoins(res.outputValue)})${
-          res.placement === 'storage' ? ' depoya eklendi' : ''
-        }`
-      );
+      if (res.species.rarity === 'epic' || res.species.rarity === 'legendary' || res.species.rarity === 'gold') {
+        showToast(
+          `Takas tamamlandı: ${res.species.name} (${formatCoins(res.outputValue)})${
+            res.placement === 'storage' ? ' depoya eklendi' : ''
+          }`
+        );
+      }
       return res;
     },
     [persistNow, showToast]
@@ -1988,8 +1990,6 @@ export default function App() {
       foodInventory: { ...cur.foodInventory, [f.id]: (cur.foodInventory[f.id] ?? 0) + qty },
       selectedFoodId: f.id,
     });
-    soundEngine.playHatch();
-    showToast(`${f.name} x${qty} yem deposuna eklendi!`);
   };
 
   const handleAddCaseFishWinner = (speciesId: string, rolledSellPrice?: number) => {
@@ -2001,11 +2001,12 @@ export default function App() {
     }
     lastCaseFishUidRef.current = res.fish.uid;
     persistNow(res.state);
-    soundEngine.playHatch();
-    if (res.placement === 'storage') {
-      showToast(`Akvaryum dolu: ${sp.name} otomatik depoya eklendi!`);
-    } else {
-      showToast(`Kasadan çıkan ${sp.name} akvaryuma eklendi!`);
+    if (sp.rarity === 'epic' || sp.rarity === 'legendary' || sp.rarity === 'gold') {
+      if (res.placement === 'storage') {
+        showToast(`Akvaryum dolu: ${sp.name} depoya eklendi!`);
+      } else {
+        showToast(`Kasadan çıkan ${sp.name} akvaryuma eklendi!`);
+      }
     }
   };
 
@@ -2360,7 +2361,9 @@ export default function App() {
             balance: cur.balance + amt,
             bestDropValue: Math.max(cur.bestDropValue, amt),
           };
-          showToast(`Balık Çarkı: +${formatCoins(amt)}!`);
+          if (amt >= 25_000) {
+            showToast(`Balık Çarkı: +${formatCoins(amt)}!`);
+          }
         }
       } else if (w.kind === 'food' && w.foodId) {
         const f = getFoodById(w.foodId);
@@ -2370,7 +2373,6 @@ export default function App() {
           foodInventory: { ...cur.foodInventory, [f.id]: (cur.foodInventory[f.id] ?? 0) + qty },
           selectedFoodId: f.id,
         };
-        showToast(`Balık Çarkı: ${f.name} x${qty}!`);
       } else if (w.kind === 'decor' && w.decorId) {
         const dc = getDecorById(w.decorId);
         const alreadyOwned = cur.ownedDecorIds.includes(dc.id);
@@ -2383,14 +2385,16 @@ export default function App() {
               : [...cur.activeDecorIds, dc.id],
             bestDropValue: Math.max(cur.bestDropValue, dc.price),
           };
-          showToast(`Balık Çarkı: ${dc.name} dekoru akvaryuma eklendi!`);
+          if (dc.rarity === 'epic' || dc.rarity === 'legendary' || dc.rarity === 'gold') {
+            showToast(`Balık Çarkı: ${dc.name} dekoru akvaryuma eklendi!`);
+          }
         } else {
           const fallbackAmt = 5_000;
           next = { ...cur, balance: cur.balance + fallbackAmt };
-          showToast(`Balık Çarkı: +${formatCoins(fallbackAmt)}!`);
         }
       } else if (w.kind === 'fish' && w.speciesId) {
         const sp = getSpeciesById(w.speciesId);
+        const isHighRarity = sp.rarity === 'epic' || sp.rarity === 'legendary' || sp.rarity === 'gold';
         const placed = addCaseFishWithAutoStorage(cur, w.speciesId);
         if (placed.ok) {
           next = placed.state;
@@ -2398,11 +2402,13 @@ export default function App() {
             ticketId: res.ticketId,
             uid: placed.fish.uid,
           };
-          showToast(
-            placed.placement === 'storage'
-              ? `Balık Çarkı: ${sp.name} depoya eklendi!`
-              : `Balık Çarkı: ${sp.name} akvaryuma eklendi!`
-          );
+          if (isHighRarity) {
+            showToast(
+              placed.placement === 'storage'
+                ? `Balık Çarkı: ${sp.name} depoya eklendi!`
+                : `Balık Çarkı: ${sp.name} akvaryuma eklendi!`
+            );
+          }
         } else {
           const parked = parkPendingFish(cur, w.speciesId);
           next = parked.state;
@@ -2410,10 +2416,10 @@ export default function App() {
             ticketId: res.ticketId,
             uid: parked.fish.uid,
           };
-          showToast(`Yer dolu: ${sp.name} bekleme listesine eklendi!`);
+          if (isHighRarity) {
+            showToast(`Yer dolu: ${sp.name} bekleme listesine eklendi!`);
+          }
         }
-      } else {
-        showToast('Balık Çarkı: Boş ($0) geldi.');
       }
       if (next !== cur) {
         persistNow(next);

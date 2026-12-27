@@ -249,7 +249,7 @@ export function formatShortPrice(n: number): string {
 
 export function formatSpeciesPriceRange(species: FishSpecies, lang: 'tr' | 'az' | 'en' = 'tr'): string {
   const { min, max } = getSpeciesPriceRange(species);
-  const prefix = lang === 'en' ? 'Price' : lang === 'az' ? 'Qiymət' : 'Fiyat';
+  const prefix = lang === 'en' ? 'Sell' : lang === 'az' ? 'Satış' : 'Satış';
   if (min === max) {
     return `${prefix}: ${formatShortPrice(max)}$`;
   }
@@ -2177,20 +2177,42 @@ export function getClaimableRewardsCount(state: GameSaveData, nowMs = Date.now()
 }
 
 // ============================================================================
-// TRADE-UP (CS:GO style): 5 same-rarity fish -> 1 fish of the next rarity
+// ============================================================================
+// TRADE-UP (CS:GO style): Any 5 non-starter fish (White → Gold) -> 1 fish
+// Value-based output with at least 60% floor, silent balance + loss pity,
+// and strict cap excluding the most expensive apex fish.
 // ============================================================================
 
-export type TradeUpInputRarity = 'rare' | 'epic';
+export type TradeUpInputRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'gold';
 export type TradeUpBand = 'low' | 'mid' | 'high';
+
+const RARITY_ORDER_LIST: TradeUpInputRarity[] = ['common', 'rare', 'epic', 'legendary', 'gold'];
+
+// Most expensive apex fish are never handed out via Trade-Up
+const TRADE_UP_BLOCKED_APEX_IDS = new Set<string>([
+  'ocean_god_leviathan_100m',
+  'leviathan_shark',
+  'orca_whale',
+  'ocean_whale',
+]);
 
 export const TRADE_UP_COUNT = 5;
 export const TRADE_UP_TIERS: Record<
   TradeUpInputRarity,
   { inputRarity: RarityId; outputRarity: RarityId; inputCount: number }
 > = {
+  common: { inputRarity: 'common', outputRarity: 'rare', inputCount: TRADE_UP_COUNT },
   rare: { inputRarity: 'rare', outputRarity: 'epic', inputCount: TRADE_UP_COUNT },
   epic: { inputRarity: 'epic', outputRarity: 'legendary', inputCount: TRADE_UP_COUNT },
+  legendary: { inputRarity: 'legendary', outputRarity: 'gold', inputCount: TRADE_UP_COUNT },
+  gold: { inputRarity: 'gold', outputRarity: 'gold', inputCount: TRADE_UP_COUNT },
 };
+
+function getNextRarity(r: RarityId): RarityId {
+  const idx = RARITY_ORDER_LIST.indexOf(r as TradeUpInputRarity);
+  if (idx < 0) return 'rare';
+  return RARITY_ORDER_LIST[Math.min(RARITY_ORDER_LIST.length - 1, idx + 1)];
+}
 
 export function fileTradeUpPoolForRarity(outputRarity: RarityId): FishSpecies[] {
   const inCasePool = new Set<string>();
@@ -2199,37 +2221,84 @@ export function fileTradeUpPoolForRarity(outputRarity: RarityId): FishSpecies[] 
     if (c.ultraDropId) inCasePool.add(c.ultraDropId);
     for (const id of Object.keys(c.goldDropWeights ?? {})) inCasePool.add(id);
   }
-  const fromCases = FISH_CATALOG.filter((sp) => sp.rarity === outputRarity && inCasePool.has(sp.id));
-  const pool = fromCases.length > 0 ? fromCases : FISH_CATALOG.filter((sp) => sp.rarity === outputRarity);
-  return [...pool].sort((a, b) => a.sellPrice - b.sellPrice);
+  const notApex = (sp: FishSpecies) => !TRADE_UP_BLOCKED_APEX_IDS.has(sp.id);
+  const fromCases = FISH_CATALOG.filter((sp) => sp.rarity === outputRarity && inCasePool.has(sp.id) && notApex(sp));
+  const rawPool = fromCases.length > 0 ? fromCases : FISH_CATALOG.filter((sp) => sp.rarity === outputRarity && notApex(sp));
+  const sorted = [...rawPool].sort((a, b) => a.sellPrice - b.sellPrice);
+  // Always keep the single most expensive fish of gold tier out of Trade-Up drops
+  if (outputRarity === 'gold' && sorted.length > 3) {
+    return sorted.slice(0, -1);
+  }
+  return sorted;
 }
 
-export function rollTradeUpMultiplier(rng: () => number = Math.random): { multiplier: number; band: TradeUpBand } {
+function getTradeUpInternalState(state: GameSaveData): { loss: number; profit: number; streak: number } {
+  const up = (state.upgrades ?? {}) as Record<string, unknown>;
+  const loss = typeof up.__tuLoss === 'number' && Number.isFinite(up.__tuLoss) ? up.__tuLoss : 0;
+  const profit = typeof up.__tuProfit === 'number' && Number.isFinite(up.__tuProfit) ? up.__tuProfit : 0;
+  const streak = typeof up.__tuStreak === 'number' && Number.isFinite(up.__tuStreak) ? up.__tuStreak : 0;
+  return {
+    loss: Math.max(0, Math.min(20_000_000, Math.round(loss))),
+    profit: Math.max(-2_000_000, Math.min(10_000_000, Math.round(profit))),
+    streak: Math.max(0, Math.min(50, Math.floor(streak))),
+  };
+}
+
+export function rollTradeUpMultiplier(
+  rng: () => number = Math.random,
+  internal?: { loss: number; profit: number; streak: number },
+  inputTotal = 0
+): { multiplier: number; band: TradeUpBand; isRecovery?: boolean } {
+  const profit = internal?.profit ?? 0;
+  const loss = internal?.loss ?? 0;
+  const streak = internal?.streak ?? 0;
+
+  // Silent pity: if player lost several times in a row or lost a lot, give a fair recovery win (never apex)
+  const triggerRecovery =
+    streak >= 4 || (inputTotal > 0 && loss >= inputTotal * 1.6);
+  if (triggerRecovery) {
+    return {
+      multiplier: 1.15 + rng() * 0.35, // 1.15x – 1.50x
+      band: 'mid',
+      isRecovery: true,
+    };
+  }
+
+  // Silent house balancing: when player is ahead on recent profit, tighten odds toward the 0.60x–0.85x floor
+  const isHot = profit > 0;
+  const lossChance = isHot ? 0.78 : 0.62;
+  const midChance = isHot ? 0.96 : 0.89;
+  const solidChance = isHot ? 0.995 : 0.98;
+
   const r = rng();
-  if (r < 0.7) {
-    // Usually a bit less than the input total (about 70-85%).
-    return { multiplier: 0.7 + rng() * 0.15, band: 'low' };
+  if (r < lossChance) {
+    // At least 60% floor (e.g. 500k -> >= 300k, 100k -> >= 60k)
+    return { multiplier: 0.6 + rng() * 0.25, band: 'low' };
   }
-  if (r < 0.97) {
-    // Sometimes slightly above input (100-120%).
-    return { multiplier: 1.0 + rng() * 0.2, band: 'mid' };
+  if (r < midChance) {
+    return { multiplier: 0.95 + rng() * 0.3, band: 'mid' };
   }
-  // Very rare jackpot: 150%.
-  return { multiplier: 1.5, band: 'high' };
+  if (r < solidChance) {
+    return { multiplier: 1.3 + rng() * 0.35, band: 'high' };
+  }
+  // Rare big hit (capped strictly away from the most expensive apex fish)
+  return { multiplier: 1.7 + rng() * 0.3, band: 'high' };
 }
 
 export function getTradeUpValueRange(totalValue: number): { min: number; max: number } {
   const base = Math.max(0, Math.round(totalValue));
-  return { min: Math.round(base * 0.7), max: Math.round(base * 1.5) };
+  return { min: Math.round(base * 0.6), max: Math.round(base * 2.0) };
 }
 
-export function getTradeUpEligibleFish(state: GameSaveData, inputRarity: TradeUpInputRarity): OwnedFish[] {
-  const tier = TRADE_UP_TIERS[inputRarity];
+export function getTradeUpEligibleFish(
+  state: GameSaveData,
+  inputRarity: TradeUpInputRarity | 'all' = 'all'
+): OwnedFish[] {
   const all = [...state.fish, ...(state.storedFish ?? [])];
   return all.filter((f) => {
     if (f.source === 'starter') return false;
-    const sp = getSpeciesById(f.speciesId);
-    return sp.rarity === tier.inputRarity;
+    if (inputRarity === 'all') return true;
+    return getSpeciesById(f.speciesId).rarity === inputRarity;
   });
 }
 
@@ -2274,39 +2343,55 @@ export function createTradeUp(
     return { ok: false, error: 'Ücretsiz başlangıç balıkları takasta kullanılamaz.' };
   }
 
-  const rarities = new Set(consumed.map((f) => getSpeciesById(f.speciesId).rarity));
-  if (rarities.size !== 1) {
-    return { ok: false, error: 'Takas için 5 balığın da aynı nadirlikte olması gerekir.' };
-  }
-  const inputRarity = Array.from(rarities)[0] as TradeUpInputRarity;
-  const tier = TRADE_UP_TIERS[inputRarity];
-  if (!tier) {
-    return {
-      ok: false,
-      error: 'Takas sadece 5 mavi → 1 mor ve 5 mor → 1 kırmızı için geçerlidir.',
-    };
-  }
-
   const inputTotal = consumed.reduce((sum, f) => sum + getFishSellValue(f), 0);
   if (inputTotal <= 0) {
     return { ok: false, error: 'Bu balıkların takas değeri yok.' };
   }
 
-  const roll = rollTradeUpMultiplier(rng);
-  const outputValue = Math.max(5, Math.round(inputTotal * roll.multiplier));
-
-  const pool = fileTradeUpPoolForRarity(tier.outputRarity);
-  if (pool.length === 0) {
-    return { ok: false, error: 'Bu nadirlik için takas balığı bulunamadı.' };
+  const rarities = consumed.map((f) => getSpeciesById(f.speciesId).rarity);
+  const uniqueRarities = new Set(rarities);
+  let highestIdx = 0;
+  for (const r of rarities) {
+    const idx = RARITY_ORDER_LIST.indexOf(r as TradeUpInputRarity);
+    if (idx > highestIdx) highestIdx = idx;
   }
-  const half = Math.max(1, Math.floor(pool.length / 2));
-  const bandPool =
-    roll.band === 'low'
-      ? pool.slice(0, half) // Usually cheaper fish of the rarity
-      : roll.band === 'mid'
-      ? pool.slice(Math.floor(pool.length / 4)) // Mid/upper range
-      : pool.slice(-1); // Jackpot: the most expensive fish of the rarity
-  const species = bandPool[Math.min(bandPool.length - 1, Math.floor(rng() * bandPool.length))];
+  const highestInputRarity = RARITY_ORDER_LIST[highestIdx] ?? 'common';
+
+  const internal = getTradeUpInternalState(state);
+  const roll = rollTradeUpMultiplier(rng, internal, inputTotal);
+  // Hard floor: always at least 60% of total input value (e.g. 500k -> min 300k)
+  const outputValue = Math.max(5, Math.round(inputTotal * Math.max(0.6, roll.multiplier)));
+
+  // Choose output rarity:
+  // - 5 same-rarity fish step up 1 rarity tier (e.g. 5 white -> 1 blue, 5 blue -> 1 purple, etc.)
+  // - Mixed inputs use highest input rarity (and bump +1 tier on mid/high hits when below gold)
+  let outputRarity: RarityId =
+    uniqueRarities.size === 1
+      ? getNextRarity(highestInputRarity)
+      : roll.band === 'high' || (roll.band === 'mid' && rng() < 0.45)
+      ? getNextRarity(highestInputRarity)
+      : highestInputRarity;
+
+  // Never jump straight from pure common to gold — cap huge single-step jumps cleanly
+  if (highestInputRarity === 'common' && outputRarity !== 'rare' && outputRarity !== 'epic') {
+    outputRarity = 'rare';
+  }
+
+  let pool = fileTradeUpPoolForRarity(outputRarity);
+  if (pool.length === 0) {
+    pool = FISH_CATALOG.filter((sp) => !TRADE_UP_BLOCKED_APEX_IDS.has(sp.id));
+  }
+  if (pool.length === 0) {
+    return { ok: false, error: 'Bu takas için uygun balık bulunamadı.' };
+  }
+
+  // Pick a species close in catalog value to the rolled outputValue (varied among top 4 closest)
+  const byCloseness = [...pool].sort(
+    (a, b) => Math.abs(a.sellPrice - outputValue) - Math.abs(b.sellPrice - outputValue)
+  );
+  const candidateCount = Math.min(byCloseness.length, Math.max(2, Math.min(5, Math.ceil(pool.length * 0.45))));
+  const candidates = byCloseness.slice(0, candidateCount);
+  const species = candidates[Math.min(candidates.length - 1, Math.floor(rng() * candidates.length))];
 
   const baseFish = createFishInstance(species.id, 'trade', rng);
   const newFish: OwnedFish = {
@@ -2314,9 +2399,36 @@ export function createTradeUp(
     tradeValue: outputValue,
   };
 
+  // Update silent house-balance / loss-recovery state
+  const delta = outputValue - inputTotal;
+  let nextLoss = internal.loss;
+  let nextProfit = internal.profit;
+  let nextStreak = internal.streak;
+  if (roll.isRecovery) {
+    nextLoss = 0;
+    nextStreak = 0;
+    nextProfit = Math.max(0, Math.round(internal.profit * 0.5));
+  } else if (delta < 0) {
+    nextLoss = Math.min(20_000_000, internal.loss + Math.abs(delta));
+    nextProfit = Math.max(-2_000_000, Math.round(internal.profit * 0.75) + delta);
+    nextStreak = Math.min(50, internal.streak + 1);
+  } else {
+    nextLoss = Math.max(0, internal.loss - delta);
+    nextProfit = Math.min(10_000_000, Math.round(internal.profit * 0.85) + delta);
+    nextStreak = Math.max(0, internal.streak - 1);
+  }
+
+  const nextUpgrades = {
+    ...(state.upgrades ?? {}),
+    __tuLoss: Math.round(nextLoss),
+    __tuProfit: Math.round(nextProfit),
+    __tuStreak: Math.floor(nextStreak),
+  } as GameSaveData['upgrades'];
+
   const consumedSet = new Set(uniqueUids);
   const remaining: GameSaveData = {
     ...state,
+    upgrades: nextUpgrades,
     fish: tank.filter((f) => !consumedSet.has(f.uid)),
     storedFish: stored.filter((f) => !consumedSet.has(f.uid)),
   };
@@ -3240,10 +3352,10 @@ export function sanitizeSaveData(raw: unknown, fallbackProfile: PlayerProfile | 
             clean[k as UpgradeTrackId] = Math.max(0, Math.min(def?.maxLevel ?? 5, Math.floor(v)));
           } else if (k === '__seenAnnId' && typeof v === 'string' && v.trim().length > 0 && v.length <= 80) {
             (clean as Record<string, unknown>).__seenAnnId = v.trim();
-          } else if ((k === '__fwLoss' || k === '__fwMiss' || k === '__fwCool') && typeof v === 'number' && Number.isFinite(v)) {
+          } else if ((k === '__fwLoss' || k === '__fwMiss' || k === '__fwCool' || k === '__lastTickAt' || k === '__tuLoss' || k === '__tuStreak') && typeof v === 'number' && Number.isFinite(v)) {
             (clean as Record<string, unknown>)[k] = Math.max(0, Math.round(v));
-          } else if (k === '__fwProfit' && typeof v === 'number' && Number.isFinite(v)) {
-            (clean as Record<string, unknown>)[k] = Math.max(-500000, Math.min(2000000, Math.round(v)));
+          } else if ((k === '__fwProfit' || k === '__tuProfit') && typeof v === 'number' && Number.isFinite(v)) {
+            (clean as Record<string, unknown>)[k] = Math.max(-2000000, Math.min(10000000, Math.round(v)));
           }
         }
       }

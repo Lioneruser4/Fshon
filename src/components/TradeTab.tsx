@@ -4,7 +4,6 @@ import { RARITIES, formatCoins, getSpeciesById } from '../game/catalog';
 import { LangCode, rarityLabel } from '../game/i18n';
 import {
   getFishSellValue,
-  TRADE_UP_TIERS,
   type TradeUpInputRarity,
   type TradeUpResult,
 } from '../game/rules';
@@ -13,6 +12,9 @@ import { GameSaveData } from '../game/types';
 import { FishPreviewIcon } from './FishPreviewIcon';
 
 type OkResult = Extract<TradeUpResult, { ok: true }>;
+type FilterMode = 'all' | TradeUpInputRarity;
+
+const FILTER_OPTIONS: FilterMode[] = ['all', 'common', 'rare', 'epic', 'legendary', 'gold'];
 
 interface TradeTabProps {
   save: GameSaveData;
@@ -21,7 +23,9 @@ interface TradeTabProps {
 }
 
 export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
-  const [tier, setTier] = useState<TradeUpInputRarity>('rare');
+  const L = (tr: string, az: string, en: string) => (lang === 'en' ? en : lang === 'az' ? az : tr);
+
+  const [filter, setFilter] = useState<FilterMode>('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [result, setResult] = useState<OkResult | null>(null);
   const [phase, setPhase] = useState<'idle' | 'spinning' | 'result'>('idle');
@@ -33,27 +37,26 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
     };
   }, []);
 
-  const tierDef = TRADE_UP_TIERS[tier];
-  const pool = [...save.fish, ...(save.storedFish ?? [])]
-    .filter((f) => {
-      if (f.source === 'starter') return false;
-      return getSpeciesById(f.speciesId).rarity === tierDef.inputRarity;
-    })
+  const allTradeable = [...save.fish, ...(save.storedFish ?? [])]
+    .filter((f) => f.source !== 'starter')
     .sort((a, b) => getFishSellValue(b) - getFishSellValue(a));
 
-  const selectedValid = selected.filter((uid) => pool.some((f) => f.uid === uid)).slice(0, 5);
+  const visiblePool = filter === 'all'
+    ? allTradeable
+    : allTradeable.filter((f) => getSpeciesById(f.speciesId).rarity === filter);
+
+  const selectedValid = selected.filter((uid) => allTradeable.some((f) => f.uid === uid)).slice(0, 5);
   const selectedFish = selectedValid
-    .map((uid) => pool.find((f) => f.uid === uid))
-    .filter((f): f is (typeof pool)[number] => Boolean(f));
+    .map((uid) => allTradeable.find((f) => f.uid === uid))
+    .filter((f): f is (typeof allTradeable)[number] => Boolean(f));
   const totalValue = selectedFish.reduce((sum, f) => sum + getFishSellValue(f), 0);
   const ready = selectedFish.length === 5 && phase === 'idle';
 
   const toggleFish = (uid: string) => {
     if (phase !== 'idle') return;
-    soundEngine.playTap();
     setResult(null);
     setSelected((prev) => {
-      const valid = prev.filter((x) => pool.some((f) => f.uid === x));
+      const valid = prev.filter((x) => allTradeable.some((f) => f.uid === x));
       if (valid.includes(uid)) return valid.filter((x) => x !== uid);
       if (valid.length >= 5) return valid;
       return [...valid, uid];
@@ -69,7 +72,8 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
     setPhase('spinning');
     timerRef.current = window.setTimeout(() => {
       setPhase('result');
-      soundEngine.playTradeComplete();
+      // Only play crisp 0.5s CS:GO rare sound for purple (epic) and above
+      soundEngine.playCaseReveal(res.species.rarity, res.outputValue);
     }, 850);
   };
 
@@ -81,32 +85,31 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
 
   return (
     <div className="space-y-3">
-      {/* Rarity tier selector */}
-      <div className="flex flex-wrap gap-2">
-        {(['rare', 'epic'] as const).map((tierId) => {
-          const tDef = TRADE_UP_TIERS[tierId];
-          const active = tier === tierId;
+      {/* Rarity filter selector: ALL (mixed) + White / Blue / Purple / Red / Gold */}
+      <div className="flex flex-wrap gap-1.5">
+        {FILTER_OPTIONS.map((mode) => {
+          const active = filter === mode;
+          const accent = mode === 'all' ? '#f5b727' : RARITIES[mode].color;
+          const label = mode === 'all' ? L('Tümü', 'Hamısı', 'All') : rarityLabel(mode, lang);
           return (
             <button
-              key={tierId}
+              key={mode}
               type="button"
-              data-testid={`trade-tier-${tierId}`}
+              data-testid={`trade-tier-${mode}`}
               disabled={phase === 'spinning'}
               onClick={() => {
-                soundEngine.playTap();
-                setTier(tierId);
-                setSelected([]);
+                setFilter(mode);
                 setResult(null);
                 setPhase('idle');
               }}
-              className="px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer border transition-all disabled:opacity-50"
+              className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer border transition-all disabled:opacity-50"
               style={{
-                backgroundColor: active ? '#f5b727' : 'rgba(255,255,255,0.08)',
-                borderColor: active ? '#fef08a' : 'rgba(186,230,253,0.25)',
+                backgroundColor: active ? accent : 'rgba(255,255,255,0.08)',
+                borderColor: active ? '#ffffffaa' : `${accent}66`,
                 color: active ? '#041824' : '#e0f2fe',
               }}
             >
-              {rarityLabel(tDef.inputRarity, lang)} → {rarityLabel(tDef.outputRarity, lang)}
+              {label}
             </button>
           );
         })}
@@ -124,7 +127,7 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
           data-testid="trade-result"
         >
           <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-sky-100/80">
-            {lang === 'en' ? 'Trade complete' : lang === 'az' ? 'Dəyişmə tamamlandı' : 'Takas tamamlandı'}
+            {L('Takas tamamlandı', 'Dəyişmə tamamlandı', 'Trade complete')}
           </div>
           <div
             className="w-28 h-20 rounded-xl flex items-center justify-center"
@@ -138,7 +141,7 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
           <div className="text-[11px] font-bold" style={{ color: RARITIES[result.species.rarity].color }}>
             {rarityLabel(result.species.rarity, lang)}
             {result.placement === 'storage'
-              ? ` · ${lang === 'en' ? 'Stored' : lang === 'az' ? 'Anbara' : 'Depoya'} eklendi`
+              ? ` · ${L('Depoya eklendi', 'Anbara əlavə edildi', 'Stored')}`
               : ''}
           </div>
           <div className="font-mono-num font-extrabold text-base text-[#fde047] flex items-center gap-1.5">
@@ -150,7 +153,7 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
             onClick={resetResult}
             className="mt-1 px-5 py-2 rounded-xl text-xs font-extrabold text-[#041824] bg-[#4ade80] hover:bg-[#86efac] cursor-pointer active:scale-[0.97] transition-transform"
           >
-            {lang === 'en' ? 'New trade' : lang === 'az' ? 'Yeni dəyişmə' : 'Yeni Takas'}
+            {L('Yeni Takas', 'Yeni dəyişmə', 'New trade')}
           </button>
         </div>
       ) : (
@@ -166,7 +169,7 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
         >
           <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-sky-200/80">
             <ArrowLeftRight className="w-3.5 h-3.5 text-[#fde047]" />
-            {lang === 'en' ? 'Trade contract' : lang === 'az' ? 'Dəyişmə müqaviləsi' : 'Takas Sözleşmesi'}
+            {L('Takas Sözleşmesi', 'Dəyişmə müqaviləsi', 'Trade contract')}
             <span className="font-mono-num text-[#fde047]">{selectedFish.length}/5</span>
           </div>
 
@@ -205,12 +208,12 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
 
           {phase === 'spinning' ? (
             <div className="trade-pulse px-4 py-2.5 rounded-xl text-xs font-extrabold text-[#fde047] border border-[#fde047]/40 bg-[#f5b727]/10">
-              {lang === 'en' ? 'Trading...' : lang === 'az' ? 'Dəyişilir...' : 'Takas yapılıyor...'}
+              {L('Takas yapılıyor...', 'Dəyişilir...', 'Trading...')}
             </div>
           ) : (
             <>
-              <div className="text-[11px] font-mono-num text-sky-100/80">
-                {lang === 'en' ? 'Total value' : lang === 'az' ? 'Ümumi dəyər' : 'Toplam değer'}:{' '}
+              <div className="text-[11px] font-mono-num text-sky-100/80 text-center">
+                {L('Toplam değer', 'Ümumi dəyər', 'Total value')}:{' '}
                 <strong className="text-[#fde047]">{formatCoins(totalValue)}</strong>
               </div>
               <button
@@ -225,39 +228,47 @@ export function TradeTab({ save, lang, onTradeUp }: TradeTabProps) {
                   boxShadow: ready ? '0 6px 18px rgba(245,183,39,0.35)' : 'none',
                 }}
               >
-                {lang === 'en' ? 'TRADE (5 → 1)' : lang === 'az' ? 'DƏYİŞ (5 → 1)' : 'TAKAS ET (5 → 1)'}
+                {L('TAKAS ET (5 → 1)', 'DƏYİŞ (5 → 1)', 'TRADE (5 → 1)')}
               </button>
             </>
           )}
         </div>
       )}
 
-      {/* INVENTORY GRID: all owned fish of this rarity, 4 per row */}
-      <div className="flex items-center justify-between">
+      {/* INVENTORY GRID */}
+      <div className="flex items-center justify-between gap-2">
         <div className="text-xs font-display font-extrabold text-white">
-          {lang === 'en' ? 'My fish' : lang === 'az' ? 'Balıqlarım' : 'Balıklarım'}{' '}
-          <span className="font-mono-num text-sky-200/70">({pool.length})</span>
+          {L('Balıklarım', 'Balıqlarım', 'My fish')}{' '}
+          <span className="font-mono-num text-sky-200/70">({visiblePool.length})</span>
         </div>
-        <div className="text-[10px] text-sky-200/65">
-          {lang === 'en'
-            ? 'Tap a fish to add it to the contract'
-            : lang === 'az'
-            ? 'Müqaviləyə əlavə etmək üçün balığa toxun'
-            : 'Sözleşmeye eklemek için balığa dokun'}
+        <div className="text-[10px] text-sky-200/65 text-right">
+          {L(
+            'Beyazdan sarıya istediğin 5 balığı seç',
+            'Ağdan sarıya istədiyin 5 balığı seç',
+            'Pick any 5 fish from white to gold'
+          )}
         </div>
       </div>
 
-      {pool.length < 5 ? (
+      {allTradeable.length < 5 ? (
         <div className="rounded-xl p-4 text-center text-xs text-sky-100/75 border border-sky-200/15 bg-[#0b273c]/60">
-          {lang === 'en'
-            ? `You need at least 5 ${rarityLabel(tierDef.inputRarity, lang)} fish to trade.`
-            : lang === 'az'
-            ? `Dəyişmək üçün ən azı 5 ${rarityLabel(tierDef.inputRarity, lang)} balıq lazımdır.`
-            : `Takas için en az 5 ${rarityLabel(tierDef.inputRarity, lang)} balık gerekir.`}
+          {L(
+            'Takas için en az 5 balık gerekir (başlangıç balıkları hariç).',
+            'Dəyişmək üçün ən azı 5 balıq lazımdır (başlanğıc balıqları istisna).',
+            'You need at least 5 non-starter fish to trade.'
+          )}
+        </div>
+      ) : visiblePool.length === 0 ? (
+        <div className="rounded-xl p-4 text-center text-xs text-sky-100/75 border border-sky-200/15 bg-[#0b273c]/60">
+          {L(
+            'Bu renkte balığın yok. Tümü sekmesinden karışık seçebilirsin.',
+            'Bu rəngdə balığın yoxdur. Hamısı bölməsindən qarışıq seçə bilərsən.',
+            'No fish in this tier. Switch to All to mix rarities.'
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-4 gap-1.5 sm:gap-2" data-testid="trade-fish-grid">
-          {pool.map((fish) => {
+          {visiblePool.map((fish) => {
             const sp = getSpeciesById(fish.speciesId);
             const r = RARITIES[sp.rarity];
             const value = getFishSellValue(fish);

@@ -928,11 +928,7 @@ export function HudAndDock({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-sky-100/80 font-mono-num">
-                            {hasVariableCasePrice(species) ? (
-                              <strong className="text-[#4ade80]">{formatSpeciesPriceRange(species, lang)}</strong>
-                            ) : (
-                              <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
-                            )}
+                            <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
                             <span className="text-white/30">·</span>
                             <span>{t.eggValue}: <strong className="text-sky-200">{formatCoins(species.eggValue)}</strong></span>
                           </div>
@@ -1018,11 +1014,7 @@ export function HudAndDock({
                                 </span>
                               ) : (
                                 <>
-                                  {hasVariableCasePrice(species) ? (
-                                    <strong className="text-[#4ade80]">{formatSpeciesPriceRange(species, lang)}</strong>
-                                  ) : (
-                                    <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
-                                  )}
+                                  <span>{t.sell}: <strong className="text-[#4ade80]">{formatCoins(species.sellPrice)}</strong></span>
                                   <span className="text-white/30">·</span>
                                   <span>{t.eggValue}: <strong className="text-sky-200">{formatCoins(species.eggValue)}</strong></span>
                                 </>

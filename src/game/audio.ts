@@ -19,7 +19,7 @@ const SOUND_FILES: Record<SoundKey, string> = {
   reveal_rare: 'audio/reveal_rare.mp3',
   reveal_epic: 'audio/reveal_epic.mp3',
   reveal_gold: 'audio/reveal_gold.mp3',
-  shock: 'audio/shock.mp3',
+  shock: 'audio/rare_drop_csgo.mp3',
 };
 
 /**
@@ -277,16 +277,7 @@ class AquariumAudio {
   }
 
   public playWheelStop(): void {
-    if (this.muted || typeof window === 'undefined') return;
-    if (this.playBuffer('wheel_stop', 0.65, 1.0)) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      this.playFilteredClick(ctx, 900, 3.0, 0.032, 0.22);
-      this.playTone(ctx, 240, 0.0, 0.09, 0.16, 'triangle', 95);
-    } catch {
-      // ignore
-    }
+    // Silenced — only wheel tick and purple+ rare reveal sounds play
   }
 
   public playCaseOpen(): void {
@@ -313,16 +304,11 @@ class AquariumAudio {
 
   public playCaseReveal(rarity: RarityId, itemValue = 0): void {
     if (this.muted || typeof window === 'undefined') return;
-    // CS:GO-style shock sound for purple (epic), red (legendary), gold (yellow), or big cash (>= 50k)!
+    // Only play the crisp 0.5s CS:GO rare reveal sound for purple (epic) and higher, or >= 50k cash.
+    // Common and blue (rare) drops are completely silent across ALL cases & wheels!
     if (rarity === 'epic' || rarity === 'legendary' || rarity === 'gold' || itemValue >= 50000) {
       this.playShock();
-      return;
     }
-    if (rarity === 'rare') {
-      if (!this.playBuffer('reveal_rare', 0.65, 1.0)) this.playCasinoBellChord('rare');
-      return;
-    }
-    if (!this.playBuffer('reveal_common', 0.58, 1.0)) this.playCasinoBellChord('common');
   }
 }
 

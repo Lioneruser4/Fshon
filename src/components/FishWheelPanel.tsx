@@ -217,16 +217,18 @@ export function FishWheelPanel({
     const ownedSet = new Set(ownedDecorIds ?? []);
     const unownedDecor = DECOR_CATALOG.find((d) => d.price > 0 && !ownedSet.has(d.id));
     const samples: FishWheelItem[] = [
-      { id: 'p1', kind: 'food', rarity: 'common', foodId: 'food_basic', foodQty: 12, estimatedValue: 24, label: 'Standart Yem' },
+      { id: 'p1', kind: 'fish', rarity: 'rare', speciesId: 'blue_tang', estimatedValue: 100000, label: 'Mavi Tang' },
       { id: 'p2', kind: 'cash', rarity: 'common', amount: 5000, estimatedValue: 5000, label: '$5,000' },
-      { id: 'p3', kind: 'fish', rarity: 'rare', speciesId: 'blue_tang', estimatedValue: 180, label: 'Mavi Tang' },
-      { id: 'p4', kind: 'cash', rarity: 'gold', amount: 100000, estimatedValue: 100000, label: '$100,000' },
+      { id: 'p3', kind: 'fish', rarity: 'epic', speciesId: 'lionfish', estimatedValue: 158000, label: 'Aslan Balığı' },
       unownedDecor
-        ? { id: 'p5d', kind: 'decor', rarity: unownedDecor.rarity, decorId: unownedDecor.id, estimatedValue: unownedDecor.price, label: unownedDecor.name }
-        : { id: 'p5', kind: 'fish', rarity: 'epic', speciesId: 'lionfish', estimatedValue: 900, label: 'Aslan Balığı' },
-      { id: 'p6', kind: 'cash', rarity: 'legendary', amount: 50000, estimatedValue: 50000, label: '$50,000' },
-      { id: 'p7', kind: 'food', rarity: 'rare', foodId: 'food_krill', foodQty: 5, estimatedValue: 65, label: 'Vitaminli Krill' },
-      { id: 'p8', kind: 'empty', rarity: 'common', amount: 0, estimatedValue: 0, label: '$0' },
+        ? { id: 'p4d', kind: 'decor', rarity: unownedDecor.rarity, decorId: unownedDecor.id, estimatedValue: unownedDecor.price, label: unownedDecor.name }
+        : { id: 'p4', kind: 'fish', rarity: 'rare', speciesId: 'pufferfish', estimatedValue: 134000, label: 'Balon Balığı' },
+      { id: 'p5', kind: 'food', rarity: 'common', foodId: 'food_basic', foodQty: 12, estimatedValue: 24, label: 'Standart Yem' },
+      { id: 'p6', kind: 'cash', rarity: 'gold', amount: 100000, estimatedValue: 100000, label: '$100,000' },
+      { id: 'p7', kind: 'fish', rarity: 'legendary', speciesId: 'manta_ray', estimatedValue: 198000, label: 'Dev Manta Vatozu' },
+      { id: 'p8', kind: 'fish', rarity: 'common', speciesId: 'goldfish', estimatedValue: 120, label: 'Japon Balığı' },
+      { id: 'p9', kind: 'cash', rarity: 'legendary', amount: 50000, estimatedValue: 50000, label: '$50,000' },
+      { id: 'p10', kind: 'empty', rarity: 'common', amount: 0, estimatedValue: 0, label: '$0' },
     ];
     return samples;
   }, [ownedDecorIds]);
@@ -292,7 +294,11 @@ export function FishWheelPanel({
       const jitter = (Math.random() - 0.5) * (CARD_W * 0.42);
       const targetX = res.winnerIndex * STEP_W - centerOffset + jitter;
       const startX = Math.max(0, 2 * STEP_W - centerOffset);
-      const durationMs = fastModeRef.current ? 1400 : 4000;
+      const durationMs = fastModeRef.current
+        ? 900
+        : autoSpinRef.current
+        ? 1850
+        : 2900;
       const startedAt = performance.now();
 
       const finish = () => {
@@ -305,9 +311,7 @@ export function FishWheelPanel({
         flushClaim(res);
 
         const val = res.winner.kind === 'cash' ? res.winner.amount ?? 0 : res.winner.estimatedValue;
-        if (res.winner.kind === 'empty') {
-          soundEngine.playWheelStop();
-        } else {
+        if (res.winner.kind !== 'empty') {
           soundEngine.playCaseReveal(res.winner.rarity, val);
         }
 
@@ -320,7 +324,7 @@ export function FishWheelPanel({
               return;
             }
             handleSpin();
-          }, fastModeRef.current ? 500 : 950);
+          }, fastModeRef.current ? 75 : 150);
         }
       };
 
