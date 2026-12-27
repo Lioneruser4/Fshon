@@ -1234,12 +1234,11 @@ export default function App() {
 
   const handleResetDecorTransform = useCallback((decorId: string) => {
     soundEngine.playTap();
-    setSave((prev) => {
-      const next = { ...(prev.decorTransforms ?? {}) };
-      delete next[decorId];
-      return { ...prev, decorTransforms: next };
-    });
-  }, []);
+    const cur = saveRef.current;
+    const next = { ...(cur.decorTransforms ?? {}) };
+    delete next[decorId];
+    persistNow({ ...cur, decorTransforms: next });
+  }, [persistNow]);
 
   // Mount flat-2D-camera 3D aquarium ONLY after LoadingScreen's 3D dolphin disposes (strictly 1 WebGL context!)
   useEffect(() => {
@@ -1279,6 +1278,14 @@ export default function App() {
       return;
     }
     sceneRef.current = ctrl;
+    // Immediately apply saved tank size, theme, light mode, and entities on scene mount
+    // (fixes tank visually reverting to small Level 1 after every page reload!).
+    const curSceneSave = saveRef.current;
+    const initTier = getTankTier(curSceneSave.tankLevel);
+    const initTheme = getTankThemeById(curSceneSave.activeThemeId);
+    ctrl.setTankBounds(initTier.worldHalfWidth, initTier.maxY);
+    ctrl.setThemeColors(initTheme.sceneBg, initTheme.wallBg);
+    ctrl.setOwnerAggression(getOwnerAggression(curSceneSave));
     return () => {
       sceneRef.current?.dispose();
       sceneRef.current = null;
@@ -1327,58 +1334,71 @@ export default function App() {
   const activeSceneSave = visitingSave ?? save;
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.syncFish(activeSceneSave.fish);
-  }, [activeSceneSave.fish]);
+  }, [showLoading, activeSceneSave.fish]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setOwnerAggression(getOwnerAggression(activeSceneSave));
-  }, [activeSceneSave]);
+  }, [showLoading, activeSceneSave]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.syncEggs(activeSceneSave.eggs);
-  }, [activeSceneSave.eggs]);
+  }, [showLoading, activeSceneSave.eggs]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.syncCarcasses(activeSceneSave.carcasses);
-  }, [activeSceneSave.carcasses]);
+  }, [showLoading, activeSceneSave.carcasses]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.syncDecorations(activeSceneSave.activeDecorIds, activeSceneSave.decorTransforms);
-  }, [activeSceneSave.activeDecorIds, activeSceneSave.decorTransforms]);
+  }, [showLoading, activeSceneSave.activeDecorIds, activeSceneSave.decorTransforms]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setDecorEditMode(visitingSave ? false : decorEditMode, visitingSave ? null : selectedDecorId);
-  }, [visitingSave, decorEditMode, selectedDecorId]);
+  }, [showLoading, visitingSave, decorEditMode, selectedDecorId]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setFeedMode(visitingSave ? false : feedMode);
-  }, [visitingSave, feedMode]);
+  }, [showLoading, visitingSave, feedMode]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setVisitorMode(Boolean(visitingSave));
-  }, [visitingSave]);
+  }, [showLoading, visitingSave]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setEnemyHighlight(raidBattleOn && Boolean(visitingSave));
-  }, [raidBattleOn, visitingSave]);
+  }, [showLoading, raidBattleOn, visitingSave]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setSelectedFish(selectedFishUid);
-  }, [selectedFishUid]);
+  }, [showLoading, selectedFishUid]);
 
   useEffect(() => {
+    if (showLoading) return;
     sceneRef.current?.setLightMode(lightMode);
-  }, [lightMode]);
+  }, [showLoading, lightMode]);
 
   useEffect(() => {
+    if (showLoading) return;
     const tier = getTankTier(activeSceneSave.tankLevel);
     sceneRef.current?.setTankBounds(tier.worldHalfWidth, tier.maxY);
-  }, [activeSceneSave.tankLevel]);
+  }, [showLoading, activeSceneSave.tankLevel]);
 
   useEffect(() => {
+    if (showLoading) return;
     const theme = getTankThemeById(activeSceneSave.activeThemeId);
     sceneRef.current?.setThemeColors(theme.sceneBg, theme.wallBg);
-  }, [activeSceneSave.activeThemeId]);
+  }, [showLoading, activeSceneSave.activeThemeId]);
 
   // Keep the 3D scene rendering at all times to avoid black screens on mobile.
   useEffect(() => {
@@ -1664,15 +1684,16 @@ export default function App() {
     const maxStorage = STORAGE_UPGRADES[STORAGE_UPGRADES.length - 1]?.level ?? 5;
     const allThemes = TANK_THEMES.map((th) => th.id);
     const allDecorIds = DECOR_CATALOG.map((d) => d.id);
-    setSave((prev) => ({
+    const prev = saveRef.current;
+    persistNow({
       ...prev,
       tankLevel: maxTank,
       storageLevel: maxStorage,
       ownedThemeIds: Array.from(new Set([...(prev.ownedThemeIds ?? []), ...allThemes])),
       ownedDecorIds: Array.from(new Set([...prev.ownedDecorIds, ...allDecorIds])),
-    }));
+    });
     showToast('God Mode: Maks tank, depo, tema ve dekorlar açıldı!');
-  }, [isAdmin, showToast]);
+  }, [isAdmin, persistNow, showToast]);
 
   const handleAdminTestFreeCase = useCallback(
     (caseId: string) => {
@@ -1894,7 +1915,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     setIncomeClock(now);
     soundEngine.playCoin();
     showToast(
@@ -1902,7 +1923,7 @@ export default function App() {
         ? `Akvaryum geliri: +${formatCoins(res.earned)} · Günlük vergi: -${formatCoins(res.tax)}`
         : `Akvaryum geliri toplandı: +${formatCoins(res.earned)}`
     );
-  }, [showToast]);
+  }, [persistNow, showToast]);
 
   const handleTradeUp = useCallback(
     (fishUids: string[]): TradeUpResult => {
@@ -1914,7 +1935,7 @@ export default function App() {
         showToast(res.error);
         return res;
       }
-      setSave(res.state);
+      persistNow(res.state);
       setSelectedFishUid((prev) => (prev && fishUids.includes(prev) ? null : prev));
       showToast(
         `Takas tamamlandı: ${res.species.name} (${formatCoins(res.outputValue)})${
@@ -1923,7 +1944,7 @@ export default function App() {
       );
       return res;
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleOpenCase = (caseId: string) => {
@@ -1935,12 +1956,13 @@ export default function App() {
     const result = createCaseOpening(caseId);
     lastCaseFishUidRef.current = null;
     soundEngine.playClick();
-    setSave((prev) =>
+    const cur = saveRef.current;
+    persistNow(
       trackMissionProgress(
         {
-          ...prev,
-          balance: prev.balance - caseDef.price,
-          totalCasesOpened: prev.totalCasesOpened + 1,
+          ...cur,
+          balance: cur.balance - caseDef.price,
+          totalCasesOpened: cur.totalCasesOpened + 1,
         },
         'case',
         1
@@ -2042,7 +2064,7 @@ export default function App() {
   const handleSellAllEggs = () => {
     const res = sellAllEggs(saveRef.current);
     if (res.count === 0) return;
-    setSave(trackMissionProgress(res.state, 'egg', res.count));
+    persistNow(trackMissionProgress(res.state, 'egg', res.count));
     soundEngine.playCoin();
     showToast(`${res.count} yumurta satıldı: +${formatCoins(res.earned)}`);
   };
@@ -2053,7 +2075,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playHatch();
     const spName = getSpeciesById(res.fish.speciesId).name;
     if (res.placement === 'swapped' && res.swappedOut) {
@@ -2068,8 +2090,8 @@ export default function App() {
 
   const handleSetLang = useCallback((nextLang: LangCode) => {
     soundEngine.playTap();
-    setSave((prev) => ({ ...prev, language: nextLang }));
-  }, []);
+    persistNow({ ...saveRef.current, language: nextLang });
+  }, [persistNow]);
 
   const handleRescueStarterFish = useCallback(() => {
     const res = claimFreeStarterPack(saveRef.current, Math.random, Date.now());
@@ -2077,10 +2099,10 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playHatch();
     showToast('+5 ücretsiz sade balık akvaryuma eklendi! (12 saatte bir)');
-  }, [showToast]);
+  }, [persistNow, showToast]);
 
   const handleUpgradeTank = useCallback(() => {
     const res = upgradeTank(saveRef.current);
@@ -2216,18 +2238,15 @@ export default function App() {
   );
 
   const handleWheelRevealWin = useCallback((ticket: WheelSpinTicket) => {
-    setSave((prev) => {
-      if (prev.pendingWheelWin && prev.pendingWheelWin.ticketId === ticket.ticketId) {
-        return {
-          ...prev,
-          balance: prev.balance + prev.pendingWheelWin.winAmount,
-          pendingWheelWin: null,
-        };
-      }
-      // If pendingWheelWin was already cleared, do NOT double-pay!
-      return prev;
-    });
-  }, []);
+    const prev = saveRef.current;
+    if (prev.pendingWheelWin && prev.pendingWheelWin.ticketId === ticket.ticketId) {
+      persistNow({
+        ...prev,
+        balance: prev.balance + prev.pendingWheelWin.winAmount,
+        pendingWheelWin: null,
+      });
+    }
+  }, [persistNow]);
 
   const handleWheelRequestSpin = useCallback(
     (bet: number, useFreeSpin = false): WheelSpinTicket | null => {
@@ -2248,7 +2267,8 @@ export default function App() {
             }
           : null;
       // Deduct paid bet immediately (free spins cost $0!) and store 12h window + crash-safe pendingWheelWin
-      setSave((prev) =>
+      const prev = saveRef.current;
+      persistNow(
         trackMissionProgress(
           {
             ...prev,
@@ -2282,7 +2302,7 @@ export default function App() {
       }
       return ticket;
     },
-    [showToast, handleWheelRevealWin]
+    [showToast, handleWheelRevealWin, persistNow]
   );
 
   const claimedFishWheelIdsRef = useRef<Set<string>>(new Set());
@@ -2688,7 +2708,7 @@ export default function App() {
           onSellFish={handleSellFish}
           onBuyDecor={handleBuyDecor}
           onSellDecor={handleSellDecor}
-          onToggleDecor={(id) => setSave((p) => toggleDecor(p, id))}
+          onToggleDecor={(id) => persistNow(toggleDecor(saveRef.current, id))}
           onMoveDecor={(decorId) => handleToggleDecorEditMode(true, decorId)}
           onOpenCase={handleOpenCase}
           onTradeUp={handleTradeUp}
