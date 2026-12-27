@@ -150,7 +150,7 @@ export function saveGameSync(state: GameSaveData): void {
     const latest = pendingSaveState;
     pendingSaveState = null;
     commitSaveNow(latest);
-  }, 550);
+  }, 120);
 
   // Debounced sync to Telegram CloudStorage when inside Telegram WebApp
   if (cloudTimer !== null) window.clearTimeout(cloudTimer);

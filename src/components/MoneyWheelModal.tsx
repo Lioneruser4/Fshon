@@ -30,6 +30,7 @@ interface MoneyWheelModalProps {
   onRevealWin: (ticket: WheelSpinTicket) => void;
   onRequestFishWheelSpin: () => FishWheelSpinResult | null;
   onClaimFishWheelReward: (result: FishWheelSpinResult) => void;
+  onSellFishWheelReward?: (ticketId: string, speciesId: string) => boolean;
   onClose: () => void;
 }
 
@@ -77,6 +78,7 @@ export function MoneyWheelModal({
   onRevealWin,
   onRequestFishWheelSpin,
   onClaimFishWheelReward,
+  onSellFishWheelReward,
   onClose,
 }: MoneyWheelModalProps) {
   const t = getText(lang);
@@ -359,6 +361,7 @@ export function MoneyWheelModal({
               onSpinStateChange={setFishSpinning}
               onRequestSpin={onRequestFishWheelSpin}
               onClaimReward={onClaimFishWheelReward}
+              onSellFishReward={onSellFishWheelReward}
             />
           </div>
         ) : (

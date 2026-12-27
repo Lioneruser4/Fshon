@@ -63,12 +63,12 @@ function isShockReward(item: FishWheelItem): boolean {
 }
 
 const CASH_TIERS: Array<{ amount: number; rarity: RarityId; weight: number }> = [
-  { amount: 5_000, rarity: 'common', weight: 26.0 },
-  { amount: 10_000, rarity: 'rare', weight: 7.0 },
-  { amount: 15_000, rarity: 'rare', weight: 3.0 },
-  { amount: 25_000, rarity: 'epic', weight: 1.5 },
-  { amount: 50_000, rarity: 'legendary', weight: 0.35 },
-  { amount: 100_000, rarity: 'gold', weight: 0.1 },
+  { amount: 5_000, rarity: 'common', weight: 14.5 },
+  { amount: 10_000, rarity: 'rare', weight: 3.5 },
+  { amount: 15_000, rarity: 'rare', weight: 1.2 },
+  { amount: 25_000, rarity: 'epic', weight: 0.55 },
+  { amount: 50_000, rarity: 'legendary', weight: 0.2 },
+  { amount: 100_000, rarity: 'gold', weight: 0.05 },
 ];
 
 function makeCashItem(amount: number, rarity: RarityId): FishWheelItem {
@@ -145,60 +145,77 @@ function pickRandomFood(rng: () => number): FishWheelItem {
 }
 
 /**
- * Rolls one reward using user-specified probabilities:
- * - Foods: 38.0%
- * - Cash: $5K (26%), $10K (7%), $15K (3%), $25K (1.5%), $50K (0.35%), $100K (0.10%) => 37.95%
- * - Fish (case-like rarity odds): common 11.5%, rare 5.2%, epic 1.7%, legendary 0.5%, gold 0.10% => 19.0%
- * - $0 Empty: 5.05%
+ * Exact case rarity percentages (matching CASE_CATALOG in catalog.ts):
+ * common 95.72%, rare (blue) 2.8%, epic (purple) 0.9%, legendary (red) 0.5%, gold (yellow) 0.08%
+ */
+const CASE_FISH_ODDS = {
+  common: 95.72,
+  rare: 2.8,
+  epic: 0.9,
+  legendary: 0.5,
+  gold: 0.08,
+};
+
+/**
+ * Rolls one reward with tightened house odds:
+ * - Foods: 54.0%
+ * - Cash: $5K (14.5%), $10K (3.5%), $15K (1.2%), $25K (0.55%), $50K (0.20%), $100K (0.05%) => 20.0%
+ * - $0 Empty: 18.0%
+ * - Fish: 8.0% total, using EXACT CASE_CATALOG rarity distribution:
+ *   common 7.6576%, rare (blue) 0.224%, epic 0.072%, legendary 0.04%, gold 0.0064%
  * Total = 100.00%
  */
 function rollFishWheelReward(rng: () => number): FishWheelItem {
   const r = rng() * 100;
   let acc = 0;
 
-  // Foods (38%)
-  acc += 38.0;
+  // Foods (54%)
+  acc += 54.0;
   if (r < acc) return pickRandomFood(rng);
 
-  // Cash tiers (37.95%)
+  // Cash tiers (20%)
   for (const tier of CASH_TIERS) {
     acc += tier.weight;
     if (r < acc) return makeCashItem(tier.amount, tier.rarity);
   }
 
-  // Empty $0 (5.05%)
-  acc += 5.05;
+  // Empty $0 (18%)
+  acc += 18.0;
   if (r < acc) return makeEmptyItem();
 
-  // Fish tiers (19.0% total, matching CS:GO case scarcity!)
-  const fr = rng() * 19.0;
-  if (fr < 11.5) return pickRandomFishByRarity('common', rng);
-  if (fr < 16.7) return pickRandomFishByRarity('rare', rng);
-  if (fr < 18.4) return pickRandomFishByRarity('epic', rng);
-  if (fr < 18.9) return pickRandomFishByRarity('legendary', rng);
+  // Fish tiers (8.0% total, exact case rarity distribution!)
+  const fr = rng() * 100;
+  let facc = CASE_FISH_ODDS.common;
+  if (fr < facc) return pickRandomFishByRarity('common', rng);
+  facc += CASE_FISH_ODDS.rare;
+  if (fr < facc) return pickRandomFishByRarity('rare', rng);
+  facc += CASE_FISH_ODDS.epic;
+  if (fr < facc) return pickRandomFishByRarity('epic', rng);
+  facc += CASE_FISH_ODDS.legendary;
+  if (fr < facc) return pickRandomFishByRarity('legendary', rng);
   return pickRandomFishByRarity('gold', rng);
 }
 
 /**
- * Filler cards for the visual roulette strip so players always see an exciting mix
- * of cheap -> expensive fish, cash prizes, foods, and occasional $0!
+ * Filler cards for the visual roulette strip so players see a realistic mix
+ * of foods, $0, $5K, common fish, and rare blue/purple/red/gold teases.
  */
 function rollDisplayStripItem(rng: () => number): FishWheelItem {
   const r = rng() * 100;
-  if (r < 28) return pickRandomFood(rng);
-  if (r < 42) return makeCashItem(5_000, 'common');
-  if (r < 50) return makeCashItem(10_000, 'rare');
-  if (r < 55) return makeCashItem(15_000, 'rare');
-  if (r < 59) return makeCashItem(25_000, 'epic');
-  if (r < 62) return makeCashItem(50_000, 'legendary');
-  if (r < 64) return makeCashItem(100_000, 'gold');
-  if (r < 68) return makeEmptyItem();
-  // Showcase fish from cheap to expensive across the strip!
+  if (r < 42) return pickRandomFood(rng);
+  if (r < 56) return makeCashItem(5_000, 'common');
+  if (r < 61) return makeCashItem(10_000, 'rare');
+  if (r < 64) return makeCashItem(15_000, 'rare');
+  if (r < 66) return makeCashItem(25_000, 'epic');
+  if (r < 67.2) return makeCashItem(50_000, 'legendary');
+  if (r < 67.8) return makeCashItem(100_000, 'gold');
+  if (r < 80) return makeEmptyItem();
+  // Mostly common fish, rarer colored fish teases
   const fr = rng() * 100;
-  if (fr < 36) return pickRandomFishByRarity('common', rng);
-  if (fr < 62) return pickRandomFishByRarity('rare', rng);
-  if (fr < 82) return pickRandomFishByRarity('epic', rng);
-  if (fr < 94) return pickRandomFishByRarity('legendary', rng);
+  if (fr < 76) return pickRandomFishByRarity('common', rng);
+  if (fr < 90) return pickRandomFishByRarity('rare', rng);
+  if (fr < 96) return pickRandomFishByRarity('epic', rng);
+  if (fr < 99) return pickRandomFishByRarity('legendary', rng);
   return pickRandomFishByRarity('gold', rng);
 }
 
@@ -207,17 +224,14 @@ export function createFishWheelSpin(
   rng: () => number = Math.random
 ): FishWheelSpinResult {
   const pity = getFishWheelPityStatus(save);
-  const triggerPity = pity.loss >= FISH_WHEEL_LOSS_PITY || pity.missStreak >= FISH_WHEEL_MISS_PITY;
-
-  const winner: FishWheelItem = triggerPity
-    ? makeCashItem(50_000, 'legendary')
-    : rollFishWheelReward(rng);
+  // Pure odds roll (no automatic $50K guarantee payout)
+  const winner: FishWheelItem = rollFishWheelReward(rng);
 
   const shock = isShockReward(winner);
   let nextLoss = pity.loss;
   let nextMissStreak = pity.missStreak;
 
-  if (triggerPity || shock || winner.estimatedValue >= 25_000) {
+  if (shock || winner.estimatedValue >= 25_000) {
     nextLoss = 0;
     nextMissStreak = 0;
   } else if (winner.estimatedValue < FISH_WHEEL_COST) {
@@ -225,7 +239,6 @@ export function createFishWheelSpin(
     nextLoss = Math.min(FISH_WHEEL_LOSS_PITY, pity.loss + netLost);
     nextMissStreak = pity.missStreak + 1;
   } else {
-    // Broke even or slight profit ($10k-$24k): reduce tracked loss by profit
     nextLoss = Math.max(0, pity.loss - (winner.estimatedValue - FISH_WHEEL_COST));
     nextMissStreak = Math.max(0, pity.missStreak - 1);
   }
@@ -241,7 +254,7 @@ export function createFishWheelSpin(
     strip,
     winnerIndex: FISH_WHEEL_WINNER_INDEX,
     winner,
-    isPityWin: triggerPity,
+    isPityWin: false,
     isShockWin: shock,
     nextLoss,
     nextMissStreak,

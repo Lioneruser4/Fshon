@@ -390,6 +390,8 @@ export default function App() {
   const lastCaseFishUidRef = useRef<string | null>(null);
   const lastSyncedFingerprintRef = useRef<string>('');
   const cloudReadyRef = useRef<boolean>(false);
+  const inFlightCloudWritesRef = useRef<number>(0);
+  const lastLocalWriteAtRef = useRef<number>(0);
   const cloudRefreshLockRef = useRef<boolean>(false);
   const didFreshResetPendingRef = useRef<boolean>(DID_FRESH_RESET_ON_BOOT);
   const seenInboxIdsRef = useRef<Set<string>>(new Set());
@@ -400,6 +402,30 @@ export default function App() {
   screenRef.current = screenState;
   feedModeRef.current = feedMode;
   visitingRef.current = Boolean(visitingSave);
+
+  const persistNow = useCallback(
+    (nextState: GameSaveData) => {
+      const now = Date.now();
+      const stamped: GameSaveData = { ...nextState, lastTickAt: now };
+      saveRef.current = stamped;
+      setSave(stamped);
+      saveGameSync(stamped);
+      flushSaveSync();
+      if (onlineUid && cloudReadyRef.current && !visitingRef.current && !cloudRefreshLockRef.current) {
+        lastLocalWriteAtRef.current = now;
+        lastSyncedFingerprintRef.current = computeSyncFingerprint(stamped);
+        inFlightCloudWritesRef.current += 1;
+        void saveOnlinePlayerState(onlineUid, stamped)
+          .catch((err) => {
+            console.error('Immediate cloud sync error:', err);
+          })
+          .finally(() => {
+            inFlightCloudWritesRef.current = Math.max(0, inFlightCloudWritesRef.current - 1);
+          });
+      }
+    },
+    [onlineUid]
+  );
 
   const showToast = useCallback((text: string) => {
     setToast({ id: Date.now() + Math.random(), text });
@@ -572,7 +598,15 @@ export default function App() {
   useEffect(() => {
     if (!onlineUid) return;
     const unsub = subscribeOnlinePlayer(onlineUid, (docData, hasPendingWrites) => {
-      if (hasPendingWrites || visitingRef.current || !cloudReadyRef.current) return;
+      if (
+        hasPendingWrites ||
+        visitingRef.current ||
+        !cloudReadyRef.current ||
+        inFlightCloudWritesRef.current > 0 ||
+        Date.now() - lastLocalWriteAtRef.current < 3000
+      ) {
+        return;
+      }
       setSave((prev) => {
         const merged = mergeOnlineDocIntoSave(prev, docData);
         const fp = computeSyncFingerprint(merged);
@@ -651,10 +685,16 @@ export default function App() {
       const latestFp = computeSyncFingerprint(latest);
       if (latestFp === lastSyncedFingerprintRef.current) return;
       lastSyncedFingerprintRef.current = latestFp;
-      void saveOnlinePlayerState(onlineUid, latest).catch((err) => {
-        console.error('Cloud sync error:', err);
-      });
-    }, 2000);
+      lastLocalWriteAtRef.current = Date.now();
+      inFlightCloudWritesRef.current += 1;
+      void saveOnlinePlayerState(onlineUid, latest)
+        .catch((err) => {
+          console.error('Cloud sync error:', err);
+        })
+        .finally(() => {
+          inFlightCloudWritesRef.current = Math.max(0, inFlightCloudWritesRef.current - 1);
+        });
+    }, 600);
     return () => window.clearTimeout(timer);
   }, [onlineUid, save, visitingSave]);
 
@@ -848,14 +888,10 @@ export default function App() {
 
   const handleRaidComplete = useCallback(
     (next: GameSaveData) => {
-      setSave(next);
+      persistNow(next);
       soundEngine.playTradeComplete();
-      if (onlineUid && cloudReadyRef.current) {
-        lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
-        void saveOnlinePlayerState(onlineUid, next).catch(() => {});
-      }
     },
-    [onlineUid]
+    [persistNow]
   );
 
   // Battle scene: open the target's 3D aquarium, highlight enemies red, and spawn attacker's blue squad.
@@ -1399,10 +1435,10 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playCoin();
     showToast(`${res.streak}. Gün ödülü: +${formatCoins(res.tier.cash)}${res.tier.freeSpins ? ` +${res.tier.freeSpins} SPIN` : ''}!`);
-  }, [showToast]);
+  }, [persistNow, showToast]);
 
   const handleClaimMission = useCallback(
     (missionId: string) => {
@@ -1411,11 +1447,11 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       soundEngine.playCoin();
       showToast(`Görev ödülü: +${formatCoins(res.rewardCash)}!`);
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleBuyProductionUnit = useCallback(
@@ -1426,11 +1462,11 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       setIncomeClock(now);
       showToast(`Üretim tesisi Lv.${res.newLevel} aktif! (-${formatCoins(res.price)})`);
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleClaimProduction = useCallback(() => {
@@ -1440,7 +1476,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     setIncomeClock(now);
     soundEngine.playCoin();
     showToast(
@@ -1448,7 +1484,7 @@ export default function App() {
         ? `Üretim geliri: +${formatCoins(res.earned)} · Günlük vergi: -${formatCoins(res.tax)}`
         : `Üretim geliri toplandı: +${formatCoins(res.earned)}`
     );
-  }, [showToast]);
+  }, [persistNow, showToast]);
 
   const handleClaimCollectionMilestone = useCallback(
     (milestoneId: string) => {
@@ -1791,7 +1827,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playCoin();
     showToast(`${res.food.name} x${res.food.packQty} alındı!`);
   };
@@ -1802,7 +1838,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playBubble(1.3);
     const spName = getSpeciesById(speciesId).name;
     if (res.placement === 'swapped' && res.swappedOut) {
@@ -1821,7 +1857,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     if (selectedFishUid === fishUid) setSelectedFishUid(null);
     soundEngine.playCoin();
     showToast(`${res.species.name} satıldı: +${formatCoins(res.earned)}`);
@@ -1833,7 +1869,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playCoin();
     showToast('Eşya akvaryuma yerleştirildi!');
   };
@@ -1845,7 +1881,7 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     if (selectedDecorId === decorId) setSelectedDecorId(null);
     soundEngine.playCoin();
     showToast(`${decor.name} satıldı: +${formatCoins(res.earned)}`);
@@ -1915,11 +1951,12 @@ export default function App() {
 
   const handleClaimFood = (foodId: string, qty: number) => {
     const f = getFoodById(foodId);
-    setSave((prev) => ({
-      ...prev,
-      foodInventory: { ...prev.foodInventory, [f.id]: (prev.foodInventory[f.id] ?? 0) + qty },
+    const cur = saveRef.current;
+    persistNow({
+      ...cur,
+      foodInventory: { ...cur.foodInventory, [f.id]: (cur.foodInventory[f.id] ?? 0) + qty },
       selectedFoodId: f.id,
-    }));
+    });
     soundEngine.playHatch();
     showToast(`${f.name} x${qty} yem deposuna eklendi!`);
   };
@@ -1932,7 +1969,7 @@ export default function App() {
       return;
     }
     lastCaseFishUidRef.current = res.fish.uid;
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playHatch();
     if (res.placement === 'storage') {
       showToast(`Akvaryum dolu: ${sp.name} otomatik depoya eklendi!`);
@@ -1944,23 +1981,24 @@ export default function App() {
   const handleParkPendingFish = (speciesId: string, rolledSellPrice?: number) => {
     const sp = getSpeciesById(speciesId);
     const res = parkPendingFish(saveRef.current, speciesId, rolledSellPrice);
-    setSave(res.state);
+    persistNow(res.state);
     showToast(`${sp.name} bekleme listesine alındı! Akvaryum sekmesinden alabilir veya satabilirsin.`);
   };
 
-  const handleSellPendingFishNow = (speciesId: string, rolledSellPrice?: number) => {
+  const handleSellPendingFishNow = (speciesId: string, _rolledSellPrice?: number) => {
     const sp = getSpeciesById(speciesId);
     if (isMarketOnlySpecies(speciesId, 'case')) {
       showToast('Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!');
       return;
     }
-          const earn = Math.max(1, Math.round(sp.sellPrice));
-    setSave((prev) => ({
-      ...prev,
-      balance: prev.balance + earn,
-      totalFishSold: prev.totalFishSold + 1,
-      bestDropValue: Math.max(prev.bestDropValue, earn),
-    }));
+    const earn = Math.max(1, Math.round(sp.sellPrice));
+    const cur = saveRef.current;
+    persistNow({
+      ...cur,
+      balance: cur.balance + earn,
+      totalFishSold: cur.totalFishSold + 1,
+      bestDropValue: Math.max(cur.bestDropValue, earn),
+    });
     showToast(`${sp.name} satıldı: +${formatCoins(earn)}`);
   };
 
@@ -1987,7 +2025,7 @@ export default function App() {
       return;
     }
     lastCaseFishUidRef.current = null;
-    setSave(res.state);
+    persistNow(res.state);
     soundEngine.playCoin();
     const sp = getSpeciesById(speciesId);
     showToast(`${sp.name} satıldı: +${formatCoins(res.earned)}`);
@@ -1996,7 +2034,7 @@ export default function App() {
   const handleSellEgg = (eggUid: string) => {
     const res = sellEgg(saveRef.current, eggUid);
     if (!res.ok) return;
-    setSave(trackMissionProgress(res.state, 'egg', 1));
+    persistNow(trackMissionProgress(res.state, 'egg', 1));
     soundEngine.playCoin();
     showToast(`${res.species.name} yumurtası satıldı: +${formatCoins(res.earned)}`);
   };
@@ -2050,9 +2088,9 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     showToast(`${getTankTier(res.newLevel).name[lang]} · ${res.maxFish} ${t.fish}!`);
-  }, [lang, showToast, t.fish]);
+  }, [lang, persistNow, showToast, t.fish]);
 
   const handleUpgradeStorage = useCallback(() => {
     const res = upgradeStorage(saveRef.current);
@@ -2060,9 +2098,9 @@ export default function App() {
       showToast(res.error);
       return;
     }
-    setSave(res.state);
+    persistNow(res.state);
     showToast(`${getStorageTier(res.newLevel).name[lang]} · ${res.capacity} slot!`);
-  }, [lang, showToast]);
+  }, [lang, persistNow, showToast]);
 
   const handleMoveToStorage = useCallback(
     (fishUid: string) => {
@@ -2071,12 +2109,12 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       if (selectedFishUid === fishUid) setSelectedFishUid(null);
       soundEngine.playBubble(0.95);
       showToast(`${res.species.name} depoya taşındı.`);
     },
-    [selectedFishUid, showToast]
+    [persistNow, selectedFishUid, showToast]
   );
 
   const handleMoveFromStorage = useCallback(
@@ -2086,7 +2124,7 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       soundEngine.playBubble(1.2);
       if (res.swappedOut) {
         showToast(`${res.species.name} akvaryuma alındı! ${getSpeciesById(res.swappedOut.speciesId).name} depoya düştü.`);
@@ -2094,7 +2132,7 @@ export default function App() {
         showToast(`${res.species.name} akvaryuma alındı!`);
       }
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleSellStoredFish = useCallback(
@@ -2104,11 +2142,11 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       soundEngine.playCoin();
       showToast(`${res.species.name} satıldı: +${formatCoins(res.earned)}`);
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleClaimPendingFish = useCallback(
@@ -2118,7 +2156,7 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       soundEngine.playBubble(1.25);
       const spName = getSpeciesById(res.fish.speciesId).name;
       showToast(
@@ -2127,7 +2165,7 @@ export default function App() {
           : `${spName} akvaryuma alındı!`
       );
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleSellPendingFish = useCallback(
@@ -2137,11 +2175,11 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       soundEngine.playCoin();
       showToast(`${res.species.name} satıldı: +${formatCoins(res.earned)}`);
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleBuyUpgrade = useCallback(
@@ -2151,10 +2189,10 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       showToast(`Yükseltme Lv.${res.newLevel} aktif!`);
     },
-    [showToast]
+    [persistNow, showToast]
   );
 
   const handleSelectTheme = useCallback(
@@ -2164,7 +2202,7 @@ export default function App() {
         showToast(res.error);
         return;
       }
-      setSave(res.state);
+      persistNow(res.state);
       const theme = getTankThemeById(themeId);
       if (res.purchased) {
         soundEngine.playCoin();
@@ -2174,7 +2212,7 @@ export default function App() {
         showToast(`${theme.name[lang]} uygulandı!`);
       }
     },
-    [lang, showToast]
+    [lang, persistNow, showToast]
   );
 
   const handleWheelRevealWin = useCallback((ticket: WheelSpinTicket) => {
@@ -2248,6 +2286,7 @@ export default function App() {
   );
 
   const claimedFishWheelIdsRef = useRef<Set<string>>(new Set());
+  const lastFishWheelFishRef = useRef<{ ticketId: string; uid: string } | null>(null);
 
   const handleFishWheelSpin = useCallback((): FishWheelSpinResult | null => {
     const cur = saveRef.current;
@@ -2271,14 +2310,9 @@ export default function App() {
       'wheel',
       1
     );
-    saveRef.current = next;
-    setSave(next);
-    if (onlineUid && cloudReadyRef.current) {
-      lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
-      void saveOnlinePlayerState(onlineUid, next).catch(() => {});
-    }
+    persistNow(next);
     return res;
-  }, [onlineUid, showToast]);
+  }, [persistNow, showToast]);
 
   const handleFishWheelClaim = useCallback(
     (res: FishWheelSpinResult) => {
@@ -2311,6 +2345,10 @@ export default function App() {
         const placed = addCaseFishWithAutoStorage(cur, w.speciesId);
         if (placed.ok) {
           next = placed.state;
+          lastFishWheelFishRef.current = {
+            ticketId: res.ticketId,
+            uid: placed.fish.uid,
+          };
           showToast(
             placed.placement === 'storage'
               ? `Balık Çarkı: ${sp.name} depoya eklendi!`
@@ -2319,21 +2357,57 @@ export default function App() {
         } else {
           const parked = parkPendingFish(cur, w.speciesId);
           next = parked.state;
+          lastFishWheelFishRef.current = {
+            ticketId: res.ticketId,
+            uid: parked.fish.uid,
+          };
           showToast(`Yer dolu: ${sp.name} bekleme listesine eklendi!`);
         }
       } else {
         showToast('Balık Çarkı: Boş ($0) geldi.');
       }
       if (next !== cur) {
-        saveRef.current = next;
-        setSave(next);
-        if (onlineUid && cloudReadyRef.current) {
-          lastSyncedFingerprintRef.current = computeSyncFingerprint(next);
-          void saveOnlinePlayerState(onlineUid, next).catch(() => {});
-        }
+        persistNow(next);
       }
     },
-    [onlineUid, showToast]
+    [persistNow, showToast]
+  );
+
+  const handleSellFishWheelReward = useCallback(
+    (ticketId: string, speciesId: string): boolean => {
+      const ref = lastFishWheelFishRef.current;
+      if (!ref || ref.ticketId !== ticketId) {
+        showToast('Satılacak balık bulunamadı.');
+        return false;
+      }
+      const cur = saveRef.current;
+      const inTank = cur.fish.find((f) => f.uid === ref.uid);
+      const inStorage = !inTank ? (cur.storedFish ?? []).find((f) => f.uid === ref.uid) : undefined;
+      const inPending = !inTank && !inStorage ? (cur.pendingFish ?? []).find((f) => f.uid === ref.uid) : undefined;
+      const target = inTank ?? inStorage ?? inPending;
+      if (!target) {
+        showToast('Bu balık zaten taşındı veya satıldı.');
+        return false;
+      }
+      if (isMarketOnlyFish(target)) {
+        showToast('Bu nadir balık oyunun kendisine satılamaz, sadece online pazarda satılabilir!');
+        return false;
+      }
+      const res = inTank
+        ? sellFish(cur, ref.uid)
+        : inStorage
+        ? sellStoredFish(cur, ref.uid)
+        : sellPendingFish(cur, ref.uid);
+      if (!res.ok) {
+        showToast(res.error);
+        return false;
+      }
+      lastFishWheelFishRef.current = null;
+      persistNow(res.state);
+      showToast(`${getSpeciesById(speciesId).name} satıldı: +${formatCoins(res.earned)}`);
+      return true;
+    },
+    [persistNow, showToast]
   );
 
   const handleCycleLightMode = useCallback(() => {
@@ -2726,6 +2800,7 @@ export default function App() {
           onRevealWin={handleWheelRevealWin}
           onRequestFishWheelSpin={handleFishWheelSpin}
           onClaimFishWheelReward={handleFishWheelClaim}
+          onSellFishWheelReward={handleSellFishWheelReward}
           onClose={() => setWheelOpen(false)}
         />
       )}
