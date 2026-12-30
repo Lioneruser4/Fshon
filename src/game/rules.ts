@@ -311,11 +311,15 @@ export function rollRarity(odds: CaseOdds, rng: () => number = Math.random): Rar
   const norm = normalizeOdds(odds);
   const roll = Math.min(0.999999, Math.max(0, rng()));
   let acc = 0;
+  let lastPositive: RarityId = 'common';
   for (const rarity of RARITY_ORDER) {
-    acc += norm[rarity];
-    if (roll < acc) return rarity;
+    if (norm[rarity] > 0) {
+      lastPositive = rarity;
+      acc += norm[rarity];
+      if (roll < acc) return rarity;
+    }
   }
-  return 'common';
+  return lastPositive;
 }
 
 export function getEligibleFishForCase(caseDef: CaseDefinition): FishSpecies[] {

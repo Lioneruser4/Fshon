@@ -106,7 +106,7 @@ function smoothGeometryNormals(geo: THREE.BufferGeometry): void {
   norm.needsUpdate = true;
 }
 
-type SwimShaderMode = 'none' | 'lateral' | 'eel' | 'vertical' | 'wing' | 'jelly' | 'seahorse';
+type SwimShaderMode = 'none' | 'lateral' | 'eel' | 'vertical' | 'wing' | 'turtle' | 'jelly' | 'octopus' | 'seahorse';
 
 interface SwimUniforms {
   uSwimPhase: { value: number };
@@ -133,16 +133,31 @@ function getModelPitchFix(modelFile: string): number {
 function getSwimShaderMode(species: FishSpecies): SwimShaderMode {
   const mf = (species.modelFile || '').toLowerCase();
   const id = species.id.toLowerCase();
-  if (mf.includes('manta') || mf.includes('eagle_ray') || id.includes('manta') || id.includes('eagle_ray')) {
+  if (mf.includes('turtle') || id.includes('turtle')) {
+    return 'turtle';
+  }
+  if (mf.includes('manta') || mf.includes('eagle_ray') || mf.includes('blue_ray') || mf.includes('torpedo_ray') || id.includes('manta') || id.includes('eagle_ray') || id.includes('blue_ray') || id.includes('torpedo_ray')) {
     return 'wing';
+  }
+  if (mf.includes('octopus') || mf.includes('cuttlefish') || id.includes('octopus') || id.includes('cuttlefish')) {
+    return 'octopus';
   }
   if (mf.includes('jellyfish') || id.includes('jellyfish')) {
     return 'jelly';
   }
-  if (mf.includes('seahorse') || id.includes('seahorse')) {
+  if (mf.includes('seahorse') || mf.includes('seadragon') || id.includes('seahorse') || id.includes('seadragon')) {
     return 'seahorse';
   }
-  if (mf.includes('eel') || id.includes('eel')) {
+  if (
+    mf.includes('eel') ||
+    mf.includes('moray') ||
+    mf.includes('oarfish') ||
+    mf.includes('frilled_shark') ||
+    id.includes('eel') ||
+    id.includes('moray') ||
+    id.includes('oarfish') ||
+    id.includes('frilled_shark')
+  ) {
     return 'eel';
   }
   if (
@@ -151,11 +166,17 @@ function getSwimShaderMode(species: FishSpecies): SwimShaderMode {
     mf.includes('orca') ||
     mf.includes('beluga') ||
     mf.includes('narwhal') ||
+    mf.includes('sea_lion') ||
+    mf.includes('harbor_seal') ||
+    mf.includes('sea_otter') ||
     id.includes('dolphin') ||
     id.includes('whale') ||
     id.includes('orca') ||
     id.includes('beluga') ||
-    id.includes('narwhal')
+    id.includes('narwhal') ||
+    id.includes('sea_lion') ||
+    id.includes('harbor_seal') ||
+    id.includes('sea_otter')
   ) {
     return 'vertical';
   }
@@ -223,6 +244,27 @@ uniform float uWingHalfX;`
   float flap = sin(uSwimPhase - wingT * 1.95 - tailT * 1.35) * uSwimAmp * (0.28 * pow(max(wingT, 0.0001), 1.35));
   transformed.y += flap * halfX;
   transformed.x += uTurnBend * tailT * tailT * halfZ * 0.14;`
+      : mode === 'turtle'
+      ? `
+  float halfX = max(0.05, uWingHalfX);
+  float flipX = clamp(abs(transformed.x) / halfX, 0.0, 1.0);
+  float frontBias = smoothstep(0.76, 0.16, tailT);
+  float stroke = sin(uSwimPhase - flipX * 1.35 - tailT * 0.85) * uSwimAmp;
+  float lift = stroke * 0.34 * pow(max(flipX, 0.0001), 1.25) * frontBias;
+  float sweep = cos(uSwimPhase - flipX * 1.1) * uSwimAmp * 0.08 * flipX * frontBias;
+  transformed.y += lift * halfX + sin(uSwimPhase) * 0.015 * halfZ * uSwimAmp;
+  transformed.z += sweep * halfZ;
+  transformed.x += uTurnBend * tailT * tailT * halfZ * 0.12;`
+      : mode === 'octopus'
+      ? `
+  float armT = smoothstep(0.26, 1.0, tailT);
+  float pulse = 1.0 + sin(uSwimPhase * 1.25) * 0.055 * uSwimAmp * (1.0 - armT);
+  transformed.x *= pulse;
+  transformed.y *= pulse;
+  float rippleX = sin(uSwimPhase * 1.45 - tailT * 5.2 + transformed.x * 2.2) * 0.12 * uSwimAmp * armT;
+  float rippleY = cos(uSwimPhase * 1.25 - tailT * 4.4 + transformed.x * 1.8) * 0.09 * uSwimAmp * armT;
+  transformed.x += rippleX * halfZ + uTurnBend * tailT * tailT * halfZ * 0.2;
+  transformed.y += rippleY * halfZ;`
       : mode === 'jelly'
       ? `
   float pulseT = clamp((transformed.y + 0.4) * 0.65, 0.0, 1.0);
@@ -913,6 +955,49 @@ export function loadFishTemplate(modelFile: string): Promise<LoadedFishTemplate>
               arrayBuf,
               basePath,
               (gltf) => {
+                // PolyAqua GLBs store nose along +X (and occasionally node rotation/alphaMode=BLEND metadata).
+                // Bake node world matrix * rotateY(-PI/2) into vertices so nose is +Z in shader space!
+                const isPolyAqua =
+                  modelFile.toLowerCase().includes('/pa_') ||
+                  modelFile.toLowerCase().startsWith('pa_');
+                if (isPolyAqua) {
+                  gltf.scene.updateMatrixWorld(true);
+                  const rotToZ = new THREE.Matrix4().makeRotationY(-Math.PI / 2);
+                  const bakedGroup = new THREE.Group();
+                  const meshes: THREE.Mesh[] = [];
+                  gltf.scene.traverse((obj) => {
+                    if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+                  });
+                  for (const mesh of meshes) {
+                    const bakedGeo = mesh.geometry.clone();
+                    const bakeMat = rotToZ.clone().multiply(mesh.matrixWorld);
+                    bakedGeo.applyMatrix4(bakeMat);
+                    const hasColorAttr = Boolean(bakedGeo.attributes?.color);
+                    const fixMat = (m: THREE.Material) => {
+                      const sm = m as THREE.MeshStandardMaterial;
+                      if (sm.isMeshStandardMaterial) {
+                        const clonedMat = sm.clone();
+                        // PolyAqua tags solid GLBs with alphaMode=BLEND for its custom shader; render opaque & flicker-free in Three.js
+                        clonedMat.transparent = false;
+                        clonedMat.depthWrite = true;
+                        clonedMat.opacity = 1;
+                        if (hasColorAttr && !clonedMat.map) {
+                          clonedMat.vertexColors = true;
+                        }
+                        return clonedMat;
+                      }
+                      return m;
+                    };
+                    const newMat = Array.isArray(mesh.material)
+                      ? mesh.material.map(fixMat)
+                      : fixMat(mesh.material);
+                    const bakedMesh = new THREE.Mesh(bakedGeo, newMat);
+                    bakedMesh.name = mesh.name;
+                    bakedGroup.add(bakedMesh);
+                  }
+                  gltf.scene = bakedGroup;
+                }
+
                 // Only run CPU normal welding on low-poly Quaternius meshes — high-poly Mint PBR meshes are already sculpted smooth!
                 const smoothed = new Set<THREE.BufferGeometry>();
                 gltf.scene.traverse((obj) => {
@@ -1115,6 +1200,10 @@ export function buildFishRig(
         const baseFreq =
           swimMode === 'wing'
             ? 2.6
+            : swimMode === 'turtle'
+            ? 2.35
+            : swimMode === 'octopus'
+            ? 3.1
             : swimMode === 'vertical'
             ? 4.1
             : swimMode === 'jelly'
