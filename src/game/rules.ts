@@ -506,10 +506,46 @@ export function pickFoodForRarity(
   return pickValueBalancedWeighted(eligible, (f) => f.packPrice, caseDef.price, rng);
 }
 
+function getEffectiveNonGoldOdds(
+  baseOdds: CaseOdds,
+  totalCasesOpened?: number
+): CaseOdds {
+  if (typeof totalCasesOpened !== 'number' || totalCasesOpened >= 18) {
+    return { ...baseOdds, gold: 0 };
+  }
+  const nonGoldTotal = Math.max(1, 100 - Math.max(0, baseOdds.gold));
+  // Silent early-player boost: blue & purple boosted gently, red boosted very slightly; gold stays untouched
+  let rare = baseOdds.rare;
+  let epic = baseOdds.epic;
+  let legendary = baseOdds.legendary;
+  if (totalCasesOpened < 6) {
+    rare = Math.max(rare, 12.0);
+    epic = Math.max(epic, 4.5);
+    legendary = Math.max(legendary, 0.85);
+  } else if (totalCasesOpened < 12) {
+    rare = Math.max(rare, 7.5);
+    epic = Math.max(epic, 2.6);
+    legendary = Math.max(legendary, 0.68);
+  } else {
+    rare = Math.max(rare, 4.8);
+    epic = Math.max(epic, 1.6);
+    legendary = Math.max(legendary, 0.58);
+  }
+  const common = Math.max(0, nonGoldTotal - rare - epic - legendary);
+  return {
+    common,
+    rare,
+    epic,
+    legendary,
+    gold: 0,
+  };
+}
+
 function rollFishOutcome(
   caseDef: CaseDefinition,
   rng: () => number,
-  isTeaserStrip = false
+  isTeaserStrip = false,
+  totalCasesOpened?: number
 ): FishSpecies {
   const goldEntries = getCaseGoldBreakdown(caseDef);
   if (goldEntries.length > 0) {
@@ -522,10 +558,9 @@ function rollFishOutcome(
         return entry.species;
       }
     }
-    const nonGoldOdds: CaseOdds = {
-      ...caseDef.odds,
-      gold: 0,
-    };
+    const nonGoldOdds = isTeaserStrip
+      ? { ...caseDef.odds, gold: 0 }
+      : getEffectiveNonGoldOdds(caseDef.odds, totalCasesOpened);
     const r = rollRarity(nonGoldOdds, rng);
     const excludeIds = new Set(goldEntries.map((entry) => entry.species.id));
     return pickSpeciesForRarity(caseDef, r, rng, excludeIds);
@@ -537,7 +572,8 @@ function rollFishOutcome(
 
 export function createCaseOpening(
   caseId: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  totalCasesOpened?: number
 ): CaseOpeningResult {
   const caseDef = getCaseById(caseId);
 
@@ -577,7 +613,7 @@ export function createCaseOpening(
     };
   }
 
-  const winnerSpecies = rollFishOutcome(caseDef, rng, false);
+  const winnerSpecies = rollFishOutcome(caseDef, rng, false, totalCasesOpened);
   const rolledSellPrice = rollSpeciesCasePrice(winnerSpecies, rng);
   const strip: RouletteItem[] = [];
   for (let i = 0; i < ROULETTE_LENGTH; i++) {

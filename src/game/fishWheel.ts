@@ -1,9 +1,10 @@
-import { DECOR_CATALOG, FISH_CATALOG, FOOD_CATALOG } from './catalog';
+import { FISH_CATALOG } from './catalog';
 import { GameSaveData, RarityId } from './types';
 
 export const FISH_WHEEL_COST = 10_000;
-export const FISH_WHEEL_LOSS_PITY = 50_000;
-export const FISH_WHEEL_MISS_PITY = 10;
+export const FISH_WHEEL_LOSS_PITY = 150_000;
+export const FISH_WHEEL_LOSS_PITY_MIN = 100_000;
+export const FISH_WHEEL_MISS_PITY = 15;
 export const FISH_WHEEL_STRIP_LEN = 40;
 export const FISH_WHEEL_WINNER_INDEX = 31;
 
@@ -72,19 +73,14 @@ function isShockReward(item: FishWheelItem): boolean {
   if (item.kind === 'cash') {
     return (item.amount ?? 0) >= 50_000;
   }
-  if (item.kind === 'decor') {
-    return item.rarity === 'epic' || item.rarity === 'legendary' || item.rarity === 'gold' || item.estimatedValue >= 5_000;
-  }
   return false;
 }
 
+// Minimum cash payout is 50K, low drop chance overall
 const CASH_TIERS: Array<{ amount: number; rarity: RarityId; weight: number }> = [
-  { amount: 5_000, rarity: 'common', weight: 13.0 },
-  { amount: 10_000, rarity: 'rare', weight: 3.3 },
-  { amount: 15_000, rarity: 'rare', weight: 1.0 },
-  { amount: 25_000, rarity: 'epic', weight: 0.48 },
-  { amount: 50_000, rarity: 'legendary', weight: 0.18 },
-  { amount: 100_000, rarity: 'gold', weight: 0.04 },
+  { amount: 50_000, rarity: 'rare', weight: 1.3 },
+  { amount: 75_000, rarity: 'epic', weight: 0.36 },
+  { amount: 100_000, rarity: 'gold', weight: 0.14 },
 ];
 
 function makeCashItem(amount: number, rarity: RarityId): FishWheelItem {
@@ -109,56 +105,7 @@ function makeEmptyItem(): FishWheelItem {
   };
 }
 
-function getUnownedDecorPool(ownedDecorIds: Set<string>) {
-  return DECOR_CATALOG.filter((d) => d.price > 0 && !ownedDecorIds.has(d.id));
-}
-
-function pickRandomDecor(ownedDecorIds: Set<string>, rng: () => number, dampened: boolean): FishWheelItem | null {
-  const pool = getUnownedDecorPool(ownedDecorIds);
-  if (pool.length === 0) return null;
-
-  const weights = pool.map((d) => {
-    const rarityWeight =
-      d.rarity === 'gold' ? 0.35 :
-      d.rarity === 'legendary' ? 0.9 :
-      d.rarity === 'epic' ? 2.5 :
-      d.rarity === 'rare' ? 6.5 :
-      14.0;
-    const priceFactor = 1 / Math.pow(Math.max(100, d.price) / 100, dampened ? 0.65 : 0.42);
-    return rarityWeight * priceFactor;
-  });
-
-  const total = weights.reduce((a, b) => a + b, 0);
-  let r = rng() * total;
-  let picked = pool[0];
-  for (let i = 0; i < pool.length; i++) {
-    r -= weights[i];
-    if (r <= 0) {
-      picked = pool[i];
-      break;
-    }
-  }
-
-  return {
-    id: `decor_${picked.id}_${Math.random().toString(36).slice(2, 6)}`,
-    kind: 'decor',
-    rarity: picked.rarity,
-    decorId: picked.id,
-    estimatedValue: Math.max(0, picked.price),
-    label: picked.name,
-  };
-}
-
-function pickRandomFishByRarity(rarity: RarityId, rng: () => number): FishWheelItem {
-  const pool = FISH_CATALOG.filter((f) => f.rarity === rarity);
-  const safePool = pool.length > 0 ? pool : FISH_CATALOG;
-  // Include all fish species of this rarity with only a light preference for lower-value fish
-  const sorted = [...safePool].sort((a, b) => a.sellPrice - b.sellPrice);
-  let pick = sorted[Math.floor(rng() * sorted.length)];
-  if ((rarity === 'common' || rarity === 'rare') && sorted.length > 2) {
-    const u = Math.pow(rng(), 1.08);
-    pick = sorted[Math.min(sorted.length - 1, Math.floor(u * sorted.length))];
-  }
+function toFishWheelItem(pick: (typeof FISH_CATALOG)[number]): FishWheelItem {
   return {
     id: `fish_${pick.id}_${Math.random().toString(36).slice(2, 6)}`,
     kind: 'fish',
@@ -169,174 +116,128 @@ function pickRandomFishByRarity(rarity: RarityId, rng: () => number): FishWheelI
   };
 }
 
-function pickRandomFood(rng: () => number): FishWheelItem {
-  const weights = FOOD_CATALOG.map((f) => {
-    if (f.rarity === 'common') return 26;
-    if (f.rarity === 'rare') return 14;
-    if (f.rarity === 'epic') return 6;
-    if (f.rarity === 'legendary') return 2.2;
-    return 0.7;
-  });
-  const total = weights.reduce((a, b) => a + b, 0);
-  let r = rng() * total;
-  let food = FOOD_CATALOG[0];
-  for (let i = 0; i < FOOD_CATALOG.length; i++) {
-    r -= weights[i];
-    if (r <= 0) {
-      food = FOOD_CATALOG[i];
-      break;
-    }
+function getMidTierFishPool() {
+  const pool = FISH_CATALOG.filter((f) => f.sellPrice >= 25_000 && f.sellPrice <= 55_000);
+  if (pool.length > 0) return pool;
+  return FISH_CATALOG.filter((f) => f.rarity === 'rare');
+}
+
+function pickRandomMidFish(rng: () => number): FishWheelItem {
+  const pool = getMidTierFishPool();
+  const pick = pool[Math.floor(rng() * pool.length)] ?? FISH_CATALOG[0];
+  return toFishWheelItem(pick);
+}
+
+function pickRandomHighRareFish(rng: () => number): FishWheelItem {
+  const pool = FISH_CATALOG.filter((f) => f.rarity === 'rare' && f.sellPrice > 55_000);
+  const safePool = pool.length > 0 ? pool : FISH_CATALOG.filter((f) => f.rarity === 'rare');
+  const pick = safePool[Math.floor(rng() * safePool.length)] ?? FISH_CATALOG[0];
+  return toFishWheelItem(pick);
+}
+
+function pickRandomFishByRarity(rarity: RarityId, rng: () => number): FishWheelItem {
+  if (rarity === 'common') {
+    const pool = FISH_CATALOG.filter((f) => f.rarity === 'common' && f.sellPrice < 10_000);
+    const safePool = pool.length > 0 ? pool : FISH_CATALOG.filter((f) => f.rarity === 'common');
+    const pick = safePool[Math.floor(rng() * safePool.length)] ?? FISH_CATALOG[0];
+    return toFishWheelItem(pick);
   }
-  const qty = Math.max(2, Math.min(8, Math.round(food.packQty * (food.rarity === 'common' ? 2 : 1))));
-  const est = Math.round((food.packPrice / Math.max(1, food.packQty)) * qty);
-  return {
-    id: `food_${food.id}_${Math.random().toString(36).slice(2, 6)}`,
-    kind: 'food',
-    rarity: food.rarity,
-    foodId: food.id,
-    foodQty: qty,
-    estimatedValue: est,
-    label: `${food.name} x${qty}`,
-  };
+  const pool = FISH_CATALOG.filter((f) => f.rarity === rarity);
+  const safePool = pool.length > 0 ? pool : FISH_CATALOG;
+  const pick = safePool[Math.floor(rng() * safePool.length)] ?? FISH_CATALOG[0];
+  return toFishWheelItem(pick);
 }
 
 /**
- * Fish Wheel rarity distribution inside the 13% fish bucket:
- * - common: 87.5% (effective 11.375%)
- * - rare (blue): 9.0% (effective 1.17% — nudged up slightly)
- * - epic (purple): 3.0% (effective 0.39% — nudged up slightly)
- * - legendary (red): 0.42% (effective 0.0546% — kept very rare)
- * - gold (yellow): 0.08% (effective 0.0104% — kept very rare)
- */
-const CASE_FISH_ODDS = {
-  common: 87.5,
-  rare: 9.0,
-  epic: 3.0,
-  legendary: 0.42,
-  gold: 0.08,
-};
-
-/**
- * Silent dynamic win-dampening when player is ahead on recent profit or on big-win cooldown.
- * Never exposed anywhere in the UI.
+ * Fish-only wheel (+ rare 50K/75K/100K cash & small $0 slot).
+ * Base weights (sum = 100):
+ * - common fish (< 10K): 81.0% (keeps economy balanced so not everyone profits)
+ * - mid fish (30K-50K): 6.0%
+ * - rare fish (100K+): 3.6%
+ * - epic fish (125K-147K): 2.1%
+ * - legendary fish (150K-280K): 0.42%
+ * - gold fish (500K-7.5M): 0.08%
+ * - cash (50K+): 1.8%
+ * - empty ($0): 5.0%
+ *
+ * Silent profit dampening trims rare+ payouts slightly during hot streaks.
  */
 function rollFishWheelReward(
-  ownedDecorIds: Set<string>,
   profit: number,
   cooldown: number,
   rng: () => number
 ): FishWheelItem {
-  const hasUnownedDecors = getUnownedDecorPool(ownedDecorIds).length > 0;
-  // Soft dampening factor in [0, 1] when player is recently net-positive or right after a big hit
-  const profitHeat = profit > 0 ? Math.min(1, profit / 45_000) : 0;
+  const profitHeat = profit > 0 ? Math.min(1, profit / 55_000) : 0;
   const coolHeat = cooldown > 0 ? Math.min(1, cooldown / 4) : 0;
   const damp = Math.min(1, Math.max(profitHeat, coolHeat * 0.9));
-  const isDampened = damp > 0.15;
 
-  // Base weights (sum = 100): Food 62, Cash 18, Fish 13, Decor 4 (if unowned), Empty 3
-  let foodW = 62.0;
-  let decorW = hasUnownedDecors ? 4.0 : 0.0;
-  let fishW = 13.0;
-  let emptyW = 3.0;
+  let commonW = 81.0;
+  let midW = 6.0;
+  let rareW = 3.6;
+  let epicW = 2.1;
+  let legW = 0.42;
+  let goldW = 0.08;
+  let emptyW = 5.0;
   const cashTiers = CASH_TIERS.map((t) => ({ ...t }));
 
-  if (!hasUnownedDecors) {
-    foodW += 3.0;
-    cashTiers[0].weight += 1.0;
-  }
-
-  // Quietly trim high-value payouts and shift weight toward food / $5K / empty when hot
   if (damp > 0) {
     let trimmed = 0;
-    for (let i = 1; i < cashTiers.length; i++) {
-      const cut = cashTiers[i].weight * (0.45 * damp);
-      cashTiers[i].weight -= cut;
-      trimmed += cut;
+    const cut = (w: number, factor: number) => {
+      const c = w * factor * damp;
+      trimmed += c;
+      return w - c;
+    };
+    midW = cut(midW, 0.25);
+    rareW = cut(rareW, 0.42);
+    epicW = cut(epicW, 0.42);
+    legW = cut(legW, 0.35);
+    goldW = cut(goldW, 0.2);
+    for (const tier of cashTiers) {
+      tier.weight = cut(tier.weight, 0.45);
     }
-    if (decorW > 0) {
-      const dCut = decorW * (0.4 * damp);
-      decorW -= dCut;
-      trimmed += dCut;
-    }
-    const fCut = fishW * (0.25 * damp);
-    fishW -= fCut;
-    trimmed += fCut;
-
-    foodW += trimmed * 0.62;
-    cashTiers[0].weight += trimmed * 0.28;
-    emptyW += trimmed * 0.10;
+    commonW += trimmed * 0.85;
+    emptyW += trimmed * 0.15;
   }
 
   const cashSum = cashTiers.reduce((s, t) => s + t.weight, 0);
-  const total = foodW + cashSum + emptyW + decorW + fishW;
+  const total = commonW + midW + rareW + epicW + legW + goldW + cashSum + emptyW;
   const r = rng() * total;
   let acc = 0;
 
-  acc += foodW;
-  if (r < acc) return pickRandomFood(rng);
-
+  acc += commonW;
+  if (r < acc) return pickRandomFishByRarity('common', rng);
+  acc += midW;
+  if (r < acc) return pickRandomMidFish(rng);
+  acc += rareW;
+  if (r < acc) return pickRandomHighRareFish(rng);
+  acc += epicW;
+  if (r < acc) return pickRandomFishByRarity('epic', rng);
+  acc += legW;
+  if (r < acc) return pickRandomFishByRarity('legendary', rng);
+  acc += goldW;
+  if (r < acc) return pickRandomFishByRarity('gold', rng);
   for (const tier of cashTiers) {
     acc += tier.weight;
     if (r < acc) return makeCashItem(tier.amount, tier.rarity);
   }
-
-  acc += emptyW;
-  if (r < acc) return makeEmptyItem();
-
-  if (decorW > 0) {
-    acc += decorW;
-    if (r < acc) {
-      const decorItem = pickRandomDecor(ownedDecorIds, rng, isDampened);
-      if (decorItem) return decorItem;
-      return pickRandomFood(rng);
-    }
-  }
-
-  // Fish tiers (exact case rarity distribution, slightly tightened for rare+ during hot streaks)
-  const rareScale = 1 - 0.35 * damp;
-  const rareP = CASE_FISH_ODDS.rare * rareScale;
-  const epicP = CASE_FISH_ODDS.epic * rareScale;
-  const legP = CASE_FISH_ODDS.legendary * rareScale;
-  const goldP = CASE_FISH_ODDS.gold * rareScale;
-  const commonP = 100 - (rareP + epicP + legP + goldP);
-
-  const fr = rng() * 100;
-  let facc = commonP;
-  if (fr < facc) return pickRandomFishByRarity('common', rng);
-  facc += rareP;
-  if (fr < facc) return pickRandomFishByRarity('rare', rng);
-  facc += epicP;
-  if (fr < facc) return pickRandomFishByRarity('epic', rng);
-  facc += legP;
-  if (fr < facc) return pickRandomFishByRarity('legendary', rng);
-  return pickRandomFishByRarity('gold', rng);
+  return makeEmptyItem();
 }
 
 /**
- * Visual roulette strip filler items. NEVER includes already-owned decors so players
- * never see duplicate owned decors spinning past.
+ * Visual roulette strip filler items: fish only (<10K, 30K-50K, blue->gold) + rare 50K+ cash & $0.
  */
-function rollDisplayStripItem(ownedDecorIds: Set<string>, rng: () => number): FishWheelItem {
-  const hasUnownedDecors = getUnownedDecorPool(ownedDecorIds).length > 0;
+function rollDisplayStripItem(rng: () => number): FishWheelItem {
   const r = rng() * 100;
-  if (r < 34) return pickRandomFood(rng);
-  if (r < 45) return makeCashItem(5_000, 'common');
-  if (r < 49) return makeCashItem(10_000, 'rare');
-  if (r < 51.5) return makeCashItem(15_000, 'rare');
-  if (r < 53.5) return makeCashItem(25_000, 'epic');
-  if (r < 54.5) return makeCashItem(50_000, 'legendary');
-  if (r < 55.0) return makeCashItem(100_000, 'gold');
-  if (r < 58) return makeEmptyItem();
-  if (hasUnownedDecors && r < 66) {
-    const d = pickRandomDecor(ownedDecorIds, rng, false);
-    if (d) return d;
-  }
-  const fr = rng() * 100;
-  if (fr < 56) return pickRandomFishByRarity('common', rng);
-  if (fr < 80) return pickRandomFishByRarity('rare', rng);
-  if (fr < 92) return pickRandomFishByRarity('epic', rng);
-  if (fr < 98) return pickRandomFishByRarity('legendary', rng);
-  return pickRandomFishByRarity('gold', rng);
+  if (r < 42) return pickRandomFishByRarity('common', rng);
+  if (r < 58) return pickRandomMidFish(rng);
+  if (r < 72) return pickRandomHighRareFish(rng);
+  if (r < 83) return pickRandomFishByRarity('epic', rng);
+  if (r < 90) return pickRandomFishByRarity('legendary', rng);
+  if (r < 93.5) return pickRandomFishByRarity('gold', rng);
+  if (r < 95.8) return makeCashItem(50_000, 'rare');
+  if (r < 96.6) return makeCashItem(75_000, 'epic');
+  if (r < 97.1) return makeCashItem(100_000, 'gold');
+  return makeEmptyItem();
 }
 
 export function createFishWheelSpin(
@@ -345,26 +246,33 @@ export function createFishWheelSpin(
 ): FishWheelSpinResult {
   const pity = getFishWheelPityStatus(save);
   const internal = getFishWheelInternalState(save);
-  const ownedSet = new Set<string>(save.ownedDecorIds ?? []);
 
-  const winner: FishWheelItem = rollFishWheelReward(ownedSet, internal.profit, internal.cooldown, rng);
+  // Silent motivation pity: after 100K-150K net losses, reward a 30K-50K fish (never announced in UI)
+  const triggerPity =
+    pity.loss >= FISH_WHEEL_LOSS_PITY_MIN &&
+    (pity.loss >= FISH_WHEEL_LOSS_PITY || rng() < 0.42);
+
+  const winner: FishWheelItem = triggerPity
+    ? pickRandomMidFish(rng)
+    : rollFishWheelReward(internal.profit, internal.cooldown, rng);
   const shock = isShockReward(winner);
 
-  // Track internal net profit (slowly decays when negative so normal play stays balanced)
+  // Track internal net profit (slowly decays so normal play stays balanced)
   const netDelta = winner.estimatedValue - FISH_WHEEL_COST;
-  const decayedProfit = internal.profit > 0
-    ? Math.max(0, Math.round(internal.profit * 0.88))
-    : Math.round(internal.profit * 0.92);
+  const decayedProfit =
+    internal.profit > 0
+      ? Math.max(0, Math.round(internal.profit * 0.88))
+      : Math.round(internal.profit * 0.92);
   const nextProfit = Math.max(-500_000, Math.min(2_000_000, decayedProfit + Math.round(netDelta)));
 
   let nextCooldown = Math.max(0, internal.cooldown - 1);
-  if (shock || winner.estimatedValue >= 15_000 || winner.kind === 'decor') {
+  if (shock || winner.estimatedValue >= 30_000) {
     nextCooldown = Math.min(8, nextCooldown + (shock ? 4 : 2));
   }
 
   let nextLoss = pity.loss;
   let nextMissStreak = pity.missStreak;
-  if (shock || winner.estimatedValue >= 25_000) {
+  if (triggerPity || shock || winner.estimatedValue >= 30_000) {
     nextLoss = 0;
     nextMissStreak = 0;
   } else if (winner.estimatedValue < FISH_WHEEL_COST) {
@@ -376,15 +284,9 @@ export function createFishWheelSpin(
     nextMissStreak = Math.max(0, pity.missStreak - 1);
   }
 
-  // If winner is a decor, exclude it from filler slots too so it doesn't show twice on the same strip
-  const stripOwnedSet = new Set<string>(ownedSet);
-  if (winner.kind === 'decor' && winner.decorId) {
-    stripOwnedSet.add(winner.decorId);
-  }
-
   const strip: FishWheelItem[] = [];
   for (let i = 0; i < FISH_WHEEL_STRIP_LEN; i++) {
-    strip.push(i === FISH_WHEEL_WINNER_INDEX ? winner : rollDisplayStripItem(stripOwnedSet, rng));
+    strip.push(i === FISH_WHEEL_WINNER_INDEX ? winner : rollDisplayStripItem(rng));
   }
 
   return {
@@ -393,7 +295,7 @@ export function createFishWheelSpin(
     strip,
     winnerIndex: FISH_WHEEL_WINNER_INDEX,
     winner,
-    isPityWin: false,
+    isPityWin: triggerPity,
     isShockWin: shock,
     nextLoss,
     nextMissStreak,

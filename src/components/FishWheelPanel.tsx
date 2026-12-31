@@ -212,26 +212,21 @@ export function FishWheelPanel({
   balanceRef.current = balance;
   fastModeRef.current = fastMode;
 
-  // Showcase strip when idle — only displays unowned decors so owned items never tease
+  // Showcase strip when idle — fish only (<10K, 30K-50K, blue->gold) + rare 50K+ cash & $0
   const idlePreview = useMemo<FishWheelItem[]>(() => {
-    const ownedSet = new Set(ownedDecorIds ?? []);
-    const unownedDecor = DECOR_CATALOG.find((d) => d.price > 0 && !ownedSet.has(d.id));
-    const samples: FishWheelItem[] = [
+    return [
       { id: 'p1', kind: 'fish', rarity: 'rare', speciesId: 'blue_tang', estimatedValue: 100000, label: 'Mavi Tang' },
-      { id: 'p2', kind: 'cash', rarity: 'common', amount: 5000, estimatedValue: 5000, label: '$5,000' },
-      { id: 'p3', kind: 'fish', rarity: 'epic', speciesId: 'lionfish', estimatedValue: 158000, label: 'Aslan Balığı' },
-      unownedDecor
-        ? { id: 'p4d', kind: 'decor', rarity: unownedDecor.rarity, decorId: unownedDecor.id, estimatedValue: unownedDecor.price, label: unownedDecor.name }
-        : { id: 'p4', kind: 'fish', rarity: 'rare', speciesId: 'pufferfish', estimatedValue: 134000, label: 'Balon Balığı' },
-      { id: 'p5', kind: 'food', rarity: 'common', foodId: 'food_basic', foodQty: 12, estimatedValue: 24, label: 'Standart Yem' },
-      { id: 'p6', kind: 'cash', rarity: 'gold', amount: 100000, estimatedValue: 100000, label: '$100,000' },
-      { id: 'p7', kind: 'fish', rarity: 'legendary', speciesId: 'manta_ray', estimatedValue: 198000, label: 'Dev Manta Vatozu' },
-      { id: 'p8', kind: 'fish', rarity: 'common', speciesId: 'goldfish', estimatedValue: 120, label: 'Japon Balığı' },
-      { id: 'p9', kind: 'cash', rarity: 'legendary', amount: 50000, estimatedValue: 50000, label: '$50,000' },
+      { id: 'p2', kind: 'fish', rarity: 'common', speciesId: 'goldfish', estimatedValue: 410, label: 'Japon Balığı' },
+      { id: 'p3', kind: 'fish', rarity: 'rare', speciesId: 'spotted_turtle_mid', estimatedValue: 50000, label: 'Benekli Resif Kaplumbağası' },
+      { id: 'p4', kind: 'fish', rarity: 'epic', speciesId: 'pa_opah', estimatedValue: 138500, label: 'Kral Ay Balığı' },
+      { id: 'p5', kind: 'cash', rarity: 'rare', amount: 50000, estimatedValue: 50000, label: '$50,000' },
+      { id: 'p6', kind: 'fish', rarity: 'legendary', speciesId: 'pa_dragon_moray', estimatedValue: 256000, label: 'Ejderha Müren Balığı' },
+      { id: 'p7', kind: 'fish', rarity: 'common', speciesId: 'pa_pajama', estimatedValue: 310, label: 'Pijama Kardinal' },
+      { id: 'p8', kind: 'cash', rarity: 'gold', amount: 100000, estimatedValue: 100000, label: '$100,000' },
+      { id: 'p9', kind: 'fish', rarity: 'gold', speciesId: 'orca_whale', estimatedValue: 2750000, label: 'Katil Balina (Orca) ★' },
       { id: 'p10', kind: 'empty', rarity: 'common', amount: 0, estimatedValue: 0, label: '$0' },
     ];
-    return samples;
-  }, [ownedDecorIds]);
+  }, []);
 
   const flushClaim = (res: FishWheelSpinResult | null) => {
     if (!res) return;

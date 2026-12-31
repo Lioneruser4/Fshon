@@ -1964,10 +1964,10 @@ export default function App() {
       showToast('Kasa açmak için yeterli bakiye yok.');
       return;
     }
-    const result = createCaseOpening(caseId);
+    const cur = saveRef.current;
+    const result = createCaseOpening(caseId, Math.random, cur.totalCasesOpened);
     lastCaseFishUidRef.current = null;
     soundEngine.playClick();
-    const cur = saveRef.current;
     persistNow(
       trackMissionProgress(
         {
